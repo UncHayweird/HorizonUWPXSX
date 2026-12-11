@@ -1,0 +1,47 @@
+# One-off look at what the Windows runner has for UWP builds. It prints its findings as
+# annotations (::notice::) so they show on the run's summary page. Delete once xbox.yml is green.
+name: runner probe
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/runner-probe.yml
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Look for UWP build pieces
+        shell: pwsh
+        run: |
+          function Note($msg) { Write-Output "::notice::$msg"; Write-Output $msg }
+          Note "OS: $((Get-CimInstance Win32_OperatingSystem).Caption) $([Environment]::OSVersion.Version)"
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -property installationPath
+          Note "VS: $vs ($(& $vswhere -latest -products * -property catalog_productDisplayVersion))"
+          $msvc = Get-ChildItem "$vs\VC\Tools\MSVC" | Sort-Object Name | Select-Object -Last 1
+          Note "MSVC: $($msvc.Name)"
+          foreach ($f in 'lib\x64\store\msvcrt.lib','lib\x64\store\vcruntime.lib','lib\x64\store\delayimp.lib','lib\x64\delayimp.lib','lib\x64\libcmt.lib','lib\x64\store\libcmt.lib','bin\Hostx64\x64\dumpbin.exe') {
+            Note "  $f : $(Test-Path (Join-Path $msvc.FullName $f))"
+          }
+          Note "vcvarsall: $(Test-Path "$vs\VC\Auxiliary\Build\vcvarsall.bat")"
+          $kits = "${env:ProgramFiles(x86)}\Windows Kits\10"
+          Note "SDK bin versions: $((Get-ChildItem "$kits\bin" -Directory | Where-Object Name -like '10.*' | ForEach-Object Name) -join ', ')"
+          Note "SDK lib versions: $((Get-ChildItem "$kits\Lib" -Directory | Where-Object Name -like '10.*' | ForEach-Object Name) -join ', ')"
+          Get-ChildItem "$kits\Lib" -Recurse -Filter WindowsApp.lib -ErrorAction SilentlyContinue | Where-Object FullName -like '*x64*' | ForEach-Object { Note "WindowsApp.lib: $($_.FullName)" }
+          foreach ($t in 'makeappx.exe','signtool.exe','makepri.exe') {
+            $hit = Get-ChildItem "$kits\bin" -Recurse -Filter $t -ErrorAction SilentlyContinue | Where-Object FullName -like '*\x64\*' | Select-Object -Last 1
+            Note "$t : $($hit.FullName)"
+          }
+          Note "App Certification Kit SupportedAPIs-x64.xml: $(Test-Path "$kits\App Certification Kit\SupportedAPIs-x64.xml")"
+          $vclibs = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft SDKs","$kits\ExtensionSDKs","$vs" -Recurse -Filter 'Microsoft.VCLibs.x64.14.00.appx' -ErrorAction SilentlyContinue
+          if ($vclibs) { $vclibs | ForEach-Object { Note "VCLibs appx: $($_.FullName)" } } else { Note "VCLibs appx: NOT FOUND" }
+          Note "UWP VC component: $(& $vswhere -latest -products * -requires Microsoft.VisualStudio.ComponentGroup.UWP.VC -property installationPath)"
+          Note "rustup: $(rustup --version 2>&1 | Select-Object -First 1)"
+          Note "cores: $env:NUMBER_OF_PROCESSORS, RAM GB: $([math]::Round((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory/1GB,1))"
+          Note "free disk C: GB: $([math]::Round((Get-PSDrive C).Free/1GB,1)), D: $([math]::Round(((Get-PSDrive D -ErrorAction SilentlyContinue).Free)/1GB,1))"
