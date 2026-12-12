@@ -1,16 +1,38 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-12.
+Last updated: 2026-12-12 (phase 0 report received).
 
 ## Where things stand
 
 | Phase | State |
 |---|---|
-| 0: CI pipeline and hardware spike | Built in CI (artifact `xbox-spike-3`). **Waiting for the console test** ([PHASE0-TEST.md](PHASE0-TEST.md)). |
-| 1: Horizon builds for UWP | Not started. Waits on the phase 0 report. |
+| 0: CI pipeline and hardware spike | **Done.** Ran on an Xbox Series X on 2026-12-12; everything worked ([results](#phase-0-results-xbox-series-x)). |
+| 1: Horizon builds for UWP | **In progress.** |
 | 2: CoreWindow host inside Horizon | Not started. |
 | 3: Playable on Xbox | Not started. |
-| 4: Sound | Not started. The spike already tests XAudio2. |
+| 4: Sound | Not started. The spike suggests cpal's WASAPI path may already work. |
+| 5: Online sign-in (optional) | Not started. Needs your own Azure app and Mojang's approval. |
+
+## Goal (from the user, 2026-12-12)
+
+A faster way to play Java Edition on an Xbox in Dev Mode than the Bandit Launcher. Bandit runs
+real Java Minecraft in an embedded JVM and translates OpenGL to Direct3D 12 through Mesa. Horizon
+is native Rust that draws with Direct3D 12 directly, so it should reach higher frame rates.
+The user's console is an **Xbox Series X**, so that is the first target. Xbox One and Series S come after.
+
+What this port gives up compared with Bandit: Java mods (Fabric, Forge) can't run, because there
+is no JVM. Horizon has its own mods, native and wasm. The game data is also prepared on a PC
+(see "Game data" below), not downloaded on the console.
+
+## Game data
+
+Horizon's `horizon-prepare` runs Mojang's own data generator and about 15 Java exporters in up
+to 5 JVMs, so it can't run on the console. Preparation stays on the PC, using the user's own
+Minecraft install, once per Horizon version. The prepared folder is about 625 MB and has no
+machine-specific paths. The plan for phase 3 is for CI to build a desktop `horizon-prepare.exe`
+from the same commit as the Xbox package, so the two always match. Downloading the files on the
+console, as Bandit does, would need ground rules 2 and 3 changed, plus your own Azure app and
+Mojang's approval. It would also still need the Java preparation step.
 
 ## Source
 
@@ -80,22 +102,30 @@ Last updated: 2026-12-12.
 - Run 1 failed because PowerShell split `-Zbuild-std=std,panic_unwind` at the comma. Run 2 built,
   but the audit found start-up imports of setupapi and `GetActiveProcessorCount`. Run 3 removed both.
 
-## What the phase 0 report answers
+## Phase 0 results (Xbox Series X)
 
-| Open question (HANDOFF.md section 6) | Report section |
-|---|---|
-| Do user32/gdi32/opengl32/advapi32/shell32/comctl32/ole32 exist? | DLLs |
-| Resource binding tier, highest shader model | Direct3D 12 and DXGI |
-| What `std::env::args()` holds at activation | Process start |
-| Does `IFrameworkView::Run` get the 136 MiB stack? Can a 136 MiB thread start? | Process start, Threads and stacks |
-| `available_parallelism` 6 or 8? Largest swap chain? | CPU, Display |
-| Does codeGeneration give executable memory? Are the `*FromApp` calls needed? | Executable memory |
-| Does mio's `\Device\Afd` polling work? Does `CreateHardLinkW` work in LocalState? | Network, Files |
-| Is VCLibs needed? Does the dynamic store CRT load? | The app starting at all; DLLs (`vcruntime140_app.dll` loaded) |
-| Memory limit (Game 5 GB or App 1 GB), GPU budget | Memory, Direct3D 12 and DXGI |
-| Does cpal's `MMDeviceEnumerator` work? Does XAudio2? | Audio |
-| Does wgpu present through a CoreWindow on the console? | wgpu, Frame loop (and what you see) |
-| Does controller input arrive? | Frame loop (gamepad lines) |
+Report: [reports/phase0-series-x-run3.txt](reports/phase0-series-x-run3.txt) (spike build 3,
+console OS 10.0.26100.9662, SKU `XBOX_SCARLETT_AN`). The user saw the colours change, and the
+triangle moved with the stick and turned white with A. The beep wasn't heard because the headset
+was off, but the report says XAudio2 played it.
 
-Device Portal questions (self-signed packages, zip upload with `extract=true`, the LocalState size
-cap) get answered by the install itself and by phase 1's data upload.
+| Question (HANDOFF.md section 6) | Answer | What it means for the port |
+|---|---|---|
+| Desktop DLLs | user32, gdi32, comctl32, advapi32, shell32, ole32, psapi, iphlpapi, userenv, hid, setupapi, winhttp, dbghelp, xinput1_4, d3dcompiler_47 and xaudio2_9 all load. **opengl32, dxcompiler and the desktop vcruntime140 do not.** | Static imports of those DLLs won't stop the exe loading. The CI audit can allow the functions the spike found. GL must be compiled out. DXC isn't on the console: use FXC, or bundle a DXC that works on UWP. |
+| D3D12 capabilities | `SraKmd_arden`, UMA, reports FL 11_0, **resource binding tier 3**, heap tier 2, **shader model 6.4**, 64-lane wave ops. No mesh shaders, ray tracing or enhanced barriers. | wgpu's Tier 1 filter doesn't apply. wgpu picks the GPU (Microsoft Basic Render is the second adapter). |
+| `std::env::args()` | `[exe path, "-ServerName:App.AppX….mca"]` | As expected: pass the game an explicit argument list. |
+| Stack | The `Run` thread has the full 136 MiB reserve. Threads of 136 MiB and 512 MiB start. | No extra game thread needed for the stack. |
+| Cores | 8 logical processors visible (`available_parallelism` = 8), but only **6 are allotted to the game** (CPU sets 258–263; core 0's pair belongs to the system). | Size thread pools to 6, not 8. |
+| Memory | Game type: **5.00 GiB** limit. Committed 4.75 GiB more before it failed. The GPU's local budget is about 4.1 GiB of the same memory. | Everything, GPU memory included, fits in 5 GiB. |
+| Display | CoreWindow 1920×1080. HDMI 1080p at 59.94 Hz; the TV only offered modes up to 1080p60. Present modes **Mailbox, Fifo, Immediate**. Formats include Rgb10a2 and Rgba16Float. | Uncapped frame rates (Immediate or Mailbox) are possible. 4K and 120 Hz output still need testing. |
+| JIT memory | RW→RX works with and without the `*FromApp` calls, and so does RWX (`codeGeneration`). | Cranelift may work for wasm mods (faster than Pulley). Phase 3 can try it. |
+| Files | Rust's std refuses hard links on UWP ("not supported"). Symlinks fail (privilege). Rename-over works. LocalState has 27 GiB free of 30 GiB. The package folder was writable, but don't rely on it. | Use copies, not links. |
+| Network | LAN multicast (224.0.2.60:4445), TCP listen on 25565, **mio's AFD polling**, DNS and outbound TCP all work. | Open to LAN and servers should work. |
+| Audio | **`MMDeviceEnumerator` works** (default endpoint found). XAudio2 works. | cpal's WASAPI path may already work, which would make phase 4 small. |
+| Controllers | No gamepad at start-up; it appears about 1 s later. Stick and A arrive through Windows.Gaming.Input. | gilrs on WGI should work, as long as it copes with the late arrival. |
+| C runtime | `vcruntime140_app.dll` loads from the VCLibs package, and the desktop `vcruntime140.dll` is absent. Device Portal accepted the self-signed package. | Keep the store CRT and ship VCLibs with each build. |
+| wgpu | The CoreWindow surface works. 60.0 fps with Fifo, worst frame 17.1 ms over 60 s, no surface errors. 263 MiB in use after set-up. | The hal patch is ready for Horizon. |
+
+Still unanswered: Xbox One and Series S (run the same spike there when one is available),
+`CreateHardLinkW` called directly, Device Portal's zip upload with `extract=true`, any LocalState
+size cap, and 4K or 120 Hz swap chains.

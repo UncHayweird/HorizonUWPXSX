@@ -1,0 +1,326 @@
+Xbox port spike report (unofficial Horizon port, phase 0)
+spike version 0.1.0
+build run 3, b0a7910723bb4eccfcd3a9a306ac2a2a78ae38cd
+
+## Process start (main)  (t=0.00s)
+  report file                        Q:\Users\UserMgr1\AppData\Local\Packages\UnofficialHorizonXboxPort.Spike_ea2ejkkk30nwm\LocalState\spike-report.txt
+  main thread                        id 2004, stack reserve 136.0 MiB (enough for Horizon's 136 MiB)
+  std::env::args_os()                ["S:\\Program Files\\WindowsApps\\UnofficialHorizonXboxPort.Spike_0.1.3.0_x64__ea2ejkkk30nwm\\xbox-spike.exe", "-ServerName:App.AppX7pftwabyxfkdgv7c1b4stw950042k2s6.mca"]
+  GetCommandLineW                    "S:\Program Files\WindowsApps\UnofficialHorizonXboxPort.Spike_0.1.3.0_x64__ea2ejkkk30nwm\xbox-spike.exe" -ServerName:App.AppX7pftwabyxfkdgv7c1b4stw950042k2s6.mca
+  calling CoreApplication::Run (t=0.00s)
+
+## IFrameworkView::Initialize  (t=0.01s)
+  thread                             id 452, stack reserve 136.0 MiB (enough for Horizon's 136 MiB)
+
+## IFrameworkView::SetWindow  (t=0.08s)
+  thread                             id 452, stack reserve 136.0 MiB (enough for Horizon's 136 MiB)
+
+## IFrameworkView::Load  (t=0.08s)
+  entry point                        XboxSpike.App
+  [t=0.08s] activated: kind 0
+  [t=0.08s] launch arguments "", tile "App"
+
+## IFrameworkView::Run  (t=0.08s)
+  thread                             id 452, stack reserve 136.0 MiB (enough for Horizon's 136 MiB)
+
+## Package and folders  (t=0.08s)
+  package full name                  UnofficialHorizonXboxPort.Spike_0.1.3.0_x64__ea2ejkkk30nwm
+  package family name                UnofficialHorizonXboxPort.Spike_ea2ejkkk30nwm
+  package version                    0.1.3.0
+  installed location                 S:\Program Files\WindowsApps\UnofficialHorizonXboxPort.Spike_0.1.3.0_x64__ea2ejkkk30nwm
+  development mode                   false
+  signature kind                     1
+  LocalFolder                        Q:\Users\UserMgr1\AppData\Local\Packages\UnofficialHorizonXboxPort.Spike_ea2ejkkk30nwm\LocalState
+  LocalCacheFolder                   Q:\Users\UserMgr1\AppData\Local\Packages\UnofficialHorizonXboxPort.Spike_ea2ejkkk30nwm\LocalCache
+  TemporaryFolder                    Q:\Users\UserMgr1\AppData\Local\Packages\UnofficialHorizonXboxPort.Spike_ea2ejkkk30nwm\TempState
+  RoamingFolder                      Q:\Users\UserMgr1\AppData\Local\Packages\UnofficialHorizonXboxPort.Spike_ea2ejkkk30nwm\RoamingState
+  std::env::current_dir              Ok("S:\\Program Files\\WindowsApps\\UnofficialHorizonXboxPort.Spike_0.1.3.0_x64__ea2ejkkk30nwm")
+  std::env::current_exe              Ok("S:\\Program Files\\WindowsApps\\UnofficialHorizonXboxPort.Spike_0.1.3.0_x64__ea2ejkkk30nwm\\xbox-spike.exe")
+  std::env::temp_dir                 "Q:\\Users\\UserMgr1\\AppData\\Local\\Packages\\unofficialhorizonxboxport.spike_ea2ejkkk30nwm\\AC\\Temp\\"
+  [t=0.08s] visible: true
+
+## Device and OS  (t=0.08s)
+  device family                      Windows.Xbox
+  device family version              10.0.26100.9662 (2814751477605822)
+  device form                        Xbox Series X
+  system product name                Xbox Series X
+  system manufacturer                Microsoft
+  system SKU                         XBOX_SCARLETT_AN
+  operating system                   WINDOWS
+  firmware version                   
+  hardware version                   
+
+## CPU  (t=0.08s)
+  brand string                       Microsoft Xbox Series X CPU
+  x86 features                       sse3=true ssse3=true sse4.1=true sse4.2=true popcnt=true avx=true avx2=true fma=true f16c=true bmi1=true bmi2=true lzcnt=true aes=true pclmulqdq=true
+  std::thread::available_parallelism Ok(8)
+  GetActiveProcessorCount(all)       8
+  GetSystemInfo processors           8
+  page size / alloc granularity      4096 / 65536
+  CPU sets                           8
+    id 256 core 0 lp 0 parked=false allocated=true toThisProcess=false realtime=true
+    id 257 core 0 lp 1 parked=false allocated=true toThisProcess=false realtime=true
+    id 258 core 2 lp 2 parked=false allocated=true toThisProcess=true realtime=true
+    id 259 core 2 lp 3 parked=false allocated=true toThisProcess=true realtime=true
+    id 260 core 4 lp 4 parked=false allocated=true toThisProcess=true realtime=true
+    id 261 core 4 lp 5 parked=false allocated=true toThisProcess=true realtime=true
+    id 262 core 6 lp 6 parked=false allocated=true toThisProcess=true realtime=true
+    id 263 core 6 lp 7 parked=false allocated=true toThisProcess=true realtime=true
+  GetProcessDefaultCpuSets count     0
+
+## Threads and stacks  (t=0.09s)
+  IFrameworkView::Run thread         id 452, stack reserve 136.0 MiB (enough for Horizon's 136 MiB)
+  spawned thread, 136 MiB            id 3764, stack reserve 136.0 MiB (enough for Horizon's 136 MiB)
+  spawned thread, 512 MiB            id 4840, stack reserve 512.0 MiB (enough for Horizon's 136 MiB)
+
+## Memory  (t=0.09s)
+  AppMemoryUsage                     "4509696 (0.00 GiB)"
+  AppMemoryUsageLimit                "5368709120 (5.00 GiB)"
+  ExpectedAppMemoryUsageLimit        "5368709120 (5.00 GiB)"
+  AppMemoryUsageLevel                0
+  private commit                     "3727360 (0.00 GiB)"
+  total commit usage / limit         "4558848 (0.00 GiB)" / "5368709120 (5.00 GiB)"
+  GlobalMemoryStatusEx total phys    5368709120 (5.00 GiB)
+  GlobalMemoryStatusEx avail phys    5364318208 (5.00 GiB)
+  GlobalMemoryStatusEx commit limit  5368709120 (5.00 GiB)
+  GlobalMemoryStatusEx total virtual 140737488224256 (131072.00 GiB)
+  commit test                        committed 4.75 GiB more, then failed: The paging file is too small for this operation to complete. (0x800705AF)
+  AppMemoryUsage at that peak        "5114822656 (4.76 GiB)"
+
+## Display  (t=0.09s)
+  CoreWindow bounds (view pixels)    1920 x 1080 at 0,0
+  RawPixelsPerViewPixel              1.0
+  LogicalDpi                         96.0
+  screen raw pixels                  1920 x 1080
+  advanced colour info               0
+  HDMI current mode                  1920 x 1080 @ 59.94 Hz, 24 bpp, colour space 0, HDR10 false
+  HDMI supported modes               1280x720@50, 1920x1080@50, 1920x1080@60
+
+## Controllers (at start-up)  (t=0.11s)
+  Gamepad::Gamepads                  0
+  RawGameController count            0
+
+## DLLs: LoadLibraryExW and GetProcAddress  (t=0.11s)
+  Columns: already loaded at start | LoadLibraryExW(name, 0) | functions found
+  kernel32.dll                         loaded   loads   +LoadLibraryExW +CreateHardLinkW +AddVectoredExceptionHandler +SetThreadStackGuarantee +GetCurrentThreadStackLimits +SetThreadSelectedCpuSets +CreateFiberEx -VirtualAlloc2 +CreateJobObjectW +CreateProcessW
+  kernelbase.dll                       loaded   loads   +VirtualAllocFromApp +VirtualProtectFromApp +VirtualAlloc2FromApp +LoadPackagedLibrary
+  ntdll.dll                            loaded   loads   +NtCreateFile +NtDeviceIoControlFile +RtlNtStatusToDosError
+  combase.dll                          loaded   loads   +CoCreateInstance +RoGetActivationFactory +CoIncrementMTAUsage
+  ole32.dll                            -        loads   +CoCreateInstance +CoInitializeEx
+  oleaut32.dll                         loaded   loads   +SysAllocString
+  user32.dll                           -        loads   +CreateWindowExW +GetClientRect +MonitorFromWindow +QueryDisplayConfig +MessageBoxW +OpenClipboard
+  gdi32.dll                            loaded   loads   +GetDeviceCaps +CreateDIBSection
+  opengl32.dll                         -        FAILS   The specified module could not be found. (0x8007007E)
+  comctl32.dll                         -        loads   +SetWindowSubclass +DefSubclassProc
+  advapi32.dll                         -        loads   +OpenProcessToken +GetTokenInformation +ConvertStringSecurityDescriptorToSecurityDescriptorW +SetSecurityInfo +RegOpenKeyExW
+  shell32.dll                          -        loads   +ShellExecuteExW +SHGetKnownFolderPath
+  psapi.dll                            -        loads   +GetProcessMemoryInfo
+  bcrypt.dll                           loaded   loads   +BCryptGenRandom
+  bcryptprimitives.dll                 loaded   loads   +ProcessPrng
+  ws2_32.dll                           -        loads   +WSAStartup +WSAIoctl +getaddrinfo
+  iphlpapi.dll                         -        loads   +GetBestRoute2 +GetAdaptersAddresses
+  userenv.dll                          -        loads   +GetUserProfileDirectoryW
+  hid.dll                              -        loads   +HidD_GetHidGuid
+  setupapi.dll                         -        loads   +SetupDiGetClassDevsW
+  d3d12.dll                            -        loads   +D3D12CreateDevice +D3D12GetDebugInterface +D3D12SerializeVersionedRootSignature +D3D12GetInterface
+  dxgi.dll                             -        loads   +CreateDXGIFactory2 +DXGIGetDebugInterface1
+  d3dcompiler_47.dll                   -        loads   +D3DCompile
+  dxcompiler.dll                       -        FAILS   The specified module could not be found. (0x8007007E)
+  dcomp.dll                            loaded   loads   +DCompositionCreateDevice
+  xaudio2_9.dll                        -        loads   +XAudio2CreateWithVersionInfo
+  mmdevapi.dll                         loaded   loads   +ActivateAudioInterfaceAsync
+  xinput1_4.dll                        -        loads   +XInputGetState
+  dbghelp.dll                          -        loads   +SymInitializeW +StackWalk64
+  winhttp.dll                          -        loads   +WinHttpOpen
+  ucrtbase.dll                         loaded   loads   +malloc
+  vcruntime140_app.dll                 loaded   loads   +memcpy
+  vcruntime140.dll                     -        FAILS   The specified module could not be found. (0x8007007E)
+  msvcp140_app.dll                     -        loads   
+  api-ms-win-core-winrt-l1-1-0.dll     loaded   loads   +RoGetActivationFactory
+  api-ms-win-core-memory-l1-1-3.dll    loaded   loads   +VirtualAllocFromApp +VirtualProtectFromApp
+
+## Files in LocalState  (t=0.14s)
+  write + read back                  Ok(true)
+  hard link (CreateHardLinkW)        Err(Error { kind: Unsupported, message: "hard link are not supported on UWP" })
+  rename over existing               Ok(())
+  symlink_file                       Err(Os { code: 1314, kind: Uncategorized, message: "A required privilege is not held by the client." })
+  create_dir_all nested              Ok(())
+  LocalState free / total            29073498112 (27.08 GiB) / 32212242432 (30.00 GiB)
+  write into the package folder      Ok(()) (expected to fail)
+  LocalState holds                   spike-report.txt
+
+## Executable memory (wasm JIT question)  (t=0.15s)
+  VirtualProtect RW -> RX            Ok(())
+  VirtualProtectFromApp RW -> RX     Ok(())
+  VirtualAlloc RWX                   ok
+  (Pages are not executed; the package declares the codeGeneration capability.)
+
+## Network  (t=0.15s)
+  UDP bind 0.0.0.0:4445              ok
+  join multicast 224.0.2.60          Ok(())
+  send to 224.0.2.60:4445            Ok(5)
+  receive own multicast (0.5 s)      Ok("5 bytes from <console LAN IP>:4445")
+  TCP listen 0.0.0.0:25565           ok, port 25565
+  TCP listen 0.0.0.0:0               ok, port 49879
+  TCP listen 0.0.0.0:49151           ok, port 49151
+  TCP listen 0.0.0.0:50000           ok, port 50000
+  loopback inside the process        Ok("works")
+  mio AFD polling                    Ok("works: readable event after 82.622µs, Ok(\"accepted\")")
+  DNS example.com                    4 addresses in 29.259904ms
+  TCP connect example.com:443        Ok("ok") in 18.655014ms
+
+## Audio  (t=0.21s)
+  MMDeviceEnumerator (cpal)          works, default render endpoint Ok("{0.0.0.00000000}.{e3d15463-5bc8-4085-939f-b444a9871a09}")
+  XAudio2                            works: mastering voice 2 channels at 48000 Hz; played a 0.4 s beep
+
+## Direct3D 12 and DXGI (raw, without wgpu)  (t=0.78s)
+  DXGI adapters                      2
+  adapter 0: SraKmd_arden  vendor 1414 device d000 rev 0  software=false
+    dedicated video 512 MiB, dedicated system 0 MiB, shared system 4096 MiB
+    IDXGIAdapter3: true  IDXGIAdapter4: true
+    local memory: budget 4147 MiB, in use 0 MiB, reservable 2189 MiB
+    non-local memory: budget 0 MiB, in use 0 MiB, reservable 0 MiB
+  adapter 1: Microsoft Basic Render Driver  vendor 1414 device 008c rev 0  software=true
+    dedicated video 0 MiB, dedicated system 0 MiB, shared system 1664 MiB
+    IDXGIAdapter3: true  IDXGIAdapter4: true
+    local memory: budget 3686 MiB, in use 0 MiB, reservable 1946 MiB
+    non-local memory: budget 0 MiB, in use 0 MiB, reservable 0 MiB
+  D3D12CreateDevice (FL 11_0)        ok
+  max feature level                  0xb000
+  resource binding tier              3
+  resource heap tier                 2
+  tiled resources tier               1
+  conservative rasterization tier    0
+  ROVs / typed UAV loads             false / true
+  VP/RT index without GS             true
+  GPU VA bits per resource           40
+  double precision shader ops        true
+  highest shader model               6.4 (DXC needs 6.0+)
+  root signature version             0x3
+  UMA / cache-coherent UMA           true / true
+  wave ops / lanes min-max           true / 64-64
+  int64 shader ops                   true
+  copy queue timestamps              false
+  view instancing tier               0
+  raytracing tier                    0
+  render passes tier                 0
+  mesh shader tier                   0
+  enhanced barriers                  false
+  GPU VA bits per process            40
+
+## Environment variables  (t=0.86s)
+  names                              ALLUSERSPROFILE, APPDATA, AuxiliaryDrive, COMPUTERNAME, ComSpec, CommonProgramFiles, CommonProgramFiles(x86), CommonProgramW6432, DOTNET_EnableWriteXorExecute, DriverData, LOCALAPPDATA, LogDrive, NUMBER_OF_PROCESSORS, OS, PATHEXT, PROCESSOR_ARCHITECTURE, PROCESSOR_IDENTIFIER, PROCESSOR_LEVEL, PROCESSOR_REVISION, PUBLIC, Path, ProfileDrive, ProgramData, ProgramFiles, ProgramFiles(x86), ProgramW6432, SettingsDrive, SystemDrive, SystemRoot, SystemTemp, TDKToolsDrive, TDKToolsPath, TEMP, TMP, TemporaryDrive, TestScratchDrive, ToolsDrive, ToolsPath, USERDOMAIN, USERNAME, USERPROFILE, windir
+  TEMP                               Some("Q:\\Users\\UserMgr1\\AppData\\Local\\Packages\\unofficialhorizonxboxport.spike_ea2ejkkk30nwm\\AC\\Temp")
+  TMP                                Some("Q:\\Users\\UserMgr1\\AppData\\Local\\Packages\\unofficialhorizonxboxport.spike_ea2ejkkk30nwm\\AC\\Temp")
+  LOCALAPPDATA                       Some("Q:\\Users\\UserMgr1\\AppData\\Local\\Packages\\unofficialhorizonxboxport.spike_ea2ejkkk30nwm\\AC")
+  APPDATA                            Some("Q:\\Users\\UserMgr1\\AppData\\Roaming")
+  USERPROFILE                        Some("Q:\\Users\\UserMgr1")
+  HOME                               None
+
+## wgpu on DirectX 12 through the CoreWindow surface  (t=0.86s)
+  wgpu::Instance::new                721.024µs
+  wgpu DX12 adapters                 2
+    SraKmd_arden (Dx12, IntegratedGpu, driver "10.0.26100.9662")
+    Microsoft Basic Render Driver (Dx12, Cpu, driver "10.0.26100.9652")
+  create_surface (CoreWindow)        ok
+  renderer                           SraKmd_arden (Dx12, IntegratedGpu)
+  adapter info: AdapterInfo {
+    name: "SraKmd_arden",
+    vendor: 5140,
+    device: 53248,
+    device_type: IntegratedGpu,
+    device_pci_bus_id: "",
+    driver: "10.0.26100.9662",
+    driver_info: "",
+    backend: Dx12,
+    subgroup_min_size: 64,
+    subgroup_max_size: 64,
+    transient_saves_memory: Some(
+        false,
+    ),
+    limit_bucket: None,
+}
+  features: Features { features_wgpu: FeaturesWGPU(TEXTURE_FORMAT_16BIT_NORM | TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES | TIMESTAMP_QUERY_INSIDE_ENCODERS | TIMESTAMP_QUERY_INSIDE_PASSES | MAPPABLE_PRIMARY_BUFFERS | TEXTURE_BINDING_ARRAY | STORAGE_RESOURCE_BINDING_ARRAY | SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING | STORAGE_TEXTURE_ARRAY_NON_UNIFORM_INDEXING | PARTIALLY_BOUND_BINDING_ARRAY | MULTI_DRAW_INDIRECT_COUNT | ADDRESS_MODE_CLAMP_TO_ZERO | ADDRESS_MODE_CLAMP_TO_BORDER | POLYGON_MODE_LINE | CLEAR_TEXTURE | TEXTURE_ATOMIC | TEXTURE_FORMAT_NV12 | TEXTURE_FORMAT_P010 | EXTERNAL_TEXTURE | PASSTHROUGH_SHADERS | MEMORY_DECORATION_COHERENT), features_webgpu: FeaturesWebGPU(DEPTH_CLIP_CONTROL | DEPTH32FLOAT_STENCIL8 | TEXTURE_COMPRESSION_BC | TEXTURE_COMPRESSION_BC_SLICED_3D | TIMESTAMP_QUERY | INDIRECT_FIRST_INSTANCE | RG11B10UFLOAT_RENDERABLE | BGRA8UNORM_STORAGE | FLOAT32_FILTERABLE | FLOAT32_BLENDABLE | DUAL_SOURCE_BLENDING | IMMEDIATES | PRIMITIVE_INDEX) }
+  limits: Limits {
+    max_texture_dimension_1d: 16384,
+    max_texture_dimension_2d: 16384,
+    max_texture_dimension_3d: 2048,
+    max_texture_array_layers: 2048,
+    max_bind_groups: 8,
+    max_bind_groups_plus_vertex_buffers: 24,
+    max_bindings_per_bind_group: 4294967295,
+    max_dynamic_uniform_buffers_per_pipeline_layout: 8,
+    max_dynamic_storage_buffers_per_pipeline_layout: 4,
+    max_sampled_textures_per_shader_stage: 786424,
+    max_samplers_per_shader_stage: 2048,
+    max_storage_buffers_per_shader_stage: 262144,
+    max_storage_textures_per_shader_stage: 262144,
+    max_uniform_buffers_per_shader_stage: 1048576,
+    max_binding_array_elements_per_shader_stage: 1048576,
+    max_binding_array_acceleration_structure_elements_per_shader_stage: 0,
+    max_binding_array_sampler_elements_per_shader_stage: 2048,
+    max_uniform_buffer_binding_size: 65536,
+    max_storage_buffer_binding_size: 2147483644,
+    max_vertex_buffers: 16,
+    max_buffer_size: 2147483647,
+    max_vertex_attributes: 30,
+    max_vertex_buffer_array_stride: 2048,
+    max_inter_stage_shader_variables: 31,
+    min_uniform_buffer_offset_alignment: 256,
+    min_storage_buffer_offset_alignment: 32,
+    max_color_attachments: 8,
+    max_color_attachment_bytes_per_sample: 128,
+    max_compute_workgroup_storage_size: 32768,
+    max_compute_invocations_per_workgroup: 1024,
+    max_compute_workgroup_size_x: 1024,
+    max_compute_workgroup_size_y: 1024,
+    max_compute_workgroup_size_z: 64,
+    max_compute_workgroups_per_dimension: 65535,
+    max_immediate_size: 128,
+    max_non_sampler_bindings: 1000000,
+    max_task_workgroup_total_count: 0,
+    max_task_workgroups_per_dimension: 0,
+    max_mesh_workgroup_total_count: 0,
+    max_mesh_workgroups_per_dimension: 0,
+    max_task_invocations_per_workgroup: 0,
+    max_task_invocations_per_dimension: 0,
+    max_mesh_invocations_per_workgroup: 0,
+    max_mesh_invocations_per_dimension: 0,
+    max_task_payload_size: 0,
+    max_mesh_output_vertices: 0,
+    max_mesh_output_primitives: 0,
+    max_mesh_output_layers: 0,
+    max_mesh_multiview_view_count: 0,
+    max_blas_primitive_count: 0,
+    max_blas_geometry_count: 0,
+    max_tlas_instance_count: 0,
+    max_acceleration_structures_per_shader_stage: 0,
+    max_buffers_and_acceleration_structures_per_shader_stage: 4294967295,
+    max_multiview_view_count: 0,
+    max_ray_dispatch_count: 0,
+    max_ray_recursion_depth: 0,
+}
+  downlevel: DownlevelCapabilities {
+    flags: DownlevelFlags(
+        COMPUTE_SHADERS | FRAGMENT_WRITABLE_STORAGE | INDIRECT_EXECUTION | BASE_VERTEX | READ_ONLY_DEPTH_STENCIL | NON_POWER_OF_TWO_MIPMAPPED_TEXTURES | CUBE_ARRAY_TEXTURES | COMPARISON_SAMPLERS | INDEPENDENT_BLEND | VERTEX_STORAGE | ANISOTROPIC_FILTERING | FRAGMENT_STORAGE | MULTISAMPLED_SHADING | DEPTH_TEXTURE_AND_BUFFER_COPIES | WEBGPU_TEXTURE_FORMAT_SUPPORT | BUFFER_BINDINGS_NOT_16_BYTE_ALIGNED | UNRESTRICTED_INDEX_BUFFER | FULL_DRAW_INDEX_UINT32 | DEPTH_BIAS_CLAMP | VIEW_FORMATS | UNRESTRICTED_EXTERNAL_TEXTURE_COPIES | SURFACE_VIEW_FORMATS | NONBLOCKING_QUERY_RESOLVE | SHADER_F16_IN_F32 | MSL2_1 | TEXTURE_COMPRESSION,
+    ),
+    limits: DownlevelLimits,
+    shader_model: Sm5,
+}
+  surface formats                    [Bgra8UnormSrgb, Rgba8UnormSrgb, Bgra8Unorm, Rgba8Unorm, Rgb10a2Unorm, Rgba16Float]
+  surface present modes              [Mailbox, Fifo, Immediate]
+  surface alpha modes                [Opaque]
+  surface usages                     TextureUsages(COPY_SRC | COPY_DST | RENDER_ATTACHMENT)
+  request_device                     ok in 19.813968ms
+  shader + pipeline (FXC)            ok in 46.645733ms
+  surface.configure                  1920 x 1080 Bgra8Unorm Fifo
+  AppMemoryUsage after setup         263 MiB of 5120 MiB
+
+## Frame loop  (t=1.05s)
+  drawing. Stats follow at 10 s, 60 s and then every 5 minutes.
+  [t=1.05s] gamepad found (1 connected)
+  [t=10s] 600 frames presented, average 16.67 ms (60.0 fps), worst 34.2 ms, surface errors 0, memory 262 MiB of 5120 MiB
+  === the report is complete; the app keeps drawing until closed ===
+  [t=60.72s] left stick moved: (0.65, -0.12)
+  [t=60s] 2997 frames presented, average 16.68 ms (59.9 fps), worst 17.1 ms, surface errors 0, memory 262 MiB of 5120 MiB
+  [t=62.48s] gamepad A pressed: controller input works
