@@ -1,0 +1,120 @@
+diff --git a/third_party/wgpu-hal/src/dx12/adapter.rs b/third_party/wgpu-hal/src/dx12/adapter.rs
+index 621eea4..f574721 100644
+--- a/third_party/wgpu-hal/src/dx12/adapter.rs
++++ b/third_party/wgpu-hal/src/dx12/adapter.rs
+@@ -1307,9 +1307,12 @@ impl crate::Adapter for super::Adapter {
+                         None
+                     }
+                 }
++                // A CoreWindow may only be asked for its bounds on its own UI thread, and this can
++                // run on any thread, so the app supplies the size when it configures the surface.
+                 SurfaceTarget::Visual(_)
+                 | SurfaceTarget::SurfaceHandle(_)
+-                | SurfaceTarget::SwapChainPanel(_) => None,
++                | SurfaceTarget::SwapChainPanel(_)
++                | SurfaceTarget::CoreWindow(_) => None,
+             }
+         };
+ 
+@@ -1362,7 +1365,10 @@ impl crate::Adapter for super::Adapter {
+                 | wgt::TextureUses::COPY_DST,
+             present_modes,
+             composite_alpha_modes: match surface.target {
+-                SurfaceTarget::WndHandle(_) => vec![wgt::CompositeAlphaMode::Opaque],
++                // CoreWindow swap chains take only an ignored (opaque) or unspecified alpha mode.
++                SurfaceTarget::WndHandle(_) | SurfaceTarget::CoreWindow(_) => {
++                    vec![wgt::CompositeAlphaMode::Opaque]
++                }
+                 SurfaceTarget::Visual(_)
+                 | SurfaceTarget::VisualFromWndHandle { .. }
+                 | SurfaceTarget::SurfaceHandle(_)
+diff --git a/third_party/wgpu-hal/src/dx12/instance.rs b/third_party/wgpu-hal/src/dx12/instance.rs
+index fdb63bc..75724a6 100644
+--- a/third_party/wgpu-hal/src/dx12/instance.rs
++++ b/third_party/wgpu-hal/src/dx12/instance.rs
+@@ -157,8 +157,29 @@ impl crate::Instance for super::Instance {
+                     hdr_source: Some(auxil::dxgi::hdr::DxgiHdrSource::new(handle)),
+                 })
+             }
++            raw_window_handle::RawWindowHandle::WinRt(handle) => {
++                // A UWP CoreWindow (the app's ICoreWindow). The handle borrows it; the surface
++                // keeps a reference of its own. There is no HWND or monitor behind it, so no
++                // HDR source: the display reports no HDR, which is what we want on Xbox.
++                let raw = handle.core_window.as_ptr();
++                let core_window = unsafe {
++                    <windows_core::IUnknown as windows_core::Interface>::from_raw_borrowed(&raw)
++                }
++                .ok_or_else(|| crate::InstanceError::new(String::from("CoreWindow is null")))?
++                .clone();
++
++                Ok(super::Surface {
++                    factory: self.factory.clone(),
++                    factory_media: self.factory_media.clone(),
++                    target: SurfaceTarget::CoreWindow(core_window),
++                    supports_allow_tearing: self.supports_allow_tearing,
++                    swap_chain: RwLock::new(None),
++                    options: self.options.clone(),
++                    hdr_source: None,
++                })
++            }
+             _ => Err(crate::InstanceError::new(format!(
+-                "window handle {window_handle:?} is not a Win32 handle"
++                "window handle {window_handle:?} is not a Win32 or WinRT (CoreWindow) handle"
+             ))),
+         }
+     }
+diff --git a/third_party/wgpu-hal/src/dx12/mod.rs b/third_party/wgpu-hal/src/dx12/mod.rs
+index f269e36..2e8b0e3 100644
+--- a/third_party/wgpu-hal/src/dx12/mod.rs
++++ b/third_party/wgpu-hal/src/dx12/mod.rs
+@@ -630,6 +630,10 @@ enum SurfaceTarget {
+     /// Borrowed, lifetime externally managed
+     SurfaceHandle(Foundation::HANDLE),
+     SwapChainPanel(types::ISwapChainPanelNative),
++    /// A UWP `Windows.UI.Core.CoreWindow`, from `RawWindowHandle::WinRt`. We hold our own
++    /// reference. Its swap chain is made with `CreateSwapChainForCoreWindow`, so it must be
++    /// FLIP_* with an opaque (IGNORE) or unspecified alpha mode, which `configure` already uses.
++    CoreWindow(windows_core::IUnknown),
+ }
+ 
+ pub struct Surface {
+@@ -1590,6 +1594,17 @@ impl crate::Surface for Surface {
+                             )
+                         }
+                     }
++                    SurfaceTarget::CoreWindow(ref core_window) => {
++                        profiling::scope!("IDXGIFactory2::CreateSwapChainForCoreWindow");
++                        unsafe {
++                            self.factory.CreateSwapChainForCoreWindow(
++                                &device.present_queue,
++                                core_window,
++                                &desc,
++                                None,
++                            )
++                        }
++                    }
+                 };
+ 
+                 let swap_chain1 = swap_chain1.map_err(|err| {
+@@ -1598,7 +1613,10 @@ impl crate::Surface for Surface {
+                 })?;
+ 
+                 match &self.target {
+-                    SurfaceTarget::WndHandle(_) | SurfaceTarget::SurfaceHandle(_) => {}
++                    // A CoreWindow swap chain is bound to its window when it is created.
++                    SurfaceTarget::WndHandle(_)
++                    | SurfaceTarget::SurfaceHandle(_)
++                    | SurfaceTarget::CoreWindow(_) => {}
+                     SurfaceTarget::VisualFromWndHandle {
+                         handle,
+                         dcomp_state,
+@@ -1683,7 +1701,8 @@ impl crate::Surface for Surface {
+             SurfaceTarget::Visual(_)
+             | SurfaceTarget::VisualFromWndHandle { .. }
+             | SurfaceTarget::SurfaceHandle(_)
+-            | SurfaceTarget::SwapChainPanel(_) => {}
++            | SurfaceTarget::SwapChainPanel(_)
++            | SurfaceTarget::CoreWindow(_) => {}
+         }
+ 
+         unsafe { swap_chain.SetMaximumFrameLatency(config.maximum_frame_latency) }

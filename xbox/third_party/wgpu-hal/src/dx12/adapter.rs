@@ -1307,9 +1307,12 @@ impl crate::Adapter for super::Adapter {
                         None
                     }
                 }
+                // A CoreWindow may only be asked for its bounds on its own UI thread, and this can
+                // run on any thread, so the app supplies the size when it configures the surface.
                 SurfaceTarget::Visual(_)
                 | SurfaceTarget::SurfaceHandle(_)
-                | SurfaceTarget::SwapChainPanel(_) => None,
+                | SurfaceTarget::SwapChainPanel(_)
+                | SurfaceTarget::CoreWindow(_) => None,
             }
         };
 
@@ -1362,7 +1365,10 @@ impl crate::Adapter for super::Adapter {
                 | wgt::TextureUses::COPY_DST,
             present_modes,
             composite_alpha_modes: match surface.target {
-                SurfaceTarget::WndHandle(_) => vec![wgt::CompositeAlphaMode::Opaque],
+                // CoreWindow swap chains take only an ignored (opaque) or unspecified alpha mode.
+                SurfaceTarget::WndHandle(_) | SurfaceTarget::CoreWindow(_) => {
+                    vec![wgt::CompositeAlphaMode::Opaque]
+                }
                 SurfaceTarget::Visual(_)
                 | SurfaceTarget::VisualFromWndHandle { .. }
                 | SurfaceTarget::SurfaceHandle(_)
