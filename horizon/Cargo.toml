@@ -1,5 +1,5 @@
 [workspace]
-exclude = ["crates/horizon-telemetry-server", "launcher", "crates/horizon-mod-registry", "third_party/wgpu-hal", "third_party/naga", "third_party/libmimalloc-sys", "third_party/winit", "tools/fixtures/paper-trace-mod"]
+exclude = ["crates/horizon-telemetry-server", "launcher", "crates/horizon-mod-registry", "third_party/wgpu-hal", "third_party/naga", "third_party/libmimalloc-sys", "third_party/winit", "third_party/wasmtime", "tools/fixtures/paper-trace-mod"]
 members = [
     "crates/horizon-guest-stack",
     "crates/horizon-mod-vocab",
@@ -125,6 +125,9 @@ libmimalloc-sys = { path = "third_party/libmimalloc-sys" }
 # winit 0.30.13 with a UWP (CoreWindow) backend for the unofficial Xbox port; other targets build
 # it unchanged (docs/xbox/UPSTREAM-CHANGES.md in the port repository).
 winit = { path = "third_party/winit" }
+# wasmtime 50.0.1 that looks up AddVectoredContinueHandler/RemoveVectoredContinueHandler at run
+# time on UWP targets (unofficial Xbox port); other targets build it unchanged.
+wasmtime = { path = "third_party/wasmtime" }
 
 # Line tables keep file:line in backtraces; full debug info made every
 # example and test binary hundreds of megabytes and slow to link.

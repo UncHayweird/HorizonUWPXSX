@@ -1,13 +1,13 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-12 (phase 2 code written; waiting on the first full CI build).
+Last updated: 2026-12-12 (first full CI build linked; fixing its import audit findings).
 
 ## Where things stand
 
 | Phase | State |
 |---|---|
 | 0: CI pipeline and hardware spike | **Done.** Ran on an Xbox Series X on 2026-12-12; everything worked ([results](#phase-0-results-xbox-series-x)). |
-| 1: Horizon builds for UWP | **In progress.** `cargo check` passes for the UWP target; the first full CI build (link and import audit) is running. |
+| 1: Horizon builds for UWP | **In progress.** The first full CI build (run 1) linked a 178 MB exe. Its import audit found three start-up imports outside the UWP list; build 2 removes or allows them (see "Import audit is strict" below). |
 | 2: CoreWindow host inside Horizon | **Code written**, waiting on phase 1's build. Test: [PHASE2-TEST.md](PHASE2-TEST.md) (the "game files missing" screen). |
 | 3: Playable on Xbox | Not started. |
 | 4: Sound | Not started. The spike suggests cpal's WASAPI path may already work. |
@@ -86,6 +86,13 @@ through Device Portal's REST API instead.
   App Certification Kit's supported-API list, because the console may refuse to load such an exe.
   ntdll's native API (used by Rust's std and by mio) is the exception: every Windows has it.
   Delay-loaded DLLs are reported but allowed. They only matter if the code calls them.
+  Functions outside the list that the phase 0 test found on the console (`CONFIRMED` in
+  `xbox/tools/check_imports.py`, such as `ProcessPrng`, which Rust's std uses for random numbers)
+  are reported but allowed too.
+- **Run 1's audit findings (fixed for run 2).** wasmtime imported `AddVectoredContinueHandler` and
+  `RemoveVectoredContinueHandler`: the patched copy in `horizon/third_party/wasmtime` looks them up
+  at run time on UWP instead. horizon-threads imported `GetActiveProcessorGroupCount`: UWP builds
+  skip that call. `ProcessPrng` was confirmed by the phase 0 test, so the audit allows it.
 - **C runtime: the normal UWP one.** The exe links the store CRT (`vcruntime140_app.dll` plus the OS's
   UCRT). That DLL comes from the `Microsoft.VCLibs.140.00` framework package, which every build
   artifact includes under `Dependencies/x64`. The static CRT (`+crt-static`) isn't used: MSVC ships

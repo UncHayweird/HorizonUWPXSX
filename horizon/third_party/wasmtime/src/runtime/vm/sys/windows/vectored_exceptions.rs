@@ -92,6 +92,65 @@ use std::io;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::System::Diagnostics::Debug::*;
 
+// Unofficial Xbox port: UWP apps are only sure to get the Windows calls Microsoft lists for them, and
+// `AddVectoredContinueHandler` and `RemoveVectoredContinueHandler` are not on that list. A call
+// imported the normal way that the console lacks stops the game before it starts, so on UWP targets
+// they are looked up when first used instead. Without them, Wasmtime still catches wasm traps with
+// its exception handler; the continue handler only matters when another runtime (such as Go's)
+// installs continue handlers of its own, which nothing in this app does.
+#[cfg(target_vendor = "uwp")]
+#[allow(non_snake_case, reason = "named after the Windows calls they stand in for")]
+mod continue_handlers {
+    use std::ffi::c_void;
+    use windows_sys::Win32::System::Diagnostics::Debug::PVECTORED_EXCEPTION_HANDLER;
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+
+    type Add = unsafe extern "system" fn(u32, PVECTORED_EXCEPTION_HANDLER) -> *mut c_void;
+    type Remove = unsafe extern "system" fn(*const c_void) -> u32;
+
+    /// "kernel32.dll" as a nul-terminated UTF-16 string.
+    const KERNEL32: [u16; 13] = {
+        let ascii = b"kernel32.dll\0";
+        let mut wide = [0u16; 13];
+        let mut i = 0;
+        while i < ascii.len() {
+            wide[i] = ascii[i] as u16;
+            i += 1;
+        }
+        wide
+    };
+
+    fn lookup(name: &'static [u8]) -> Option<unsafe extern "system" fn() -> isize> {
+        unsafe {
+            let module = GetModuleHandleW(KERNEL32.as_ptr());
+            if module.is_null() {
+                return None;
+            }
+            GetProcAddress(module, name.as_ptr())
+        }
+    }
+
+    /// Returns null, as the real call does on failure, when the call is missing.
+    pub unsafe fn AddVectoredContinueHandler(
+        first: u32,
+        handler: PVECTORED_EXCEPTION_HANDLER,
+    ) -> *mut c_void {
+        match lookup(b"AddVectoredContinueHandler\0") {
+            Some(add) => unsafe { core::mem::transmute::<_, Add>(add)(first, handler) },
+            None => core::ptr::null_mut(),
+        }
+    }
+
+    pub unsafe fn RemoveVectoredContinueHandler(handle: *const c_void) -> u32 {
+        match lookup(b"RemoveVectoredContinueHandler\0") {
+            Some(remove) => unsafe { core::mem::transmute::<_, Remove>(remove)(handle) },
+            None => 0,
+        }
+    }
+}
+#[cfg(target_vendor = "uwp")]
+use continue_handlers::{AddVectoredContinueHandler, RemoveVectoredContinueHandler};
+
 /// Function which may handle custom signals while processing traps.
 pub type SignalHandler = Box<dyn Fn(*mut EXCEPTION_POINTERS) -> bool + Send + Sync>;
 
@@ -120,7 +179,9 @@ impl TrapHandler {
             );
         }
         let continue_handler = unsafe { AddVectoredContinueHandler(1, Some(continue_handler)) };
-        if continue_handler.is_null() {
+        // Unofficial Xbox port: on UWP targets a missing continue handler is not fatal (see
+        // `continue_handlers` above).
+        if continue_handler.is_null() && !cfg!(target_vendor = "uwp") {
             panic!(
                 "failed to add continue handler: {}",
                 io::Error::last_os_error()
@@ -145,6 +206,10 @@ impl Drop for TrapHandler {
                     io::Error::last_os_error()
                 );
                 libc::abort();
+            }
+            // Unofficial Xbox port: nothing to remove when the continue handler was never added.
+            if self.continue_handler.is_null() {
+                return;
             }
             let rc = RemoveVectoredContinueHandler(self.continue_handler);
             if rc == 0 {

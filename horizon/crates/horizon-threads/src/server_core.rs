@@ -649,10 +649,14 @@ mod os {
     use windows_sys::Win32::System::SystemInformation::{
         CpuSetInformation, GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION,
     };
+    // Unofficial Xbox port: `GetActiveProcessorGroupCount` is not among the calls UWP apps are
+    // sure to get, so UWP builds leave it out. The loop in `topology` still gives up on any
+    // processor outside group 0.
+    #[cfg(not(target_vendor = "uwp"))]
+    use windows_sys::Win32::System::Threading::GetActiveProcessorGroupCount;
     use windows_sys::Win32::System::Threading::{
-        GetActiveProcessorGroupCount, GetCurrentProcess, GetCurrentThread, GetProcessAffinityMask,
-        GetProcessDefaultCpuSets, GetThreadGroupAffinity, GetThreadSelectedCpuSets,
-        SetThreadSelectedCpuSets,
+        GetCurrentProcess, GetCurrentThread, GetProcessAffinityMask, GetProcessDefaultCpuSets,
+        GetThreadGroupAffinity, GetThreadSelectedCpuSets, SetThreadSelectedCpuSets,
     };
 
     /// Logical processor index → CPU set id, for the machine's one processor group.
@@ -677,6 +681,7 @@ mod os {
         // SAFETY: plain calls; the out pointers are live locals, the buffer is as long as said,
         // and each record is read within the length the system returned, by its own size.
         unsafe {
+            #[cfg(not(target_vendor = "uwp"))]
             if GetActiveProcessorGroupCount() != 1 {
                 return None;
             }
@@ -739,7 +744,12 @@ mod os {
                         return None;
                     }
                     ids.push((cpu, set.Id));
-                    if process_mask & (1usize << cpu) != 0 {
+                    // Unofficial Xbox port: a CPU set reserved for another process (allocated,
+                    // but not to this one) is not for this process's threads. On the console
+                    // the system keeps one core this way.
+                    let flags = set.Anonymous1.AllFlags;
+                    let foreign = flags & 2 != 0 && flags & 4 == 0;
+                    if process_mask & (1usize << cpu) != 0 && !foreign {
                         allowed.push(cpu);
                     }
                     match cores.iter_mut().find(|(index, _)| *index == set.CoreIndex) {

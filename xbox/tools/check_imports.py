@@ -25,6 +25,18 @@ from collections import defaultdict
 PACKAGED = {"vcruntime140_app.dll", "vcruntime140_1_app.dll", "msvcp140_app.dll"}
 DESKTOP_CRT = {"vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"}
 
+# Functions outside the list that the phase 0 spike found on the console (Xbox Series X, OS
+# 10.0.26100, docs/xbox/reports/phase0-series-x-run3.txt): GetProcAddress returned them. Not a
+# start-up risk on that console. Add only what a console report shows.
+CONFIRMED = {
+    "bcryptprimitives.dll": {"ProcessPrng"},
+    "kernel32.dll": {
+        "LoadLibraryExW", "CreateHardLinkW", "AddVectoredExceptionHandler",
+        "SetThreadStackGuarantee", "GetCurrentThreadStackLimits", "SetThreadSelectedCpuSets",
+        "CreateFiberEx", "CreateJobObjectW", "CreateProcessW", "GetActiveProcessorCount",
+    },
+}
+
 
 def parse_imports(text):
     """Returns {"imports": {dll: [funcs]}, "delay": {dll: [funcs]}} from dumpbin /imports."""
@@ -145,6 +157,7 @@ def main():
             unlisted = []
             elsewhere = []
             native = []
+            confirmed = []
             if supported and dll not in PACKAGED and not dll.startswith("api-ms-win-crt-"):
                 for f in funcs:
                     if f in by_module.get(dll, ()) or f.startswith("#"):
@@ -153,6 +166,8 @@ def main():
                         elsewhere.append(f)
                     elif dll == "ntdll.dll" and re.match(r"(Nt|Zw|Rtl)[A-Z]", f):
                         native.append(f)
+                    elif f in CONFIRMED.get(dll, ()):
+                        confirmed.append(f)
                     else:
                         unlisted.append(f)
             tag = ""
@@ -168,6 +183,9 @@ def main():
                 # leaves it out because the Store does not allow it, which Dev Mode does not check.
                 out.append(f"    native API, outside the Store list but in every ntdll: {', '.join(sorted(native))}")
                 notes.append(f"{dll} native API (present on every Windows): {', '.join(sorted(native))}")
+            if confirmed:
+                out.append(f"    outside the list, but the phase 0 test found them on the console: {', '.join(sorted(confirmed))}")
+                notes.append(f"{dll} (found on the console in phase 0): {', '.join(sorted(confirmed))}")
             if unlisted:
                 out.append(f"    NOT in the supported-API list: {', '.join(sorted(unlisted))}")
                 if section == "imports":

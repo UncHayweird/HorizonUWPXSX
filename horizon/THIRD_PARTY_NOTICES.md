@@ -109,6 +109,17 @@ select it. The backend drives the app's one `CoreWindow` through its `CoreDispat
 targets build winit unchanged. Its `docs/`, `examples/` and `tests/` folders are left out. It is
 licensed under Apache-2.0 (`LICENSE` in that folder).
 
+## wasmtime
+
+`third_party/wasmtime` is [wasmtime](https://github.com/bytecodealliance/wasmtime) 50.0.1 by the
+Bytecode Alliance and its contributors. The unofficial Xbox port changed
+`src/runtime/vm/sys/windows/vectored_exceptions.rs` so that on UWP targets it looks up
+`AddVectoredContinueHandler` and `RemoveVectoredContinueHandler` when first used and goes on
+without the continue handler if they are missing, and added the `Win32_System_LibraryLoader`
+windows-sys feature that lookup needs to `Cargo.toml`. Other targets build it unchanged. Its
+`tests/` and `proptest-regressions/` folders are left out. It is licensed under Apache-2.0 with the
+LLVM exception (`LICENSE` in that folder).
+
 ## naga
 
 `third_party/naga` is [naga](https://github.com/gfx-rs/wgpu) 30.0.1 by the gfx-rs developers, with

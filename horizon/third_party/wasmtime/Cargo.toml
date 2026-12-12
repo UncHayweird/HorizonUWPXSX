@@ -511,6 +511,9 @@ features = [
     "Win32_System_SystemInformation",
     "Win32_Storage_FileSystem",
     "Win32_Security",
+    # Unofficial Xbox port: vectored_exceptions.rs looks up the continue-handler calls at run time
+    # on UWP targets.
+    "Win32_System_LibraryLoader",
 ]
 optional = true
 
