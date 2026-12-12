@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-12 (phase 2 console test 1 done; build 3 adds input logging).
+Last updated: 2026-12-12 (phase 2 passed on the console with build 4; phase 3 next).
 
 ## Where things stand
 
@@ -8,7 +8,7 @@ Last updated: 2026-12-12 (phase 2 console test 1 done; build 3 adds input loggin
 |---|---|
 | 0: CI pipeline and hardware spike | **Done.** Ran on an Xbox Series X on 2026-12-12; everything worked ([results](#phase-0-results-xbox-series-x)). |
 | 1: Horizon builds for UWP | **Done.** xbox-horizon build 2 (commit `57244b6`) links, passes the strict import audit (20 DLLs at start-up, none outside the list except `ProcessPrng`, which phase 0 confirmed, and ntdll), and packs a signed 64 MB `.appx`. Build 1 had three start-up imports outside the list (see "Run 1's audit findings" below). |
-| 2: CoreWindow host inside Horizon | **Partly passed.** Build 2 on the console: window, DirectX 12 (HDR10, 1920x1080) and text work, and the "files missing" screen shows. Controller, keyboard and mouse gave no visible reaction, and the log has no input lines. Build 3 adds input logging and lets A/B close that screen; retest with [PHASE2-TEST.md](PHASE2-TEST.md). |
+| 2: CoreWindow host inside Horizon | **Done.** Build 4 on the Series X: window, DirectX 12 (HDR10, 1920x1080), text, keyboard (Esc) and controller (gilrs sees "Xbox One Game Controller"; A closes the screen) all work. The mouse sends nothing at all (see "Phase 2 console test 2"). |
 | 3: Playable on Xbox | Not started. |
 | 4: Sound | Not started. The spike suggests cpal's WASAPI path may already work. |
 | 5: Online sign-in (optional) | Not started. Needs your own Azure app and Mojang's approval. |
@@ -111,6 +111,26 @@ through Device Portal's REST API instead.
 - **Package identity** `UnofficialHorizonXboxPort.Spike`, display name "Horizon port spike
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
+
+## Phase 2 console test 2 (build 4, 2026-12-12)
+
+- **Controller works through gilrs** (Windows.Gaming.Input): "Controller connected: Xbox One
+  Game Controller" about a second after the first frame; A closed the screen. The CoreWindow also
+  reports its buttons as keys (virtual keys 195 to 218), which the backend only logs.
+- **Keyboard works:** Esc arrives as virtual key 27, scan code 0x1, and closes the screen.
+- **Mouse: nothing arrives.** The tester moved and clicked a USB mouse; the log has no pointer
+  events and no `MouseDevice.MouseMoved` motion, though setting the arrow cursor succeeded. So
+  it's not only that no pointer is drawn: the console doesn't pass the mouse to this app.
+  Parked; controllers come first.
+- **Slow first frame: 24 s,** nearly all of it in "creating the pipelines" (the watchdog logged
+  the loop stalled there). FXC compiles every HLSL shader at start. The full game has many more
+  pipelines, so phase 3 needs DXC (Horizon uses it on integrated GPUs when `dxcompiler.dll` is
+  beside the exe, and the Series X reports `IntegratedGpu`), a shader cache, or both.
+- **Cores:** memory limit 5.00 GiB (so it runs as a Game), yet still no CPU set "allocated to
+  this process", even checked after the window came up and retried for a second. The window only
+  turned visible after the first frame, 24 s in; phase 0's spike drew within a fraction of a
+  second, which may be the difference. Pools are sized to all 8 processors for now.
+- GPU name `SraKmd_arden`: Arden is the Series X GPU.
 
 ## Phase 2 console test 1 (build 2, 2026-12-12)
 
