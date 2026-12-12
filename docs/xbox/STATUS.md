@@ -122,6 +122,9 @@ through Device Portal's REST API instead.
   ignores controllers, quits on Esc, and only has a Quit button for the mouse. The log had no
   input lines, so it can't tell "input never arrived" from "the loop stopped after the first
   frame". Build 3 logs both (winit `diagnostics.rs`).
+- Retried: **Esc on a USB keyboard closes the screen.** So keyboard input reaches the game
+  through the CoreWindow, and the event loop keeps running after the first frame. Still
+  unknown: the mouse (no pointer was visible) and controllers through gilrs.
 - No CPU set was allocated to the process (phase 0 had six), though it was set to Game. The host
   looked before `CoreApplication::Run`; phase 0 looked inside `IFrameworkView::Run`. Build 3
   looks once the window is up (retrying for up to a second), then sets `HORIZON_WORKER_THREADS`
