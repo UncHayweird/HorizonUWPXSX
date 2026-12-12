@@ -1,14 +1,14 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-12 (phase 0 report received).
+Last updated: 2026-12-12 (phase 2 code written; waiting on the first full CI build).
 
 ## Where things stand
 
 | Phase | State |
 |---|---|
 | 0: CI pipeline and hardware spike | **Done.** Ran on an Xbox Series X on 2026-12-12; everything worked ([results](#phase-0-results-xbox-series-x)). |
-| 1: Horizon builds for UWP | **In progress.** |
-| 2: CoreWindow host inside Horizon | Not started. |
+| 1: Horizon builds for UWP | **In progress.** `cargo check` passes for the UWP target; the first full CI build (link and import audit) is running. |
+| 2: CoreWindow host inside Horizon | **Code written**, waiting on phase 1's build. Test: [PHASE2-TEST.md](PHASE2-TEST.md) (the "game files missing" screen). |
 | 3: Playable on Xbox | Not started. |
 | 4: Sound | Not started. The spike suggests cpal's WASAPI path may already work. |
 | 5: Online sign-in (optional) | Not started. Needs your own Azure app and Mojang's approval. |
@@ -96,6 +96,45 @@ Mojang's approval. It would also still need the Java preparation step.
   `XBOX_SIGNING_PFX_BASE64` and `XBOX_SIGNING_PFX_PASSWORD` makes every build use one certificate.
 - **Package identity** `UnofficialHorizonXboxPort.Spike`, display name "Horizon port spike
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
+  The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
+
+## Phase 2 design (2026-12-12)
+
+- **winit gets a UWP backend instead of Horizon getting a `HostWindow` layer.** The handoff
+  planned to put Horizon's window behind a new trait, which touches about 22 files and every
+  upstream update after. Instead, winit 0.30.13 is vendored in `horizon/third_party/winit` with a
+  new backend (`src/platform_impl/uwp/`), patched in through `[patch.crates-io]`. Horizon's own
+  code keeps using winit unchanged, so upstream updates stay simple. The backend:
+  - runs the event loop on the CoreWindow's thread, pumping `CoreDispatcher::ProcessEvents`
+    (`Poll`, `Wait` and `WaitUntil`, the last with 1 ms high-resolution sleeps);
+  - gives one window, the CoreWindow, whose `ICoreWindow` pointer goes to wgpu as a WinRT
+    window handle (`CreateSwapChainForCoreWindow`, from the phase 0 hal patch);
+  - maps keys by scan code (set 1, extended keys as `0xE0xx`), with text from
+    `CharacterReceived`, system keys (Alt, F10) from `AcceleratorKeyActivated`, and gamepad and
+    remote navigation keys left out, since the game reads the controller through
+    Windows.Gaming.Input;
+  - maps the mouse: pointer position, buttons, wheel, and raw motion from
+    `MouseDevice::MouseMoved`. A hidden or grabbed cursor is a null `PointerCursor`, UWP's
+    relative-mouse mode;
+  - sends focus, visibility, size, and suspend/resume (`Event::Suspended` holds the suspend
+    deferral until the app's handler returns);
+  - marks `BackRequested` handled, so the controller's B button doesn't send the game to the
+    dashboard.
+- **The UWP host is new port code in `xbox/uwp-host`.** It runs `CoreApplication::Run` with one
+  view and calls the game from `IFrameworkView::Run`, on the CoreWindow's thread, which has the
+  full 136 MiB stack. It sends standard output and error to `LocalState\output.txt`, and points
+  `APPDATA`, `LOCALAPPDATA`, `HOME`, `USERPROFILE`, `HORIZON_HOME`, `TEMP` and `TMP` into the
+  app's folders. The game gets `--game-dir`, `--home` and `--resources` in LocalState through a
+  new `set_arguments`, because a UWP app's command line holds only `-ServerName:`.
+- **Package** `UnofficialHorizonXboxPort.Game`, display name "Horizon port (unofficial)",
+  version `0.2.<run>.0`, with the same plain images as the spike.
+- **Shaders compile with FXC** (`d3dcompiler_47.dll`, which phase 0 found on the console). Horizon
+  would use DXC on an integrated GPU like the Xbox's, but its DLL isn't there, so it falls back to
+  FXC by design. DXC was about 50 % faster on an Intel laptop GPU, so a DXC that loads under UWP
+  is a phase 3 performance item.
+- **Still to do for a playable build (phase 3):** save the world when the console suspends the
+  game (Horizon has no `suspended` handler yet); size thread pools to the 6 cores the game gets;
+  get the prepared game files onto the console.
 
 ## Build machine facts (GitHub `windows-latest`, checked 2026-12-11)
 

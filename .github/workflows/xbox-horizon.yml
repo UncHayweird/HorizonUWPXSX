@@ -1,21 +1,33 @@
 # Builds Horizon's game executable (horizon-client, from crates/horizon-game) for the Xbox's UWP
-# target and audits its imports. Phase 1 of docs/xbox/HANDOFF.md: the exe links and would load on
-# the console. It can't run there yet: the CoreWindow host (phase 2) replaces winit's window.
+# target, audits its imports, and packs it as a signed .appx for Xbox Dev Mode (phase 2 of
+# docs/xbox/HANDOFF.md). The exe starts through xbox/uwp-host and draws its window with winit's UWP
+# backend (horizon/third_party/winit).
 #
 # Built as the handoff says (ground rule 4): the plain horizon-client executable, without Horizon's
 # extras: --no-default-features --features audio,controllers.
+#
+# A second job builds horizon-prepare.exe for desktop Windows from the same commit. It makes the
+# game's resources on a PC, from the player's own copy of the game.
 name: xbox-horizon
 
 on:
   push:
     paths:
       - 'horizon/**'
+      - 'xbox/uwp-host/**'
+      - 'xbox/AppxManifest.game.xml'
+      - 'xbox/Assets/**'
       - 'xbox/tools/check_imports.py'
+      - 'xbox/tools/package.ps1'
       - '.github/workflows/xbox-horizon.yml'
   pull_request:
     paths:
       - 'horizon/**'
+      - 'xbox/uwp-host/**'
+      - 'xbox/AppxManifest.game.xml'
+      - 'xbox/Assets/**'
       - 'xbox/tools/check_imports.py'
+      - 'xbox/tools/package.ps1'
       - '.github/workflows/xbox-horizon.yml'
   workflow_dispatch:
 
@@ -78,6 +90,8 @@ jobs:
 
       - name: Build horizon-client
         working-directory: horizon
+        env:
+          XBOX_BUILD_ID: ${{ github.run_number }} (${{ github.sha }})
         run: |
           cargo build --locked --profile fast -p horizon-game --no-default-features --features audio,controllers --target $env:TARGET "-Zbuild-std=std,panic_unwind"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -95,18 +109,62 @@ jobs:
           }
           exit $code
 
-      - name: Collect the exe
+      - name: Pack and sign
+        env:
+          SIGNING_PFX_BASE64: ${{ secrets.XBOX_SIGNING_PFX_BASE64 }}
+          SIGNING_PFX_PASSWORD: ${{ secrets.XBOX_SIGNING_PFX_PASSWORD }}
+        run: |
+          ./xbox/tools/package.ps1 -Exe "horizon/target/$env:TARGET/fast/horizon-client.exe" -Manifest AppxManifest.game.xml -ExeName horizon-client.exe -Name HorizonPort -Version "0.2.${{ github.run_number }}.0" -OutDir dist
+
+      - name: Keep the debug symbols
         if: ${{ !cancelled() }}
         run: |
           New-Item -ItemType Directory -Force dist/build-info | Out-Null
-          Copy-Item "horizon/target/$env:TARGET/fast/horizon-client.exe" dist/ -ErrorAction SilentlyContinue
           Copy-Item "horizon/target/$env:TARGET/fast/horizon_client.pdb" dist/build-info/ -ErrorAction SilentlyContinue
           Get-ChildItem dist -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: horizon-client-uwp-${{ github.run_number }}
+          name: horizon-port-${{ github.run_number }}
           path: dist/
           if-no-files-found: warn
+          retention-days: 14
+
+  prepare:
+    name: horizon-prepare (x86_64-pc-windows-msvc)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust ${{ env.RUST_VERSION }}
+        run: |
+          rustup toolchain install $env:RUST_VERSION --profile minimal --no-self-update
+          rustup default $env:RUST_VERSION
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: horizon -> target
+          key: prepare-${{ env.RUST_VERSION }}
+          save-if: ${{ github.event_name != 'pull_request' }}
+
+      - name: Build horizon-prepare
+        working-directory: horizon
+        run: |
+          cargo build --locked --release -p horizon-prepare
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force ../prepare-dist | Out-Null
+          Copy-Item target/release/horizon-prepare.exe ../prepare-dist/
+          "Built from commit ${{ github.sha }}. Use it only with the Xbox build from the same run." | Out-File -Encoding utf8 ../prepare-dist/COMMIT.txt
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: horizon-prepare-${{ github.run_number }}
+          path: prepare-dist/
           retention-days: 14
