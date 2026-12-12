@@ -132,9 +132,13 @@ Mojang's approval. It would also still need the Java preparation step.
   would use DXC on an integrated GPU like the Xbox's, but its DLL isn't there, so it falls back to
   FXC by design. DXC was about 50 % faster on an Intel laptop GPU, so a DXC that loads under UWP
   is a phase 3 performance item.
+- **Thread pools get the 6 cores the game is given.** The host counts the CPU sets marked as
+  the process's and sets `HORIZON_WORKER_THREADS` (Horizon's own override) to that number, since
+  `available_parallelism` says 8.
 - **Still to do for a playable build (phase 3):** save the world when the console suspends the
-  game (Horizon has no `suspended` handler yet); size thread pools to the 6 cores the game gets;
-  get the prepared game files onto the console.
+  game (Horizon has no `suspended` handler yet); check that Horizon's server-thread core pinning
+  (`horizon-threads/src/server_core.rs`) picks one of the game's cores; get the prepared game
+  files onto the console.
 
 ## Build machine facts (GitHub `windows-latest`, checked 2026-12-11)
 

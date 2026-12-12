@@ -9,7 +9,9 @@
 //! - sends standard output and standard error to `output.txt` in LocalState, where Device
 //!   Portal's file explorer can fetch it;
 //! - points the variables that name data folders (`APPDATA`, `HOME`, `HORIZON_HOME`, ...) into
-//!   LocalState, so nothing tries to write where the app may not.
+//!   LocalState, so nothing tries to write where the app may not;
+//! - sizes the game's thread pools to the processors the console gives it
+//!   (`HORIZON_WORKER_THREADS`): an Xbox game sees 8 but gets 6.
 
 #![cfg(target_vendor = "uwp")]
 
@@ -29,6 +31,10 @@ use windows::Storage::ApplicationData;
 use windows::UI::Core::CoreWindow;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
+use windows::Win32::System::SystemInformation::{
+    GetSystemCpuSetInformation, SYSTEM_CPU_SET_INFORMATION,
+};
+use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
 use windows_core::{HSTRING, Ref, Result, implement};
 
@@ -97,8 +103,16 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
         let _ = std::fs::create_dir_all(folder);
     }
     capture_output(&folders);
+    let allotted = allotted_processors();
     // SAFETY: no other thread exists yet, so nothing reads the environment while it changes.
-    unsafe { redirect_data_folders(&folders) };
+    unsafe {
+        redirect_data_folders(&folders);
+        if let Some(count) = allotted
+            && std::env::var_os("HORIZON_WORKER_THREADS").is_none()
+        {
+            std::env::set_var("HORIZON_WORKER_THREADS", count.to_string());
+        }
+    }
 
     println!(
         "Unofficial Xbox port of Horizon (personal build, not made or supported by Horizon's \
@@ -107,6 +121,11 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
         option_env!("XBOX_BUILD_ID").unwrap_or("local"),
     );
     println!("LocalState: {}", folders.local_state.display());
+    println!(
+        "Processors: {} visible, {} given to this game.",
+        std::thread::available_parallelism().map_or(0, |n| n.get()),
+        allotted.map_or_else(|| "all".to_string(), |count| count.to_string()),
+    );
 
     let source: IFrameworkViewSource =
         ViewSource { game: Mutex::new(Some(Box::new(game))), folders }.into();
@@ -117,6 +136,53 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
     }
     let _ = std::io::stdout().flush();
     std::process::exit(0)
+}
+
+/// How many logical processors the system gives this process, from its CPU sets: an Xbox game
+/// sees 8 but 2 belong to the system (phase 0 test). None where no set is marked as this
+/// process's, as on a desktop PC.
+fn allotted_processors() -> Option<usize> {
+    /// `SYSTEM_CPU_SET_INFORMATION_ALLOCATED_TO_TARGET_PROCESS`.
+    const TO_THIS_PROCESS: u8 = 4;
+    // SAFETY: a pseudo-handle for this process; it needs no closing.
+    let process = unsafe { GetCurrentProcess() };
+    let mut length = 0u32;
+    // SAFETY: a size query, with no buffer.
+    let _ = unsafe { GetSystemCpuSetInformation(None, 0, &mut length, Some(process), None) };
+    if length == 0 {
+        return None;
+    }
+    // u64s, so each entry (a multiple of 8 bytes) is aligned for its fields.
+    let mut buffer = vec![0u64; (length as usize).div_ceil(8)];
+    // SAFETY: the buffer holds `length` bytes, as the size query asked.
+    let filled = unsafe {
+        GetSystemCpuSetInformation(
+            Some(buffer.as_mut_ptr().cast::<SYSTEM_CPU_SET_INFORMATION>()),
+            length,
+            &mut length,
+            Some(process),
+            None,
+        )
+    };
+    if !filled.as_bool() {
+        return None;
+    }
+    let base = buffer.as_ptr().cast::<u8>();
+    let (mut offset, mut count) = (0usize, 0usize);
+    while offset + size_of::<SYSTEM_CPU_SET_INFORMATION>() <= length as usize {
+        // SAFETY: an entry the call wrote, inside the buffer (checked above), 8-byte aligned.
+        let entry = unsafe { &*base.add(offset).cast::<SYSTEM_CPU_SET_INFORMATION>() };
+        if entry.Size == 0 {
+            break;
+        }
+        // SAFETY: the only kind of entry is a CPU set, and its flags are plain bits.
+        let flags = unsafe { entry.Anonymous.CpuSet.Anonymous1.AllFlags };
+        if flags & TO_THIS_PROCESS != 0 {
+            count += 1;
+        }
+        offset += entry.Size as usize;
+    }
+    (count > 0).then_some(count)
 }
 
 fn local_state() -> Result<PathBuf> {
