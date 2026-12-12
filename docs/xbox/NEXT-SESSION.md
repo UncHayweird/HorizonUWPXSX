@@ -1,4 +1,4 @@
-# Handoff to the next session (updated 2026-12-12: builds 12 and 13 in one CI run)
+# Handoff to the next session (updated 2026-12-12: builds 12 and 13 in CI run #12, `horizon-port-12`, green in 34 min; waiting on the console test)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
