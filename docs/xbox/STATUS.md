@@ -6,7 +6,7 @@ Last updated: 2026-12-12.
 
 | Phase | State |
 |---|---|
-| 0: CI pipeline and hardware spike | Built in CI. **Waiting for the console test** ([PHASE0-TEST.md](PHASE0-TEST.md)). |
+| 0: CI pipeline and hardware spike | Built in CI (artifact `xbox-spike-3`). **Waiting for the console test** ([PHASE0-TEST.md](PHASE0-TEST.md)). |
 | 1: Horizon builds for UWP | Not started. Waits on the phase 0 report. |
 | 2: CoreWindow host inside Horizon | Not started. |
 | 3: Playable on Xbox | Not started. |
@@ -65,6 +65,20 @@ Last updated: 2026-12-12.
   A full Horizon build will be slow on this. On a private repo, Windows runners also use up the
   monthly free Actions minutes faster than Linux ones. Making the repo public would give 4 vCPUs and
   no minute limit. The repo holds no Minecraft files, so making it public would be safe.
+
+## Phase 0 build (CI run 3, commit `b0a7910`)
+
+- `xbox-spike.exe` is 5 MB, linked with `/APPCONTAINER`, Windows GUI subsystem, 136 MiB stack reserve.
+- It links the store CRT (`vcruntime140_app.dll`) and the OS's UCRT. The package depends on
+  `Microsoft.VCLibs.140.00` 14.0.33519.0 or later, and the artifact includes that package.
+- Import audit: 25 DLLs loaded at start-up, every function on the supported-API list except ntdll's
+  native API. dxgi, oleaut32, user32 and ws2_32 are delay-loaded. The user32 functions outside the
+  list (`QueryDisplayConfig` and friends, `GetClientRect`) are only reached through wgpu-hal's
+  Win32 window path, never through the CoreWindow surface.
+- Signed with a self-signed `CN=UnofficialHorizonXboxPort` certificate. A new one is made on each run,
+  unless the `XBOX_SIGNING_PFX_*` secrets are set.
+- Run 1 failed because PowerShell split `-Zbuild-std=std,panic_unwind` at the comma. Run 2 built,
+  but the audit found start-up imports of setupapi and `GetActiveProcessorCount`. Run 3 removed both.
 
 ## What the phase 0 report answers
 
