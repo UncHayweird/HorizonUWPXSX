@@ -21,11 +21,11 @@ draws with wgpu on DirectX 12 through a CoreWindow surface. Test steps:
 |---|---|
 | `docs/xbox/HANDOFF.md` | The full plan and the source map of Horizon. |
 | `docs/xbox/STATUS.md` | Where things stand, decisions made, what the console has answered. |
-| `docs/xbox/PHASE0-TEST.md`, `PHASE2-TEST.md` | Install-and-test steps for the console (short, phone-friendly). |
+| `docs/xbox/PHASE0-TEST.md`, `PHASE2-TEST.md`, `PHASE3-TEST.md` | Install-and-test steps for the console (short, phone-friendly). |
 | `horizon/` | Horizon's source (upstream `0d80655`, imported with `git subtree --squash`), with this port's changes. |
 | `docs/xbox/UPSTREAM-CHANGES.md` | Every file this port changes inside `horizon/`, with the date and the reason. |
 | `xbox/spike/` | The phase 0 test app (standalone crate, `x86_64-uwp-windows-msvc`). |
-| `xbox/uwp-host/` | Starts the game as a UWP app: one CoreApplication view, the game on its thread. |
+| `xbox/uwp-host/` | Starts the game as a UWP app: one CoreApplication view, the game on its thread. Unpacks the game files the player uploads as a zip. |
 | `horizon/third_party/winit/` | winit with a UWP (CoreWindow) backend, so Horizon's window code runs unchanged. |
 | `xbox/patches/` | The wgpu-hal changes (a CoreWindow surface for DirectX 12) as a patch against upstream. |
 | `xbox/AppxManifest.xml`, `xbox/AppxManifest.game.xml`, `xbox/Assets/` | Package manifests (spike, game) and plain generated images. |

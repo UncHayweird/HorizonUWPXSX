@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-12 (phase 2 passed on the console with build 4; phase 3 next).
+Last updated: 2026-12-12 (phase 3 started: game files from the user's Horizon launcher).
 
 ## Where things stand
 
@@ -9,7 +9,7 @@ Last updated: 2026-12-12 (phase 2 passed on the console with build 4; phase 3 ne
 | 0: CI pipeline and hardware spike | **Done.** Ran on an Xbox Series X on 2026-12-12; everything worked ([results](#phase-0-results-xbox-series-x)). |
 | 1: Horizon builds for UWP | **Done.** xbox-horizon build 2 (commit `57244b6`) links, passes the strict import audit (20 DLLs at start-up, none outside the list except `ProcessPrng`, which phase 0 confirmed, and ntdll), and packs a signed 64 MB `.appx`. Build 1 had three start-up imports outside the list (see "Run 1's audit findings" below). |
 | 2: CoreWindow host inside Horizon | **Done.** Build 4 on the Series X: window, DirectX 12 (HDR10, 1920x1080), text, keyboard (Esc) and controller (gilrs sees "Xbox One Game Controller"; A closes the screen) all work. The mouse sends nothing at all (see "Phase 2 console test 2"). |
-| 3: Playable on Xbox | Not started. |
+| 3: Playable on Xbox | **In progress.** Build 5: the host unpacks a zip of prepared game files uploaded to LocalState. Test: [PHASE3-TEST.md](PHASE3-TEST.md). |
 | 4: Sound | Not started. The spike suggests cpal's WASAPI path may already work. |
 | 5: Online sign-in (optional) | Not started. Needs your own Azure app and Mojang's approval. |
 
@@ -47,7 +47,18 @@ from the same commit as the Xbox package, so the two always match. Downloading t
 console, as Bandit does, would need ground rules 2 and 3 changed, plus your own Azure app and
 Mojang's approval. It would also still need the Java preparation step.
 
-**Plan for getting the files onto the console (phase 3, after the phase 2 test):** the player
+**What phase 3 does (2026-12-12):** the user already has Horizon's own launcher, which signs
+in and prepares the game files on the PC. They zip its prepared folder
+(`%APPDATA%\horizon-launcher\versions\<version>\.local\horizon-client\26.3`) and upload it.
+The latest upstream `main` (`db81395`) and this port's base (`0d80655`) both write layout
+`schema` 7, `OUTPUT_VERSION` 5, and the game checks only that `horizon-resources.json` is there
+and parses, so a current nightly's files fit. If the loader rejects them, sync `horizon/` to the
+nightly's commit. `xbox/uwp-host/src/game_files.rs` unpacks the first `*.zip` in LocalState on
+a worker thread once the window is up, finds the folder holding `horizon-resources.json` (at
+most two levels down), swaps it in for `resources`, and deletes the zip; a zip without the
+manifest is left alone and logged.
+
+**The original plan (before the user offered the launcher):** the player
 zips the prepared folder on the PC (Windows' "Send to, Compressed folder") and uploads that
 one file with Device Portal's file explorer to the app's LocalState as `resources.zip`. At its
 next start the game unpacks it into `LocalState\resources` and deletes the zip. If Device

@@ -15,6 +15,8 @@
 
 #![cfg(target_vendor = "uwp")]
 
+mod game_files;
+
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Write;
@@ -28,7 +30,7 @@ use windows::ApplicationModel::Core::{
     IFrameworkViewSource_Impl,
 };
 use windows::Storage::ApplicationData;
-use windows::UI::Core::CoreWindow;
+use windows::UI::Core::{CoreProcessEventsOption, CoreWindow};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
 use windows::Win32::System::SystemInformation::{
@@ -305,6 +307,14 @@ impl IFrameworkView_Impl for View_Impl {
             let _ = window.Activate();
         }
         report_resources();
+        // Unpack game files uploaded since the last start, keeping the window answering the
+        // system meanwhile.
+        let dispatcher = CoreWindow::GetForCurrentThread().and_then(|w| w.Dispatcher()).ok();
+        game_files::unpack_uploaded(&self.folders, || {
+            if let Some(dispatcher) = &dispatcher {
+                let _ = dispatcher.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
+            }
+        });
         let game = self.game.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
         if let Some(game) = game {
             let folders = self.folders.clone();
