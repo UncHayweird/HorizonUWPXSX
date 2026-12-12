@@ -73,7 +73,7 @@ jobs:
         env:
           SPIKE_BUILD_ID: run ${{ github.run_number }}, ${{ github.sha }}
         run: |
-          cargo build --release --locked --target $env:TARGET -Zbuild-std=std,panic_unwind
+          cargo build --release --locked --target $env:TARGET "-Zbuild-std=std,panic_unwind"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Audit the exe's imports
