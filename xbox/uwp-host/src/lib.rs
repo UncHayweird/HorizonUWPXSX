@@ -122,10 +122,24 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
     );
     println!("LocalState: {}", folders.local_state.display());
     println!(
-        "Processors: {} visible, {} given to this game.",
+        "Processors: {} visible, {} given to this game alone.",
         std::thread::available_parallelism().map_or(0, |n| n.get()),
-        allotted.map_or_else(|| "all".to_string(), |count| count.to_string()),
+        allotted.map_or_else(|| "none".to_string(), |count| count.to_string()),
     );
+    // A Game gets about 5 GiB and cores of its own; an App gets about 1 GiB and shares the
+    // system's cores. Dev Home's "App type" setting decides which.
+    let memory_limit = windows::System::MemoryManager::AppMemoryUsageLimit().unwrap_or(0);
+    println!(
+        "Memory limit: {:.2} GiB.",
+        memory_limit as f64 / (1u64 << 30) as f64
+    );
+    if allotted.is_none() || memory_limit < 3 << 30 {
+        println!(
+            "This looks like it runs as an App, not a Game: it has no cores of its own and less \
+             memory. In Dev Home, highlight it, press View, then View details, and set App type \
+             to Game."
+        );
+    }
 
     let source: IFrameworkViewSource =
         ViewSource { game: Mutex::new(Some(Box::new(game))), folders }.into();

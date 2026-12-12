@@ -16,6 +16,10 @@ struct Missing {
     api: horizon_client::graphics::GraphicsApi,
     settings: Settings,
     error: Option<Box<dyn std::error::Error>>,
+    /// Unofficial Xbox port: the controllers, as most console players have nothing else. A or B
+    /// quits, and the log says which controllers the game sees.
+    #[cfg(all(target_vendor = "uwp", feature = "controllers"))]
+    pads: Option<gilrs::Gilrs>,
 }
 
 /// Shows the screen until the player closes it.
@@ -40,6 +44,8 @@ pub(super) fn show(looked_in: &std::path::Path, settings: &Settings) -> Result<(
         api: settings.horizon.effective_api(),
         settings: settings.clone(),
         error: None,
+        #[cfg(all(target_vendor = "uwp", feature = "controllers"))]
+        pads: open_pads(),
     };
 
     EventLoop::new()?.run_app(&mut app)?;
@@ -173,9 +179,65 @@ impl ApplicationHandler for Missing {
             event_loop.exit();
             return;
         }
+        #[cfg(all(target_vendor = "uwp", feature = "controllers"))]
+        if self.pad_quits() {
+            event_loop.exit();
+            return;
+        }
         // Wake now and then for Ctrl+C in the console; redraws come with events.
         event_loop.set_control_flow(ControlFlow::WaitUntil(
             Instant::now() + Duration::from_millis(250),
         ));
+    }
+}
+
+/// Unofficial Xbox port: opens the controllers for the screen, and logs those already there.
+#[cfg(all(target_vendor = "uwp", feature = "controllers"))]
+fn open_pads() -> Option<gilrs::Gilrs> {
+    match gilrs::Gilrs::new() {
+        Ok(pads) => {
+            let mut any = false;
+            for (_, pad) in pads.gamepads() {
+                log::info!("Controller connected: {}", pad.name());
+                any = true;
+            }
+            if !any {
+                log::info!("No controller connected yet");
+            }
+            Some(pads)
+        }
+        Err(e) => {
+            log::warn!("Horizon: controllers are unavailable: {e}");
+            None
+        }
+    }
+}
+
+#[cfg(all(target_vendor = "uwp", feature = "controllers"))]
+impl Missing {
+    /// Reads the controllers' events; true when A or B was pressed. Logs connections and the
+    /// first few presses, so a tester's log shows whether the controller reached the game.
+    fn pad_quits(&mut self) -> bool {
+        static LOGGED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let Some(pads) = &mut self.pads else {
+            return false;
+        };
+        let mut quit = false;
+        while let Some(gilrs::Event { id, event, .. }) = pads.next_event() {
+            match event {
+                gilrs::EventType::Connected => {
+                    log::info!("Controller connected: {}", pads.gamepad(id).name());
+                }
+                gilrs::EventType::Disconnected => log::info!("Controller disconnected"),
+                gilrs::EventType::ButtonPressed(button, _) => {
+                    if LOGGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 10 {
+                        log::info!("Controller button pressed: {button:?}");
+                    }
+                    quit |= matches!(button, gilrs::Button::South | gilrs::Button::East);
+                }
+                _ => {}
+            }
+        }
+        quit
     }
 }

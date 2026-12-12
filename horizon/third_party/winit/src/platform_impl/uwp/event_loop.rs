@@ -42,6 +42,7 @@ use crate::window::{
     WindowId as RootWindowId,
 };
 
+use super::diagnostics::{self, Diagnostics, Kind};
 use super::{
     keyboard, DeviceId, KeyEventExtra, MonitorHandle, OsError, PlatformSpecificEventLoopAttributes,
     WindowId,
@@ -55,9 +56,13 @@ enum Raw {
     Focused(bool),
     Closed,
     Key { vk: i32, status: CorePhysicalKeyStatus, pressed: bool },
+    /// A controller or remote button, which the CoreWindow also reports as a key. Only logged:
+    /// the game reads controllers itself.
+    ControllerKey { vk: i32, pressed: bool },
     /// One UTF-16 code unit from `CharacterReceived`.
     Char(u32),
-    Pointer { kind: PointerKind, x: f32, y: f32, buttons: u8 },
+    /// `device` is the `PointerDeviceType` (0 touch, 1 pen, 2 mouse), for the log.
+    Pointer { kind: PointerKind, x: f32, y: f32, buttons: u8, device: i32 },
     Wheel { delta: i32, horizontal: bool },
     MouseMotion { x: i32, y: i32 },
     Suspending(SuspendingDeferral),
@@ -112,6 +117,8 @@ pub(crate) struct Shared {
     /// `EventLoopProxy` sent something since the loop last looked.
     user_event_pending: AtomicBool,
     queue: Mutex<VecDeque<Raw>>,
+    /// What reached the loop, for the port's log.
+    pub(crate) diagnostics: Arc<Diagnostics>,
 }
 
 impl Shared {
@@ -173,12 +180,23 @@ impl Shared {
             (state.cursor_visible, state.cursor_grab)
         };
         let Some(window) = self.core_window() else { return };
-        if visible && grab == CursorGrabMode::None {
-            if let Ok(cursor) = CoreCursor::CreateCursor(CoreCursorType::Arrow, 0) {
-                let _ = window.SetPointerCursor(&cursor);
-            }
+        let shown = visible && grab == CursorGrabMode::None;
+        let result = if shown {
+            CoreCursor::CreateCursor(CoreCursorType::Arrow, 0)
+                .and_then(|cursor| window.SetPointerCursor(&cursor))
         } else {
-            let _ = window.SetPointerCursor(None);
+            window.SetPointerCursor(None)
+        };
+        static LOGGED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        if LOGGED.fetch_add(1, Ordering::Relaxed) < 20 {
+            diagnostics::line(format_args!(
+                "pointer {} (visible {visible}, grab {grab:?}): {}",
+                if shown { "shown as an arrow" } else { "hidden" },
+                match &result {
+                    Ok(()) => "done".to_string(),
+                    Err(error) => format!("failed: {error}"),
+                }
+            ));
         }
     }
 }
@@ -242,7 +260,14 @@ fn pointer_buttons(point: &windows::UI::Input::PointerPoint) -> u8 {
 fn pointer_event(args: &PointerEventArgs, kind: PointerKind) -> Option<Raw> {
     let point = args.CurrentPoint().ok()?;
     let position = point.Position().ok()?;
-    Some(Raw::Pointer { kind, x: position.X, y: position.Y, buttons: pointer_buttons(&point) })
+    let device = point.PointerDevice().and_then(|d| d.PointerDeviceType()).map_or(-1, |t| t.0);
+    Some(Raw::Pointer {
+        kind,
+        x: position.X,
+        y: position.Y,
+        buttons: pointer_buttons(&point),
+        device,
+    })
 }
 
 fn monitor() -> MonitorHandle {
@@ -363,13 +388,15 @@ impl<T: 'static> EventLoop<T> {
                 title: String::new(),
                 cursor_visible: true,
                 cursor_grab: CursorGrabMode::None,
-                cursor_dirty: false,
+                // Set the arrow at the start: on Xbox the CoreWindow may start without a cursor.
+                cursor_dirty: true,
             }),
             redraw_requested: AtomicBool::new(false),
             window_exists: AtomicBool::new(false),
             window_created: AtomicBool::new(false),
             user_event_pending: AtomicBool::new(false),
             queue: Mutex::new(VecDeque::new()),
+            diagnostics: Diagnostics::new(),
         });
 
         let registrations = register(&window, &dispatcher, &shared).map_err(os)?;
@@ -415,8 +442,28 @@ impl<T: 'static> EventLoop<T> {
 
         let mut input = InputState::default();
         let mut start_cause = StartCause::Init;
+        {
+            let state = shared.state();
+            diagnostics::line(format_args!(
+                "event loop started on the CoreWindow's thread: {}x{} pixels, scale {}, focused {}, \
+                 visible {}",
+                state.size.width,
+                state.size.height,
+                state.scale_factor,
+                state.focused,
+                state.visible
+            ));
+        }
+        shared.diagnostics.watch();
 
         'main: loop {
+            {
+                let (focused, visible) = {
+                    let state = shared.state();
+                    (state.focused, state.visible)
+                };
+                shared.diagnostics.beat(focused, visible);
+            }
             handler(Event::NewEvents(start_cause), target);
             if start_cause == StartCause::Init {
                 handler(Event::Resumed, target);
@@ -438,6 +485,7 @@ impl<T: 'static> EventLoop<T> {
             if shared.window_exists.load(Ordering::Acquire)
                 && shared.redraw_requested.swap(false, Ordering::AcqRel)
             {
+                shared.diagnostics.event(Kind::Frame, || "RedrawRequested sent".into());
                 handler(window_event(WindowEvent::RedrawRequested), target);
             }
 
@@ -454,6 +502,8 @@ impl<T: 'static> EventLoop<T> {
             }
         }
 
+        shared.diagnostics.stop();
+        diagnostics::line(format_args!("event loop exiting"));
         handler(Event::LoopExiting, target);
         Ok(())
     }
@@ -513,6 +563,7 @@ impl<T: 'static> EventLoop<T> {
                     }
                 },
                 Raw::Visible(visible) => {
+                    diagnostics::line(format_args!("window visible: {visible}"));
                     shared.state().visible = visible;
                     send(WindowEvent::Occluded(!visible), handler);
                 },
@@ -528,6 +579,7 @@ impl<T: 'static> EventLoop<T> {
                         send(WindowEvent::ModifiersChanged(Modifiers::from(ModifiersState::empty())), handler);
                     }
                     if changed {
+                        diagnostics::line(format_args!("window focused: {focused}"));
                         send(WindowEvent::Focused(focused), handler);
                     }
                     if focused {
@@ -536,11 +588,20 @@ impl<T: 'static> EventLoop<T> {
                     }
                 },
                 Raw::Closed => {
+                    diagnostics::line(format_args!("window closed"));
                     send(WindowEvent::CloseRequested, handler);
                     send(WindowEvent::Destroyed, handler);
                     return true;
                 },
                 Raw::Key { vk, status, pressed } => {
+                    shared.diagnostics.event(Kind::Key, || {
+                        format!(
+                            "virtual key {vk}, scan code {:#x}{}, {}",
+                            status.ScanCode,
+                            if status.IsExtendedKey { " (extended)" } else { "" },
+                            if pressed { "pressed" } else { "released" }
+                        )
+                    });
                     // Text typed with this key arrives as `CharacterReceived` right after it.
                     let mut units = Vec::new();
                     if pressed {
@@ -566,7 +627,17 @@ impl<T: 'static> EventLoop<T> {
                         handler,
                     );
                 },
+                Raw::ControllerKey { vk, pressed } => {
+                    shared.diagnostics.event(Kind::ControllerKey, || {
+                        format!(
+                            "virtual key {vk}, {} (not passed on: the game reads controllers \
+                             through Windows.Gaming.Input)",
+                            if pressed { "pressed" } else { "released" }
+                        )
+                    });
+                },
                 Raw::Char(unit) => {
+                    shared.diagnostics.event(Kind::Text, || format!("U+{unit:04X}"));
                     // Text without a key: an on-screen keyboard, or the second half of a pair.
                     if let Some(text) = decode(input, &[unit]) {
                         if !text.chars().any(char::is_control) {
@@ -574,7 +645,16 @@ impl<T: 'static> EventLoop<T> {
                         }
                     }
                 },
-                Raw::Pointer { kind, x, y, buttons } => {
+                Raw::Pointer { kind, x, y, buttons, device } => {
+                    shared.diagnostics.event(Kind::Pointer, || {
+                        let device = match device {
+                            0 => "touch",
+                            1 => "pen",
+                            2 => "mouse",
+                            _ => "unknown device",
+                        };
+                        format!("{device} at ({x}, {y}) view pixels, buttons {buttons:#b}")
+                    });
                     let scale = shared.state().scale_factor;
                     let position = PhysicalPosition::new(x as f64 * scale, y as f64 * scale);
                     match kind {
@@ -607,6 +687,9 @@ impl<T: 'static> EventLoop<T> {
                     input.buttons = buttons;
                 },
                 Raw::Wheel { delta, horizontal } => {
+                    shared.diagnostics.event(Kind::Wheel, || {
+                        format!("{delta}{}", if horizontal { " (horizontal)" } else { "" })
+                    });
                     let lines = delta as f32 / 120.0;
                     // Like winit's Win32 backend: a tilt to the right scrolls left.
                     let delta = if horizontal {
@@ -624,6 +707,7 @@ impl<T: 'static> EventLoop<T> {
                     );
                 },
                 Raw::MouseMotion { x, y } => {
+                    shared.diagnostics.event(Kind::MouseMotion, || format!("({x}, {y})"));
                     handler(
                         Event::DeviceEvent {
                             device_id: device_id(),
@@ -633,11 +717,13 @@ impl<T: 'static> EventLoop<T> {
                     );
                 },
                 Raw::Suspending(deferral) => {
+                    diagnostics::line(format_args!("suspending"));
                     // The app saves now; the system suspends the process once this returns.
                     handler(Event::Suspended, target);
                     let _ = deferral.Complete();
                 },
                 Raw::Resuming => {
+                    diagnostics::line(format_args!("resuming"));
                     handler(Event::Resumed, target);
                     shared.state().cursor_dirty = true;
                     shared.redraw_requested.store(true, Ordering::Release);
@@ -666,28 +752,33 @@ impl<T: 'static> EventLoop<T> {
                 // `ProcessOneAndAllPending` blocks until something arrives: input, a window
                 // change, or a callback `EventLoopProxy` or another thread queued to wake us.
                 if !ready(shared) && !self.has_user_events() {
+                    shared.diagnostics.set_waiting(true);
                     let _ = dispatcher.ProcessEvents(CoreProcessEventsOption::ProcessOneAndAllPending);
+                    shared.diagnostics.set_waiting(false);
                 }
                 StartCause::WaitCancelled { start, requested_resume: None }
             },
             ControlFlow::WaitUntil(requested_resume) => {
                 let start = Instant::now();
-                loop {
+                shared.diagnostics.set_waiting(true);
+                let cause = loop {
                     let _ = dispatcher.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
                     if ready(shared) || self.has_user_events() {
-                        return StartCause::WaitCancelled {
+                        break StartCause::WaitCancelled {
                             start,
                             requested_resume: Some(requested_resume),
                         };
                     }
                     let now = Instant::now();
                     if now >= requested_resume {
-                        return StartCause::ResumeTimeReached { start, requested_resume };
+                        break StartCause::ResumeTimeReached { start, requested_resume };
                     }
                     // Std's sleep uses a high-resolution timer, so short sleeps are accurate;
                     // waking each millisecond keeps input from waiting on a long frame limit.
                     thread::sleep((requested_resume - now).min(Duration::from_millis(1)));
-                }
+                };
+                shared.diagnostics.set_waiting(false);
+                cause
             },
         }
     }
@@ -868,7 +959,9 @@ fn register(
                 _ => return Ok(()),
             };
             let vk = args.VirtualKey()?.0;
-            if !keyboard::is_navigation_key(vk) {
+            if keyboard::is_navigation_key(vk) {
+                shared.push(Raw::ControllerKey { vk, pressed });
+            } else {
                 shared.push(Raw::Key { vk, status: args.KeyStatus()?, pressed });
                 // Keep the system from treating Alt as a menu key.
                 let _ = args.SetHandled(true);
@@ -938,9 +1031,10 @@ fn register(
 
 fn key(args: &KeyEventArgs, pressed: bool) -> Option<Raw> {
     let vk = args.VirtualKey().ok()?.0;
-    // Controller and remote buttons also arrive as keys; the game reads the controller itself.
+    // Controller and remote buttons also arrive as keys; the game reads the controller itself,
+    // so they're only logged, and left unhandled for the system.
     if keyboard::is_navigation_key(vk) {
-        return None;
+        return Some(Raw::ControllerKey { vk, pressed });
     }
     let status = args.KeyStatus().ok()?;
     let _ = args.SetHandled(true);

@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-12 (build 2 passed; phase 2 waiting on the console test).
+Last updated: 2026-12-12 (phase 2 console test 1 done; build 3 adds input logging).
 
 ## Where things stand
 
@@ -8,7 +8,7 @@ Last updated: 2026-12-12 (build 2 passed; phase 2 waiting on the console test).
 |---|---|
 | 0: CI pipeline and hardware spike | **Done.** Ran on an Xbox Series X on 2026-12-12; everything worked ([results](#phase-0-results-xbox-series-x)). |
 | 1: Horizon builds for UWP | **Done.** xbox-horizon build 2 (commit `57244b6`) links, passes the strict import audit (20 DLLs at start-up, none outside the list except `ProcessPrng`, which phase 0 confirmed, and ntdll), and packs a signed 64 MB `.appx`. Build 1 had three start-up imports outside the list (see "Run 1's audit findings" below). |
-| 2: CoreWindow host inside Horizon | **Ready to test** with artifact `horizon-port-2`: [PHASE2-TEST.md](PHASE2-TEST.md) (the "game files missing" screen). |
+| 2: CoreWindow host inside Horizon | **Partly passed.** Build 2 on the console: window, DirectX 12 (HDR10, 1920x1080) and text work, and the "files missing" screen shows. Controller, keyboard and mouse gave no visible reaction, and the log has no input lines. Build 3 adds input logging and lets A/B close that screen; retest with [PHASE2-TEST.md](PHASE2-TEST.md). |
 | 3: Playable on Xbox | Not started. |
 | 4: Sound | Not started. The spike suggests cpal's WASAPI path may already work. |
 | 5: Online sign-in (optional) | Not started. Needs your own Azure app and Mojang's approval. |
@@ -111,6 +111,21 @@ through Device Portal's REST API instead.
 - **Package identity** `UnofficialHorizonXboxPort.Spike`, display name "Horizon port spike
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
+
+## Phase 2 console test 1 (build 2, 2026-12-12)
+
+- The game starts, finds its LocalState folders, and shows the "files missing" screen.
+- Graphics: `SraKmd_arden` (DirectX 12, reported as an integrated GPU), FXC shaders, a
+  1920x1080 `Bgra8Unorm` swap chain in Mailbox mode, **HDR10 (PQ) output**. First frame
+  presented.
+- Controller, keyboard and mouse showed no reaction. That screen is Horizon's desktop page: it
+  ignores controllers, quits on Esc, and only has a Quit button for the mouse. The log had no
+  input lines, so it can't tell "input never arrived" from "the loop stopped after the first
+  frame". Build 3 logs both (winit `diagnostics.rs`).
+- No CPU set was allocated to the process (phase 0 had six), so it probably ran as an App, not a
+  Game. Build 3 prints the memory limit and says so.
+- `wasm module cache disabled: ...\game\.horizon-cache/wasm: Access is denied`. Harmless for
+  now (only wasm mods use it); to look into in phase 3.
 
 ## Phase 2 design (2026-12-12)
 

@@ -29,7 +29,8 @@ Ignore the **horizon-prepare-N** artifact for now.
 
 ## 3. Set it to Game
 
-Skip this if you ticked **Treat UWP apps as games by default** in Device Portal Settings.
+Don't skip this. As an App it gets less memory and no cores of its own. The log says which
+it ran as.
 
 1. On the Xbox, open **Dev Home**.
 2. Highlight **Horizon port (unofficial)**.
@@ -41,9 +42,12 @@ Skip this if you ticked **Treat UWP apps as games by default** in Device Portal 
 1. Start it from Dev Home.
 2. Wait up to 30 seconds.
 3. You should see a screen saying the game files are missing.
-4. Try the controller: the D-pad, A and B. Note what happens.
-5. If you have a USB mouse or keyboard plugged in, try those too.
-6. Press the Xbox button, highlight the app, press **Menu** (three lines), then **Quit**.
+4. Press a few buttons on the controller, then press **A**. The app should close.
+5. Start it again. If you have a USB keyboard, press **Esc**: it should close.
+6. Start it again. If you have a USB mouse, move it over **Quit**: the button should
+   light up. Click it: the app should close.
+7. If nothing closes it: press the Xbox button, highlight the app, press **Menu** (three
+   lines), then **Quit**.
 
 ## 5. Send the log
 
@@ -57,6 +61,7 @@ Skip this if you ticked **Treat UWP apps as games by default** in Device Portal 
 
 Also say:
 - What did you see: the splash screen, a black screen, or the "files missing" screen?
-- Did anything react to the controller, mouse or keyboard?
+- Which of A, Esc and the mouse closed it?
+- Did you see a mouse pointer?
 
 If the install failed, send the error message instead. The log holds no personal data.

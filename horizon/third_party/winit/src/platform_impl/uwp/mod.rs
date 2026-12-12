@@ -13,6 +13,7 @@ use smol_str::SmolStr;
 use crate::dpi::{PhysicalPosition, PhysicalSize};
 use crate::keyboard::{Key, PhysicalKey};
 
+mod diagnostics;
 mod event_loop;
 mod keyboard;
 mod window;
