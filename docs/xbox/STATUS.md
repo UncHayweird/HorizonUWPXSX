@@ -136,8 +136,9 @@ the first line of `output.txt` still say it is an unofficial port of Horizon. Th
 
 - **Sound works** (the user's words: "sounds worked fine"). Phase 4 is done.
 - **Over 140 fps** with VSync off, render distance 30 and LOD distance about 40,000 chunks
-  (Horizon's distant-terrain setting), in a world, no crash. The TV still shows 60 frames a
-  second (the F3 line ends `@60Hz`); showing more needs a 120 Hz output mode.
+  (Horizon's distant-terrain setting), in a world, no crash. The display still shows 60 frames a
+  second (the F3 line ends `@60Hz`). The user's display is a 60 Hz monitor (FreeSync, 48–72 Hz),
+  so a 120 Hz output mode is not possible there: the extra frames only lower input lag.
 
 ## Phase 3 console test 4 (build 7 again, 2026-12-12): out of memory at render distance 80
 

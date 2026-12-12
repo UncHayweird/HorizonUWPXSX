@@ -161,8 +161,8 @@ written (Access is denied).
 1. **Frame rate above 60 on screen.** VSync off gives over 140 fps (render distance 30), but the
    TV runs at 60 Hz. Showing more needs a 120 Hz output mode and a TV that takes it; a UWP app
    on Xbox asks for one through `Windows.Graphics.Display.Core.HdmiDisplayInformation`
-   (`GetSupportedDisplayModes`, `RequestSetCurrentDisplayModeAsync`), not tried yet. The user
-   hasn't said whether their TV does 120 Hz; logging the supported modes would answer it.
+   (`GetSupportedDisplayModes`, `RequestSetCurrentDisplayModeAsync`), not tried yet. **Not for
+   this user:** their display is a 60 Hz monitor (FreeSync, 48–72 Hz). Parked.
 2. Shader compile time: ~25 s at start and 21–27 s at every renderer rebuild (HDR switch).
    DXC beside the exe and/or a pipeline cache.
 3. Sound: done.
