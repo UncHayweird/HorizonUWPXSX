@@ -6,12 +6,6 @@ use parking_lot::Mutex;
 use windows::{
     core::Interface as _,
     Win32::{
-        Devices::DeviceAndDriverInstallation::{
-            SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
-            SetupDiGetDeviceRegistryPropertyW, DIGCF_PRESENT, GUID_DEVCLASS_DISPLAY, HDEVINFO,
-            SPDRP_ADDRESS, SPDRP_BUSNUMBER, SPDRP_HARDWAREID, SP_DEVINFO_DATA,
-        },
-        Foundation::{GetLastError, ERROR_NO_MORE_ITEMS},
         Graphics::{Direct3D, Direct3D12, Dxgi},
         UI::WindowsAndMessaging,
     },
@@ -1407,7 +1401,25 @@ impl crate::Adapter for super::Adapter {
     }
 }
 
+// The device setup API (setupapi.dll) is a desktop DLL that a UWP process may not have (the Xbox
+// in particular), and a static import of it would stop the exe from loading at all. The bus id is
+// informational, so UWP builds leave it empty.
+#[cfg(target_vendor = "uwp")]
+fn get_adapter_pci_info(_vendor_id: u32, _device_id: u32) -> String {
+    String::new()
+}
+
+#[cfg(not(target_vendor = "uwp"))]
 fn get_adapter_pci_info(vendor_id: u32, device_id: u32) -> String {
+    use windows::Win32::{
+        Devices::DeviceAndDriverInstallation::{
+            SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
+            SetupDiGetDeviceRegistryPropertyW, DIGCF_PRESENT, GUID_DEVCLASS_DISPLAY, HDEVINFO,
+            SPDRP_ADDRESS, SPDRP_BUSNUMBER, SPDRP_HARDWAREID, SP_DEVINFO_DATA,
+        },
+        Foundation::{GetLastError, ERROR_NO_MORE_ITEMS},
+    };
+
     // SAFETY: SetupDiGetClassDevsW is called with valid parameters
     let device_info_set = unsafe {
         match SetupDiGetClassDevsW(Some(&GUID_DEVCLASS_DISPLAY), None, None, DIGCF_PRESENT) {

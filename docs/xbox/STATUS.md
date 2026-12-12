@@ -29,9 +29,15 @@ Last updated: 2026-12-12.
   except wgpu-hal, so it lives under `xbox/` with its own copy of wgpu-hal. For phase 1, Horizon's
   source comes into this repo. The plan is to merge upstream's history so the repo works as a fork,
   and to turn off upstream's own workflows so they don't use up Actions minutes.
-- **The wgpu-hal change** is `SurfaceTarget::CoreWindow` plus `CreateSwapChainForCoreWindow`
-  (commit "wgpu-hal DX12: add a CoreWindow surface for UWP"). It is also
-  `xbox/patches/wgpu-hal-corewindow.patch`, checked to apply cleanly to upstream `0d80655`.
+- **The wgpu-hal changes** are `SurfaceTarget::CoreWindow` plus `CreateSwapChainForCoreWindow`
+  (commit "wgpu-hal DX12: add a CoreWindow surface for UWP"), and, on UWP targets only, skipping
+  the setupapi.dll lookup for the adapter's PCI bus id. The CI import audit flagged setupapi as a
+  start-up import outside the supported-API list. Both changes are also
+  `xbox/patches/wgpu-hal-uwp.patch`, checked to apply cleanly to upstream `0d80655`.
+- **Import audit is strict.** CI fails if the exe statically imports a function outside the
+  App Certification Kit's supported-API list, because the console may refuse to load such an exe.
+  ntdll's native API (used by Rust's std and by mio) is the exception: every Windows has it.
+  Delay-loaded DLLs are reported but allowed. They only matter if the code calls them.
 - **C runtime: the normal UWP one.** The exe links the store CRT (`vcruntime140_app.dll` plus the OS's
   UCRT). That DLL comes from the `Microsoft.VCLibs.140.00` framework package, which every build
   artifact includes under `Dependencies/x64`. The static CRT (`+crt-static`) isn't used: MSVC ships

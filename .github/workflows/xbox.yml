@@ -82,9 +82,14 @@ jobs:
           New-Item -ItemType Directory -Force dist/build-info | Out-Null
           & $env:DUMPBIN /nologo /imports $exe | Out-File -Encoding utf8 dist/build-info/imports.txt
           & $env:DUMPBIN /nologo /headers $exe | Out-File -Encoding utf8 dist/build-info/headers.txt
-          python xbox/tools/check_imports.py --imports dist/build-info/imports.txt --headers dist/build-info/headers.txt --supported "$env:SUPPORTED_APIS" --out dist/build-info/import-check.txt
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          "## Import audit`n``````text`n$(Get-Content -Raw dist/build-info/import-check.txt)`n``````" >> $env:GITHUB_STEP_SUMMARY
+          # --strict: fail if a start-up import is outside the supported-API list, because the
+          # console may refuse to load the exe at all (no window, no report).
+          python xbox/tools/check_imports.py --strict --imports dist/build-info/imports.txt --headers dist/build-info/headers.txt --supported "$env:SUPPORTED_APIS" --out dist/build-info/import-check.txt
+          $code = $LASTEXITCODE
+          if (Test-Path dist/build-info/import-check.txt) {
+            "## Import audit`n``````text`n$(Get-Content -Raw dist/build-info/import-check.txt)`n``````" >> $env:GITHUB_STEP_SUMMARY
+          }
+          exit $code
 
       - name: Pack and sign
         env:

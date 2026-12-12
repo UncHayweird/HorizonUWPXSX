@@ -52,12 +52,14 @@ def parse_imports(text):
             continue
         if dll is None:
             continue
-        # Function lines: "<hint hex> <name>" or "Ordinal <n>".
-        m = re.fullmatch(r"\s+([0-9A-Fa-f]+)\s+([A-Za-z_?@$][\w?@$<>:.,~\-]*)", line)
+        # Function lines: "<hint hex> <name>" or "Ordinal <n>". Delay-load lines start with the
+        # address of the thunk as well: "<address> <hint hex> <name>" or "<address> Ordinal <n>".
+        addr = r"\s+(?:[0-9A-Fa-f]{9,16}\s+)?"
+        m = re.fullmatch(addr + r"([0-9A-Fa-f]+)\s+([A-Za-z_?@$][\w?@$<>:.,~\-]*)", line)
         if m and m.group(2) != "Characteristics" and not re.fullmatch(r"[0-9A-Fa-f]+", m.group(2)):
             result[section][dll].append(m.group(2))
             continue
-        m = re.fullmatch(r"\s+Ordinal\s+(\d+)", line)
+        m = re.fullmatch(addr + r"Ordinal\s+(\d+)", line)
         if m:
             result[section][dll].append(f"#{m.group(1)}")
     return result
@@ -142,12 +144,15 @@ def main():
                 problems.append(f"{dll} is the desktop C runtime; the UWP build must use vcruntime140_app.dll")
             unlisted = []
             elsewhere = []
+            native = []
             if supported and dll not in PACKAGED and not dll.startswith("api-ms-win-crt-"):
                 for f in funcs:
-                    if f in by_module.get(dll, ()):
-                        continue
+                    if f in by_module.get(dll, ()) or f.startswith("#"):
+                        continue  # listed, or imported by ordinal (nothing to check by name)
                     if f in by_name:
                         elsewhere.append(f)
+                    elif dll == "ntdll.dll" and re.match(r"(Nt|Zw|Rtl)[A-Z]", f):
+                        native.append(f)
                     else:
                         unlisted.append(f)
             tag = ""
@@ -158,6 +163,11 @@ def main():
             out.append(f"  {dll}: {len(funcs)} functions{tag}")
             if elsewhere:
                 out.append(f"    listed under another module name: {', '.join(sorted(elsewhere))}")
+            if native:
+                # ntdll exports the native API on every Windows, the Xbox's included; the list
+                # leaves it out because the Store does not allow it, which Dev Mode does not check.
+                out.append(f"    native API, outside the Store list but in every ntdll: {', '.join(sorted(native))}")
+                notes.append(f"{dll} native API (present on every Windows): {', '.join(sorted(native))}")
             if unlisted:
                 out.append(f"    NOT in the supported-API list: {', '.join(sorted(unlisted))}")
                 if section == "imports":
@@ -174,7 +184,7 @@ def main():
     else:
         out.append("  No start-up problems found.")
     if notes:
-        out.append("  Delay-loaded functions outside the list (only fail if called):")
+        out.append("  Outside the list but not a start-up risk:")
         out.extend(f"    - {n}" for n in notes)
 
     text = "\n".join(out) + "\n"

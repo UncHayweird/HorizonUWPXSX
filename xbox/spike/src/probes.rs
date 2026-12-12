@@ -31,7 +31,7 @@ use windows::Win32::System::SystemInformation::{
     SYSTEM_CPU_SET_INFORMATION, SYSTEM_INFO,
 };
 use windows::Win32::System::Threading::{
-    GetActiveProcessorCount, GetCurrentProcess, GetCurrentThreadId, GetCurrentThreadStackLimits,
+    GetCurrentProcess, GetCurrentThreadId, GetCurrentThreadStackLimits,
     GetProcessDefaultCpuSets,
 };
 use windows::core::{HSTRING, PCSTR, PCWSTR};
@@ -193,8 +193,16 @@ fn cpu() -> Res {
         "std::thread::available_parallelism",
         format!("{:?}", std::thread::available_parallelism()),
     );
-    // ALL_PROCESSOR_GROUPS
-    report::kv("GetActiveProcessorCount(all)", unsafe { GetActiveProcessorCount(0xffff) });
+    // Looked up at run time: the supported-API list leaves it out, and a static import the console
+    // lacks would stop the exe from loading. 0xffff is ALL_PROCESSOR_GROUPS.
+    let active = load("kernel32.dll")
+        .map_err(|e| e.to_string())
+        .and_then(|k| symbol(k, "GetActiveProcessorCount"))
+        .map(|f| {
+            let f: unsafe extern "system" fn(u16) -> u32 = unsafe { std::mem::transmute(f) };
+            unsafe { f(0xffff) }.to_string()
+        });
+    report::kv("GetActiveProcessorCount(all)", active.unwrap_or_else(|e| format!("unavailable: {e}")));
     let mut info = SYSTEM_INFO::default();
     unsafe { GetSystemInfo(&mut info) };
     report::kv("GetSystemInfo processors", info.dwNumberOfProcessors);
