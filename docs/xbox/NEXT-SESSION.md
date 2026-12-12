@@ -1,8 +1,9 @@
-# Handoff to the next session (updated 2026-12-12, build 7 passed)
+# Handoff to the next session (updated 2026-12-12, build 8: render distance cap)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
-brief [HANDOFF.md](HANDOFF.md). Build 7 passed phase 3 (STATUS.md, "Phase 3 console test 3").
+brief [HANDOFF.md](HANDOFF.md). Build 7 passed phase 3 (STATUS.md, "Phase 3 console test 3");
+its second test ran out of memory at render distance 80 ("Phase 3 console test 4").
 
 ## The project
 
@@ -28,7 +29,8 @@ brief [HANDOFF.md](HANDOFF.md). Build 7 passed phase 3 (STATUS.md, "Phase 3 cons
   first** (uninstalling deletes LocalState, including the uploaded game files).
 - Any zip or folder of game files holds Minecraft's files from the user's own copy: remind them
   not to share it.
-- Keep in mind for later (user's words): Esc on a keyboard works; the mouse does nothing.
+- The mouse does nothing on the console, and a UWP app can't turn it on (STATUS.md, "Phase 3
+  console test 4"). The user knows; keyboard and controller work.
 
 ## Ground rules (from the brief; must keep)
 
@@ -60,28 +62,18 @@ or paste client secrets. No model names in code, docs or commits.
 | 4: Sound | Likely working: build 7 decoded music and sounds all session. Ask whether it is audible. |
 | 5: Online sign-in (optional) | Not started. The user has a free Azure account, no app registered yet; `AZURE-SETUP.md` is not needed yet. |
 
-## What build 7 changes, and what to check
+## What build 8 changes, and what to check
 
-Build 6's results (STATUS.md, "Phase 3 console test 2"): the canonicalize fallback fired as
-expected and `horizon-data.bin` was written; both starts then crashed ~32 s in with
-`0xc0000008` (STATUS_INVALID_HANDLE) on thread `cpal_wasapi_out`. Whether text is readable was
-not reported.
+Build 7's second test (STATUS.md, "Phase 3 console test 4"): Present Mode Immediate did nothing
+(it only applies with VSync off), and render distance 80 crashed with `memory allocation of
+524288 bytes failed` (the console's 5 GiB limit); 32 played fine.
 
-1. **The crash.** cpal 0.16.0 called `SetThreadPriority(HANDLE(thread_id))`; the console checks
-   handles strictly. `horizon/third_party/cpal` is cpal 0.16.0 with cpal 0.17's fix
-   (`GetCurrentThread()`), wired in through `[patch.crates-io]`.
-   - No "The game crashed" line, title screen stays up = fixed. Ask whether sound plays.
-   - Another crash: the report now reads "exception … at 0x… (<module path> + 0x…) on thread …".
-     For `horizon-client.exe`, map the offset with `build-info/horizon_client.pdb`.
-2. **Text:** the test now asks whether text is readable. If still boxes, see build 6's notes in
-   STATUS.md (fonts: `horizon-client-render/src/font.rs`: `font_ids` → `list_under` → `walk`).
-3. **Sunset** (user's request): display name "Sunset", synthwave images
-   (`xbox/tools/make_assets.py`; the splash image's edges must equal the manifest's
-   BackgroundColor `#1a0b2e`, which the script asserts). The identity
-   (`UnofficialHorizonXboxPort.Game`, `CN=UnofficialHorizonXboxPort`) and the artifact name
-   `horizon-port-N` / `HorizonPort` stay on purpose: changing them would make a new package
-   without the uploaded game files. The user said "don't change the appx name yet".
-4. World creation and play: still untested.
+1. **Render distance cap.** UWP builds cap it at 32 (`MAX_RENDER_DISTANCE` in
+   `horizon-client-render/src/options_file.rs`), vanilla's limit. The slider stops at 32. The
+   saved 80 reads as the default 12 on the first start, so the game starts. Check: no crash at 32
+   while flying in a big world.
+2. **Frame rate:** ask for the F3 line with VSync OFF (see open item 1).
+3. Mouse: nothing to check (parked for good).
 
 ## CI
 
@@ -94,15 +86,14 @@ not reported.
   `horizon-prepare.exe`. `xbox.yml` builds the phase 0 spike.
 - Docs-only pushes don't trigger the build. `[skip ci]` in a commit message skips it too.
 - Concurrency cancels a running build when the branch gets a new push.
-- **A full build takes ~42 minutes.** Commit `9d88966` (not yet run) replaced rust-cache with a
-  cache of the whole `horizon/target` plus `xbox/tools/ci_mtimes.py`, which gives unchanged files
-  an old mtime so cargo rebuilds only changed crates. The first run with it is a full build that
-  fills the cache; later runs should be faster. Check in that run: the "Rebuild only what
-  changed" step's list, and whether "Save compiled crates" succeeds (10 GB repo cache limit). If
-  it misbehaves (stale code: compare the build number at the top of `output.txt`), revert to
+- **A full build takes ~42 minutes.** The cache holds the whole `horizon/target`;
+  `xbox/tools/ci_mtimes.py` gives unchanged files an old mtime so cargo rebuilds only changed
+  crates. Build 7 filled it (44 min; "Save compiled crates" took 78 s). Build 8 is the first
+  build that uses it: check its time and the "Rebuild only what changed" step's list. If it
+  misbehaves (stale code: compare the build number at the top of `output.txt`), revert to
   rust-cache.
 - The proxy here blocks the Actions logs and caches APIs; run and job status (with step times)
-  work through `gh api repos/UncHayweird/HorizonUWPXSX/actions/runs…`.
+  work through `gh api repos/UncHayweird/SunsetUWP/actions/runs…`.
 - Local checks: `cargo check` on Linux works for most crates. For the UWP target,
   `RUSTC_BOOTSTRAP=1 cargo +1.99.1 check -p <crate> --target x86_64-uwp-windows-msvc
   -Zbuild-std=std,panic_unwind` works only for pure-Rust crates (C build scripts need MSVC).
@@ -120,7 +111,9 @@ not reported.
 - Memory limit 5 GiB as a Game. No CPU set is marked "allocated to this process", even after
   the window is up, so pools use all 8 processors (an Xbox game is meant to get 6).
 - Controller works through gilrs (Windows.Gaming.Input). Keyboard works. **Mouse: no events at
-  all** (parked).
+  all**, even with the arrow cursor set; Microsoft says a UWP app can't enable hardware mouse
+  support itself (parked for good).
+- Render distance 32 plays; 80 runs out of the 5 GiB (build 8 caps it at 32).
 - Narrator: "Class not registered" (harmless). wgpu `@invariant` warnings (harmless).
   `wasm module cache disabled … Access is denied` in `game\.horizon-cache` (harmless; wasm mods
   only).
@@ -150,17 +143,18 @@ title/onboarding screen drew with its panorama at 60 fps; controller connected; 
 found. Problems: all text as boxes; 2 of 3 starts crashed silently; `horizon-data.bin` not
 written (Access is denied).
 
-## Open items after build 7
+## Open items after build 8
 
 1. **Frame rate above 60.** The 60 fps lock is VSync (Fifo, vanilla's default `enableVsync`).
    With VSync off, `horizon-client-input/src/window.rs` `vsync_present_mode` picks Immediate if
-   the surface offers it, else Mailbox. The user was asked to try VSync off with Max Framerate
-   Unlimited and read the fps on F3. Showing more than 60 on screen needs a 120 Hz output mode
+   the surface offers it, else Mailbox. Present Mode alone did nothing (VSync was still on). The
+   user was asked to try VSync OFF with Max Framerate Unlimited and read the fps on F3. Showing more than 60 on screen needs a 120 Hz output mode
    and a TV that takes it; a UWP app on Xbox asks for one through
    `Windows.Graphics.Display.Core.HdmiDisplayInformation` (not tried yet).
 2. Shader compile time: ~25 s at start and 21–27 s at every renderer rebuild (HDR switch).
    DXC beside the exe and/or a pipeline cache.
 3. Sound: confirm it is audible (phase 4).
-4. CPU sets not found (pools sized to 8); mouse not delivered. Parked.
-5. CI cache: build 7 filled it (full build, 44 min; "Save compiled crates" took 78 s). Check how
-   long the next code change takes.
+4. CPU sets not found (pools sized to 8). Parked. Mouse: not possible for this app.
+5. CI cache: build 8 is the first run that should reuse it. Note its time.
+6. Memory: with the cap, watch for out-of-memory at 32 on long sessions. Measure the limit on
+   Xbox One and Series S before trusting 32 there.

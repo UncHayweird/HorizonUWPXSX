@@ -89,7 +89,13 @@ const GRAPHICS_BACKEND: &[&str] = &["default", "opengl", "vulkan"];
 const GRAPHICS_PRESET: &[&str] = &["fast", "fancy", "fabulous", "custom"];
 /// Horizon's render distance cap (vanilla stops at 32): the server protocol's
 /// view distance tops out at 127 anyway.
+#[cfg(not(target_vendor = "uwp"))]
 pub const MAX_RENDER_DISTANCE: i32 = 128;
+/// Unofficial Xbox port: vanilla's cap. A game on the console gets 5 GiB of memory; render
+/// distance 80 ran out of it on a Series X, 32 played fine. A saved value above the cap reads
+/// as the default, so a console that saved 80 starts again.
+#[cfg(target_vendor = "uwp")]
+pub const MAX_RENDER_DISTANCE: i32 = 32;
 const INACTIVITY: &[&str] = &["minimized", "afk"];
 const CLOUDS: &[&str] = &["false", "fast", "true"];
 const MAIN_HAND: &[&str] = &["left", "right"];
