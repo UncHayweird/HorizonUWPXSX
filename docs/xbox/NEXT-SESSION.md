@@ -69,6 +69,30 @@ or paste client secrets. No model names in code, docs or commits.
 | 4: Sound | **Done** (the user heard it on build 7). |
 | 5: Online sign-in (optional) | Waiting on Mojang: the user has applied for approval of their Azure app. Start when they say it's approved. |
 
+## Mods on the console (the user asked, 2026-12-12; not started, a new phase)
+
+Horizon mods are one `.hmod` package each (`docs/modding/src/introduction.md`,
+`start/installing.md`), of three kinds:
+
+1. **Content mods** (blocks, items, textures, recipes, world generation; no code): the game reads
+   `horizon-mods/` beside `options.txt` at start, and a line `mod.<id>:true` in
+   `horizon-mods.txt` turns one on. Loading is not behind `horizon-extras`, so the console build
+   may load them today: upload a `.hmod` with Device Portal into `LocalState\game\horizon-mods\`
+   and add the line. **First step: test one.** No launcher needed.
+2. **WebAssembly mods** (`mod.wasm`): same folder, run in wasmtime's sandbox. The package has the
+   `codeGeneration` capability (JIT), and the port's wasmtime patch covers the trap handler; the
+   log shows `wasm module cache disabled: …\game\.horizon-cache/wasm: Access is denied` (a path
+   bug to fix first). Untested.
+3. **Native mods** (Rust source): the desktop launcher compiles them on the player's PC; the
+   console has no compiler and can't load an outside DLL. The way in would be to build chosen
+   native mods into the package in GitHub Actions (CI as the console's "launcher"). Needs a look at
+   how native mods link (`docs/native-mods.md`).
+
+The in-game **Mods** page and its **Browse Mods** (which downloads content mods from Horizon's
+registry) are behind `horizon-extras`, which ground rule 4 leaves out (it also brings Play with
+Friends, cosmetics, presence and the official server). Turning on only the Mods page would be a
+port change and the user's decision on ground rule 4.
+
 ## Run 15 (after run 13): fewer terrain pipelines, built at once
 
 Build 10's log (STATUS.md, "Console test 6"): of the ~24 s before the first frame, ~20 s are ten
