@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-12 (phase 3 started: game files from the user's Horizon launcher).
+Last updated: 2026-12-12 (phase 3: title screen reached on the console; text and crash fixes in build 6).
 
 ## Where things stand
 
@@ -9,7 +9,7 @@ Last updated: 2026-12-12 (phase 3 started: game files from the user's Horizon la
 | 0: CI pipeline and hardware spike | **Done.** Ran on an Xbox Series X on 2026-12-12; everything worked ([results](#phase-0-results-xbox-series-x)). |
 | 1: Horizon builds for UWP | **Done.** xbox-horizon build 2 (commit `57244b6`) links, passes the strict import audit (20 DLLs at start-up, none outside the list except `ProcessPrng`, which phase 0 confirmed, and ntdll), and packs a signed 64 MB `.appx`. Build 1 had three start-up imports outside the list (see "Run 1's audit findings" below). |
 | 2: CoreWindow host inside Horizon | **Done.** Build 4 on the Series X: window, DirectX 12 (HDR10, 1920x1080), text, keyboard (Esc) and controller (gilrs sees "Xbox One Game Controller"; A closes the screen) all work. The mouse sends nothing at all (see "Phase 2 console test 2"). |
-| 3: Playable on Xbox | **In progress.** Build 5: the host unpacks a zip of prepared game files uploaded to LocalState. Test: [PHASE3-TEST.md](PHASE3-TEST.md). |
+| 3: Playable on Xbox | **In progress.** Build 5 reached the title screen at 60 fps, but all text was boxes and 2 of 3 starts crashed (see "Phase 3 console test 1"). Build 6 has a fix for the boxes and a crash reporter. Test: [PHASE3-TEST.md](PHASE3-TEST.md). |
 | 4: Sound | Not started. The spike suggests cpal's WASAPI path may already work. |
 | 5: Online sign-in (optional) | Not started. Needs your own Azure app and Mojang's approval. |
 
@@ -122,6 +122,32 @@ through Device Portal's REST API instead.
 - **Package identity** `UnofficialHorizonXboxPort.Spike`, display name "Horizon port spike
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
+
+## Phase 3 console test 1 (build 5, 2026-12-12)
+
+- **Game files:** Device Portal's file explorer unpacks an uploaded `.zip` by itself, into a
+  folder named after it, so the host's unpacker never sees a zip. The tester renamed the
+  unpacked `26.3` folder to `resources` instead (the test steps now say so). The host's
+  unpacker stays for now; it does nothing unless a zip is in LocalState.
+- **Loads:** resources in 5.6 s (35,723 block states, 1,658 items, 67 biomes); 7 worker
+  threads; the title screen's first-start screens with the panorama, at 60 fps (Fifo). The
+  controller connects. Audio finds "Digital Output (Virtual Audio Device)". The narrator fails
+  ("Class not registered"), which only turns narration off.
+- **All text was missing-glyph boxes,** with no font error logged; the font files were all
+  there. The likely cause: `fs::canonicalize` fails on the console. Horizon's folder walk
+  (`resource_source::walk`) skips a folder whose canonical path it can't get, without a word,
+  so no font was found (nor anything else found by listing a folder, such as atlas textures and
+  models). The same call is the first step of writing `horizon-data.bin`, which failed with
+  "Access is denied". Build 6 falls back to the absolute path on UWP when it fails (not for a
+  missing path), and logs "canonical path refused" once if it happens. The same fallback went
+  into the Windows paths of world saving (`durable::replace`, the region store's rename, the
+  world-folder check).
+- **2 of 3 starts crashed** right after the window turned visible, with no message. On UWP
+  Rust doesn't report a stack overflow, and nothing reported native faults, so build 6's host
+  prints the exception code, address, offset into the exe and thread name. Offsets map to code
+  with `horizon_client.pdb` (kept in the build's `build-info`).
+- `wasm module cache disabled … Access is denied` in `game\.horizon-cache`: harmless (only
+  wasm mods use it).
 
 ## Phase 2 console test 2 (build 4, 2026-12-12)
 

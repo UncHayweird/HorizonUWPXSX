@@ -249,7 +249,7 @@ fn prefix_inside(prefix: &str) -> bool {
 }
 
 fn walk(root: &Path, dir: &Path, out: &mut Vec<String>, active: &mut BTreeSet<PathBuf>) {
-    let Ok(canonical) = fs::canonicalize(dir) else {
+    let Ok(canonical) = horizon_core::prepared_files::canonicalize(dir) else {
         return;
     };
     if !active.insert(canonical.clone()) {

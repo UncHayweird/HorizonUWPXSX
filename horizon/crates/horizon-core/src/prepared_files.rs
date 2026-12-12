@@ -134,7 +134,7 @@ impl PreparedFiles {
         let (source, rest) = rest.split_at(pad(source_len) as usize);
         let (raw_entries, pool) = rest.split_at(index_len as usize);
         if written_root[..root_len as usize]
-            != *fs::canonicalize(root)?.as_os_str().as_encoded_bytes()
+            != *canonicalize(root)?.as_os_str().as_encoded_bytes()
             || source[..source_len as usize] != *fs::read(root.join(SOURCE))?
         {
             return Ok(None);
@@ -179,6 +179,25 @@ impl PreparedFiles {
             last = name;
         }
         Ok(Some(files))
+    }
+}
+
+/// `fs::canonicalize`. The Xbox refuses it ("Access is denied") for folders
+/// the game can read, so on UWP any other failure than a missing path falls
+/// back to the absolute path (a name only: no link is followed).
+/// shortcut: the fallback has no `\\?\` prefix, so a path past 260 characters
+/// fails in Win32 calls; add the prefix if console paths ever get that long.
+pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
+    match fs::canonicalize(path) {
+        #[cfg(target_vendor = "uwp")]
+        Err(e) if e.kind() != io::ErrorKind::NotFound => {
+            static LOGGED: std::sync::Once = std::sync::Once::new();
+            LOGGED.call_once(|| {
+                eprintln!("Horizon: canonical path refused ({e}); using the absolute path");
+            });
+            std::path::absolute(path)
+        }
+        result => result,
     }
 }
 
@@ -278,7 +297,7 @@ pub fn write(root: &Path) -> io::Result<()> {
 /// asked for. The threads run at normal priority: not for a game being played.
 pub fn write_with_readers(root: &Path, readers: usize) -> io::Result<()> {
     let source = fs::read(root.join(SOURCE))?;
-    let canonical = fs::canonicalize(root)?;
+    let canonical = canonicalize(root)?;
     let root_bytes = canonical.as_os_str().as_encoded_bytes();
     let mut files = Vec::new();
     for folder in FOLDERS {

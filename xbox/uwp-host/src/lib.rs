@@ -105,6 +105,7 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
         let _ = std::fs::create_dir_all(folder);
     }
     capture_output(&folders);
+    report_crashes();
     // SAFETY: no other thread exists yet, so nothing reads the environment while it changes.
     unsafe { redirect_data_folders(&folders) };
 
@@ -225,6 +226,66 @@ fn local_state() -> Result<PathBuf> {
 fn temporary_folder() -> Option<PathBuf> {
     let path = ApplicationData::Current().ok()?.TemporaryFolder().ok()?.Path().ok()?;
     Some(PathBuf::from(path.to_os_string()))
+}
+
+/// Prints why the game stopped when a native fault ends it, which leaves no panic message (on
+/// UWP, Rust does not report a stack overflow either): the code, the address, the exe's base
+/// (the offset between them is looked up in `horizon_client.pdb`) and the thread. Looked up at
+/// run time, as the import audit's list does not show the console has it.
+fn report_crashes() {
+    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows::core::{s, w};
+
+    #[repr(C)]
+    struct Record {
+        code: u32,
+        flags: u32,
+        inner: *const Record,
+        address: usize,
+        count: u32,
+        information: [usize; 15],
+    }
+    #[repr(C)]
+    struct Pointers {
+        record: *const Record,
+        context: *const std::ffi::c_void,
+    }
+    type Filter = unsafe extern "system" fn(*const Pointers) -> i32;
+
+    unsafe extern "system" fn filter(pointers: *const Pointers) -> i32 {
+        // SAFETY: the system passes a valid record for the exception being raised.
+        let record = unsafe { &*(*pointers).record };
+        // SAFETY: a null name asks for the exe's own module.
+        let base = unsafe { GetModuleHandleW(None) }.map_or(0, |m| m.0 as usize);
+        let thread = std::thread::current();
+        eprintln!(
+            "The game crashed: exception {:#010x} at {:#x} (exe base {base:#x}, offset {:#x}) \
+             on thread {:?}.",
+            record.code,
+            record.address,
+            record.address.wrapping_sub(base),
+            thread.name().unwrap_or("unnamed"),
+        );
+        if record.code == 0xC000_0005 && record.count >= 2 {
+            let kind = ["reading", "writing"].get(record.information[0]).unwrap_or(&"running");
+            eprintln!("  Access violation {kind} {:#x}.", record.information[1]);
+        }
+        0 // EXCEPTION_CONTINUE_SEARCH: the system ends the process as before.
+    }
+
+    // SAFETY: kernel32 is loaded in every process; the name is a valid C string.
+    let set = unsafe { GetModuleHandleW(w!("kernel32.dll")) }
+        .ok()
+        .and_then(|kernel32| unsafe { GetProcAddress(kernel32, s!("SetUnhandledExceptionFilter")) });
+    match set {
+        Some(set) => {
+            // SAFETY: SetUnhandledExceptionFilter takes a filter and returns the previous one.
+            let set: unsafe extern "system" fn(Option<Filter>) -> Option<Filter> =
+                unsafe { std::mem::transmute(set) };
+            unsafe { set(Some(filter)) };
+        }
+        None => eprintln!("No crash reports: SetUnhandledExceptionFilter not found."),
+    }
 }
 
 /// Sends standard output and standard error to `output.txt`, keeping the last run's as

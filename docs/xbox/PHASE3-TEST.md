@@ -29,13 +29,16 @@ The zip holds Minecraft's files from your own copy. Keep it to yourself; don't s
 2. Go to **LocalAppData**, then the folder starting with `UnofficialHorizonXboxPort.Game`,
    then **LocalState**.
 3. Use the upload box at the bottom to upload `26.3.zip`. It's big, so wait until it
-   finishes.
+   finishes. Device Portal unpacks it into a folder named **26.3**.
+4. Delete the empty **resources** folder, then rename **26.3** to **resources**.
+
+Already did this for an earlier build? Skip this step: the files stay.
 
 ## 4. Play
 
 1. Start the app from Dev Home.
-2. The first start unpacks the zip: a black screen for a few minutes. Leave it.
-3. Then Horizon loads. You should get the Minecraft title screen.
+2. The first start takes about half a minute before anything shows. Leave it.
+3. You should get the Minecraft title screen, with readable text.
 4. With the controller: make a new world and walk around for a minute.
 
 If it shows "game files missing" or closes, go straight to step 5.
@@ -44,8 +47,8 @@ If it shows "game files missing" or closes, go straight to step 5.
 
 From the same **LocalState** folder in Device Portal, download:
 
-- `output.txt`
-- `game`, then `logs`, then `latest.log`, if it's there
+- `output.txt` (and `output-previous.txt` if it closed by itself)
+- `home`, then `logs`, then `latest.log`
 - anything in a `crash-reports` folder inside `game` or `home`
 
 Also say:

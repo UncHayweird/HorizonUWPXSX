@@ -30,6 +30,18 @@ fn sync_dir(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// `fs::canonicalize`, falling back on UWP to the absolute path as
+/// `horizon_core::prepared_files::canonicalize` does: the Xbox refuses it.
+/// (The launcher's tests mount this file alone, so it cannot call that.)
+#[cfg(windows)]
+fn canonical(path: &Path) -> io::Result<PathBuf> {
+    match fs::canonicalize(path) {
+        #[cfg(target_vendor = "uwp")]
+        Err(e) if e.kind() != io::ErrorKind::NotFound => std::path::absolute(path),
+        result => result,
+    }
+}
+
 /// Moves `from` onto `to` durably. Both must live in the same directory;
 /// `to` may not exist yet. On Windows, a move refused while another handle
 /// holds either file for a moment is made again ([`retry_busy`]).
@@ -46,8 +58,8 @@ pub fn replace(from: &Path, to: &Path) -> io::Result<()> {
         // std adds the extended-length prefix for long paths; retain that
         // behavior when calling Win32 directly, including a destination
         // that does not exist yet.
-        let from = fs::canonicalize(from)?;
-        let to = fs::canonicalize(parent_dir(to))?.join(to.file_name().unwrap());
+        let from = canonical(from)?;
+        let to = canonical(parent_dir(to))?.join(to.file_name().unwrap());
         let from: Vec<_> = from.as_os_str().encode_wide().chain(Some(0)).collect();
         let to: Vec<_> = to.as_os_str().encode_wide().chain(Some(0)).collect();
         retry_busy(&BUSY_WAITS_MS, || {

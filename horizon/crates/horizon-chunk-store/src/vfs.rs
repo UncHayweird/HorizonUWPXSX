@@ -233,6 +233,16 @@ enum Creation {
 /// store can then report a successful sync and still lose the name on a power cut.
 static CREATIONS: Mutex<BTreeMap<PathBuf, Creation>> = Mutex::new(BTreeMap::new());
 
+/// `Path::canonicalize`, falling back on UWP to the absolute path as
+/// `horizon_core::prepared_files::canonicalize` does: the Xbox refuses it.
+fn canonical(path: &Path) -> io::Result<PathBuf> {
+    match path.canonicalize() {
+        #[cfg(target_vendor = "uwp")]
+        Err(e) if e.kind() != io::ErrorKind::NotFound => std::path::absolute(path),
+        result => result,
+    }
+}
+
 fn canonical_entry(path: &Path) -> io::Result<PathBuf> {
     let name = path.file_name().ok_or(io::ErrorKind::InvalidInput)?;
     Ok(parent_dir(path).canonicalize()?.join(name))
@@ -488,8 +498,8 @@ impl Vfs for RealVfs {
         removed
     }
     fn rename(&self, from: &Path, to: &Path) -> io::Result<()> {
-        let dir = parent_dir(from).canonicalize()?;
-        if dir != parent_dir(to).canonicalize()? {
+        let dir = canonical(parent_dir(from))?;
+        if dir != canonical(parent_dir(to))? {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         if !self.tracks_names() || from == to {

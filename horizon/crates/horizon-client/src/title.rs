@@ -3935,8 +3935,8 @@ pub fn is_save_folder(saves: &Path, folder: &str) -> bool {
 /// so a link pointing out of it does not count. Nothing is created: a folder that is not a save is None.
 pub fn world_request_entry(saves: &Path, folder: &str) -> Option<WorldEntry> {
     let (Ok(root), Ok(dir)) = (
-        std::fs::canonicalize(saves),
-        std::fs::canonicalize(saves.join(folder)),
+        horizon_core::prepared_files::canonicalize(saves),
+        horizon_core::prepared_files::canonicalize(&saves.join(folder)),
     ) else {
         return None;
     };
