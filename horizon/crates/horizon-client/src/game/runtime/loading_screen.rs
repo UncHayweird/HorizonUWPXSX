@@ -525,6 +525,11 @@ impl ApplicationHandler for App {
             game.exiting(event_loop);
         }
     }
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        if let App::Ready(game) = self {
+            game.suspended(event_loop);
+        }
+    }
 }
 
 /// Every launch reads the prepared game files (`horizon-prepare`'s output, whose

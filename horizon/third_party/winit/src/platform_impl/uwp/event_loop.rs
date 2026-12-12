@@ -11,13 +11,13 @@ use std::marker::PhantomData;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::thread::{self, ThreadId};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use smol_str::SmolStr;
 use windows::ApplicationModel::Core::CoreApplication;
 use windows::ApplicationModel::{SuspendingDeferral, SuspendingEventArgs};
 use windows::Devices::Input::{MouseDevice, MouseEventArgs};
-use windows::Foundation::{EventHandler, TypedEventHandler};
+use windows::Foundation::{DateTime, EventHandler, TypedEventHandler};
 use windows::Graphics::Display::Core::HdmiDisplayInformation;
 use windows::Graphics::Display::DisplayInformation;
 use windows::UI::Core::{
@@ -65,7 +65,8 @@ enum Raw {
     Pointer { kind: PointerKind, x: f32, y: f32, buttons: u8, device: i32 },
     Wheel { delta: i32, horizontal: bool },
     MouseMotion { x: i32, y: i32 },
-    Suspending(SuspendingDeferral),
+    /// `left` is the time the system gave before its deadline, as of `at`.
+    Suspending { deferral: SuspendingDeferral, left: Option<Duration>, at: Instant },
     Resuming,
 }
 
@@ -727,10 +728,22 @@ impl<T: 'static> EventLoop<T> {
                         target,
                     );
                 },
-                Raw::Suspending(deferral) => {
-                    diagnostics::line(format_args!("suspending"));
+                Raw::Suspending { deferral, left, at } => {
+                    let left = left.map(|left| left.saturating_sub(at.elapsed()));
+                    match left {
+                        Some(left) => diagnostics::line(format_args!(
+                            "suspending: {} ms left before the system's deadline",
+                            left.as_millis()
+                        )),
+                        None => diagnostics::line(format_args!("suspending")),
+                    }
                     // The app saves now; the system suspends the process once this returns.
+                    let started = Instant::now();
                     handler(Event::Suspended, target);
+                    diagnostics::line(format_args!(
+                        "suspending: the app took {} ms",
+                        started.elapsed().as_millis()
+                    ));
                     let _ = deferral.Complete();
                 },
                 Raw::Resuming => {
@@ -1018,8 +1031,10 @@ fn register(
         registrations.suspending = Some(CoreApplication::Suspending(
             &EventHandler::<SuspendingEventArgs>::new(move |_, args: Ref<'_, SuspendingEventArgs>| {
                 if let Some(args) = args.as_ref() {
-                    let deferral = args.SuspendingOperation()?.GetDeferral()?;
-                    shared.push(Raw::Suspending(deferral));
+                    let operation = args.SuspendingOperation()?;
+                    let left = operation.Deadline().ok().and_then(time_until);
+                    let deferral = operation.GetDeferral()?;
+                    shared.push(Raw::Suspending { deferral, left, at: Instant::now() });
                     shared.wake();
                 }
                 Ok(())
@@ -1038,6 +1053,17 @@ fn register(
     }
 
     Ok(registrations)
+}
+
+/// The time from now until `deadline`, a WinRT `DateTime` (100 ns ticks since 1601-01-01 UTC);
+/// `None` once it has passed.
+fn time_until(deadline: DateTime) -> Option<Duration> {
+    /// 1970-01-01 in `DateTime` ticks.
+    const UNIX_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
+    let now = UNIX_EPOCH_TICKS.checked_add(i64::try_from(now.as_nanos() / 100).ok()?)?;
+    let left = u64::try_from(deadline.UniversalTime.checked_sub(now)?).ok()?;
+    Some(Duration::from_nanos(left.checked_mul(100)?))
 }
 
 fn key(args: &KeyEventArgs, pressed: bool) -> Option<Raw> {

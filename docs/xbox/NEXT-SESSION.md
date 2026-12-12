@@ -1,4 +1,4 @@
-# Handoff to the next session (updated 2026-12-12, build 10: render distance cap, pipeline timing)
+# Handoff to the next session (updated 2026-12-12: builds 12 and 13 in one CI run)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
@@ -63,12 +63,31 @@ or paste client secrets. No model names in code, docs or commits.
 | 4: Sound | **Done** (the user heard it on build 7). |
 | 5: Online sign-in (optional) | Waiting on Mojang: the user has applied for approval of their Azure app. Start when they say it's approved. |
 
+## Build 13 (after build 12): save when the console suspends the game
+
+Item 2 of the user's list; the same CI run as build 12. Horizon had no `suspended` handler, so a world was saved only by the
+pause menu (vanilla's "Saving and pausing game...", which doesn't wait for the chunks) and the
+5-minute autosave; an Xbox may close a suspended game later without notice.
+
+- `Game::save_for_suspend` (`game/world/world_session.rs`): in a singleplayer world, runs
+  `save_game_with(true)` on the server thread through `Integrated::call` (between two ticks,
+  paused or not; 10 s timeout) and logs `Horizon: suspending: the world is saved (N ms)`.
+  Skipped for a splitscreen guest, a closing save already running, the title screen, a world
+  still opening, and a remote server. Forwarded through `App` (loading screen) and `Split`.
+- The winit backend logs `winit (UWP): suspending: N ms left before the system's deadline`
+  (`SuspendingOperation.Deadline`; UWP's documented budget is about 5 s) and `the app took N ms`.
+- To check: whether the console suspends the game at all when it goes Home or to sleep, the
+  deadline it gives, and that the save fits in it. The run that was suspended and then closed is
+  in `output-previous.txt` at the next start.
+- Not done: `IDXGIDevice3::Trim` on suspend (wgpu doesn't expose it); the audio stream across a
+  suspend.
+
 ## Build 12 (after build 11): keep what the driver built
 
 Build 10's timing (STATUS.md, "Console test 6"): the shader cache works, and the ~25 s before
 the first frame is the driver's `CreatePipelineState`, mostly ~11 terrain pipelines at ~2 s each.
-Committed with `[skip ci]` while build 11 ran; start it by hand once build 11 has finished
-(same `dispatches` call as below).
+Committed with `[skip ci]` while build 11 ran (green, 22 min); it builds in the same CI run as
+build 13.
 
 - `third_party/wgpu-hal/src/dx12/pso_cache.rs` (new): after the driver builds a pipeline (5 ms
   or more), its `GetCachedBlob` goes to `LocalState\home\cache\dx12-pipelines.bin`

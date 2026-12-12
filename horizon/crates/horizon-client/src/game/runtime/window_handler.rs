@@ -742,6 +742,10 @@ impl ApplicationHandler for Game<'_> {
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
         self.shut_down();
     }
+    /// The system suspends the process; the backend holds the suspend until this returns.
+    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
+        self.save_for_suspend();
+    }
 }
 
 #[cfg(test)]

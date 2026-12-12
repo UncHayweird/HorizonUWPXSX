@@ -295,6 +295,34 @@ impl Game<'_> {
         Ok(())
     }
 
+    /// The system suspends the process (winit's `suspended`: UWP's `Suspending`). It may end it
+    /// later without another word (an Xbox closes a suspended game to start another), so the
+    /// world is saved now, as pausing saves it, and this returns once the chunks are written.
+    /// The process goes on where it was on resume. Not vanilla: Java Edition has no suspend.
+    pub(super) fn save_for_suspend(&mut self) {
+        // A splitscreen guest has nothing of its own to save, and a closing save already runs.
+        if self.options.split_guest || self.saved_for_exit || self.pending_save.is_some() {
+            return;
+        }
+        let started = Instant::now();
+        let saved = if let Some(server) = &self.integrated {
+            // `executeBlocking` on the server thread, between two ticks (paused or not).
+            server
+                .call(|g| g.save_game_with(true).map_err(|e| e.to_string()))
+                .unwrap_or_else(|| Err("the server thread did not answer".to_owned()))
+        } else {
+            // Connected to another server, at the title screen, or a world still opening.
+            return;
+        };
+        match saved {
+            Ok(()) => log::info!(
+                "Horizon: suspending: the world is saved ({} ms)",
+                started.elapsed().as_millis()
+            ),
+            Err(e) => log::warn!("Horizon: suspending: the world was not saved: {e}"),
+        }
+    }
+
     pub(super) fn close_world(&mut self) -> Result<()> {
         self.interrupt_export_for_world_exit("export interrupted because the world closed");
         self.destroying.clear();

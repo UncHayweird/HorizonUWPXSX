@@ -900,6 +900,11 @@ impl ApplicationHandler for Split<'_> {
         }
     }
 
+    /// P1's game holds the world: the guests have nothing of their own to save.
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) {
+        self.host.suspended(event_loop);
+    }
+
     fn exiting(&mut self, event_loop: &ActiveEventLoop) {
         for i in (0..self.players()).rev() {
             if let Some((player, _)) = self.player(i) {

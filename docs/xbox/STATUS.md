@@ -315,7 +315,7 @@ the first line of `output.txt` still say it is an unofficial port of Horizon. Th
   the process's and sets `HORIZON_WORKER_THREADS` (Horizon's own override) to that number, since
   `available_parallelism` says 8.
 - **Still to do for a playable build (phase 3):** save the world when the console suspends the
-  game (Horizon has no `suspended` handler yet); check that Horizon's server-thread core pinning
+  game (build 13 adds a `suspended` handler: `Game::save_for_suspend`; to test on the console); check that Horizon's server-thread core pinning
   (`horizon-threads/src/server_core.rs`) picks one of the game's cores; get the prepared game
   files onto the console.
 
