@@ -11,7 +11,7 @@ Last updated: 2026-12-12 (phases 3 and 4 passed: play, sound, over 140 fps with 
 | 2: CoreWindow host inside Horizon | **Done.** Build 4 on the Series X: window, DirectX 12 (HDR10, 1920x1080), text, keyboard (Esc) and controller (gilrs sees "Xbox One Game Controller"; A closes the screen) all work. The mouse sends nothing at all, and a UWP app cannot turn it on (see "Phase 3 console test 4"). |
 | 3: Playable on Xbox | **Done.** Build 7 on the Series X: no crash, worlds created and played (an Amplified world too) at a steady 60 fps with VSync, controller play, clean exit (see "Phase 3 console test 3"). Builds 5 and 6 found and fixed the text boxes and the audio-thread crash. |
 | 4: Sound | **Done.** Build 7: the user heard music and sounds (WASAPI through the patched cpal). |
-| 5: Online sign-in (optional) | Not started. Needs your own Azure app and Mojang's approval. |
+| 5: Online sign-in (optional) | Waiting on Mojang: the user has applied for approval of their Azure app. |
 
 ## Goal (from the user, 2026-12-12)
 
@@ -122,6 +122,17 @@ through Device Portal's REST API instead.
 - **Package identity** `UnofficialHorizonXboxPort.Spike`, display name "Horizon port spike
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
+
+## Highest refresh rate (user decision, 2026-12-12)
+
+The port is meant for other players too, so it should run at the fastest refresh rate the
+console offers, though the user's own display is 60 Hz. From build 11 the window backend asks the
+console for the supported HDMI mode with the highest refresh rate at the current resolution
+(`third_party/winit/src/platform_impl/uwp/display_mode.rs`): 120 Hz on a display and console that
+allow it, nothing changes on a 60 Hz one. It asks again when the window shows after being in the
+background, and logs every mode offered. It keeps the resolution, so the window's size and scale
+stay; faster modes at other resolutions are only logged (a player can set the console to that
+resolution). A player needs "Allow 120 Hz" on in the console's video modes.
 
 ## Name and look: Sunset (user decision, 2026-12-12)
 

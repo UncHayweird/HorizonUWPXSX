@@ -61,7 +61,24 @@ or paste client secrets. No model names in code, docs or commits.
 | 2: CoreWindow host | Done (build 4 passed on the console). |
 | 3: Playable | **Done** (build 7: worlds play at a steady 60 fps, VSync on). |
 | 4: Sound | **Done** (the user heard it on build 7). |
-| 5: Online sign-in (optional) | Not started. The user has a free Azure account, no app registered yet; `AZURE-SETUP.md` is not needed yet. |
+| 5: Online sign-in (optional) | Waiting on Mojang: the user has applied for approval of their Azure app. Start when they say it's approved. |
+
+## Build 11 (after build 10): fastest refresh rate
+
+Committed with `[skip ci]` while build 10 ran (a push would have cancelled it); start it by hand
+once build 10 has finished and saved the cache:
+`gh api -X POST repos/UncHayweird/SunsetUWP/actions/workflows/xbox-horizon.yml/dispatches -f ref=claude/fervent-goldberg-057seu`.
+
+- `third_party/winit/src/platform_impl/uwp/display_mode.rs` (new): at start, and when the window
+  shows again, asks for the supported HDMI mode with the highest refresh rate at the current
+  resolution (STATUS.md, "Highest refresh rate"). The monitor the game reads (F3's `@…Hz`, frame
+  pacing) is read again after the answer.
+- Check in `output.txt`: `winit (UWP): display: now 1920x1080 at 59.94 Hz, …; offered: …`, then
+  either "already at the fastest rate" (the user's 60 Hz monitor) or "asking for …" and
+  "granted/refused". Nothing should change on the user's screen. A 120 Hz display is needed to
+  see a switch; none is available to the user.
+- Not tried: HDR together with a mode change (the request uses the overload without an HDR
+  option); the console reverting the mode while suspended (the re-request covers it).
 
 ## What build 10 changes, and what to check
 
@@ -163,11 +180,10 @@ written (Access is denied).
 
 ## Open items after build 8
 
-1. **Frame rate above 60 on screen.** VSync off gives over 140 fps (render distance 30), but the
-   TV runs at 60 Hz. Showing more needs a 120 Hz output mode and a TV that takes it; a UWP app
-   on Xbox asks for one through `Windows.Graphics.Display.Core.HdmiDisplayInformation`
-   (`GetSupportedDisplayModes`, `RequestSetCurrentDisplayModeAsync`), not tried yet. **Not for
-   this user:** their display is a 60 Hz monitor (FreeSync, 48–72 Hz). Parked.
+1. **Fastest refresh rate (build 11).** VSync off gives over 140 fps at render distance 30. The
+   user wants the port to use the highest refresh rate any player's display allows, though their
+   own is a 60 Hz monitor (FreeSync, 48–72 Hz). Build 11 asks for it (see above). Later: a way to
+   turn it off, and HDR with the mode request.
 2. Shader compile time: ~25 s at start and 21–27 s at every renderer rebuild (HDR switch).
    DXC beside the exe and/or a pipeline cache.
 3. Sound: done.

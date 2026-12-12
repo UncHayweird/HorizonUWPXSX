@@ -4,7 +4,7 @@
 //! window from `CoreApplication` and can't make Win32 windows. The event loop must run on the
 //! thread that owns that CoreWindow: the one `IFrameworkView::Run` is called on. Everything here
 //! comes from the public WinRT API (Windows.UI.Core, Windows.ApplicationModel.Core,
-//! Windows.Devices.Input, Windows.Graphics.Display).
+//! Windows.Devices.Input, Windows.Graphics.Display, Windows.Graphics.Display.Core).
 
 use std::fmt;
 
@@ -14,6 +14,7 @@ use crate::dpi::{PhysicalPosition, PhysicalSize};
 use crate::keyboard::{Key, PhysicalKey};
 
 mod diagnostics;
+mod display_mode;
 mod event_loop;
 mod keyboard;
 mod window;
@@ -121,7 +122,8 @@ impl MonitorHandle {
     }
 }
 
-/// The one mode: the current one. A UWP app doesn't change the console's video mode.
+/// The one mode: the current one. At start the backend asks the console for its fastest refresh
+/// rate at the current resolution (`display_mode`); the app can't pick another mode.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct VideoModeHandle {
     monitor: MonitorHandle,

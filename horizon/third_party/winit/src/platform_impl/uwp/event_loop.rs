@@ -107,7 +107,8 @@ pub(crate) struct Shared {
     /// process (the CoreWindow lives that long anyway), so the pointer stays valid; it's kept as
     /// a number because `CoreWindow` itself may only be used on its own thread.
     pub(crate) core_window: usize,
-    pub(crate) monitor: MonitorHandle,
+    /// The display as last read: `display_mode` changes its refresh rate after the start.
+    monitor: Mutex<MonitorHandle>,
     pub(crate) state: Mutex<WindowState>,
     pub(crate) redraw_requested: AtomicBool,
     /// The app holds a `Window` (there can be only one: the CoreWindow).
@@ -124,6 +125,14 @@ pub(crate) struct Shared {
 impl Shared {
     pub(crate) fn state(&self) -> MutexGuard<'_, WindowState> {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub(crate) fn monitor(&self) -> MonitorHandle {
+        self.monitor.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
+    }
+
+    pub(super) fn set_monitor(&self, monitor: MonitorHandle) {
+        *self.monitor.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = monitor;
     }
 
     fn push(&self, raw: Raw) {
@@ -270,7 +279,7 @@ fn pointer_event(args: &PointerEventArgs, kind: PointerKind) -> Option<Raw> {
     })
 }
 
-fn monitor() -> MonitorHandle {
+pub(super) fn monitor() -> MonitorHandle {
     let mut monitor = MonitorHandle { size: (1920, 1080), refresh_rate_millihertz: None, bit_depth: 24 };
     if let Ok(mode) = HdmiDisplayInformation::GetForCurrentView().and_then(|hdmi| hdmi.GetCurrentDisplayMode())
     {
@@ -379,7 +388,7 @@ impl<T: 'static> EventLoop<T> {
             ui_thread: thread::current().id(),
             dispatcher: dispatcher.clone(),
             core_window: window.clone().into_raw() as usize,
-            monitor: monitor(),
+            monitor: Mutex::new(monitor()),
             state: Mutex::new(WindowState {
                 size: physical_size(bounds.Width, bounds.Height, scale),
                 scale_factor: scale,
@@ -441,6 +450,7 @@ impl<T: 'static> EventLoop<T> {
         }
 
         let mut input = InputState::default();
+        let mut display = super::display_mode::Fastest::new();
         let mut start_cause = StartCause::Init;
         {
             let state = shared.state();
@@ -481,6 +491,7 @@ impl<T: 'static> EventLoop<T> {
             }
             self.announce_window(&shared, &mut handler);
             shared.apply_cursor();
+            display.poll(&shared);
 
             if shared.window_exists.load(Ordering::Acquire)
                 && shared.redraw_requested.swap(false, Ordering::AcqRel)
@@ -1078,11 +1089,11 @@ impl ActiveEventLoop {
     }
 
     pub fn primary_monitor(&self) -> Option<MonitorHandle> {
-        Some(self.shared.monitor.clone())
+        Some(self.shared.monitor())
     }
 
     pub fn available_monitors(&self) -> VecDeque<MonitorHandle> {
-        VecDeque::from([self.shared.monitor.clone()])
+        VecDeque::from([self.shared.monitor()])
     }
 
     #[inline]

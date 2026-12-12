@@ -58,17 +58,17 @@ impl Window {
 
     #[inline]
     pub fn primary_monitor(&self) -> Option<MonitorHandle> {
-        Some(self.shared.monitor.clone())
+        Some(self.shared.monitor())
     }
 
     #[inline]
     pub fn available_monitors(&self) -> VecDeque<MonitorHandle> {
-        VecDeque::from([self.shared.monitor.clone()])
+        VecDeque::from([self.shared.monitor()])
     }
 
     #[inline]
     pub fn current_monitor(&self) -> Option<MonitorHandle> {
-        Some(self.shared.monitor.clone())
+        Some(self.shared.monitor())
     }
 
     #[inline]
@@ -186,7 +186,7 @@ impl Window {
     /// Borderless fullscreen, which the CoreWindow always is.
     #[inline]
     pub(crate) fn fullscreen(&self) -> Option<Fullscreen> {
-        Some(Fullscreen::Borderless(Some(self.shared.monitor.clone())))
+        Some(Fullscreen::Borderless(Some(self.shared.monitor())))
     }
 
     #[inline]

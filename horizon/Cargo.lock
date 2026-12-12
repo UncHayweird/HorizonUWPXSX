@@ -8325,6 +8325,7 @@ dependencies = [
  "web-time",
  "windows 0.62.2",
  "windows-core 0.62.2",
+ "windows-future",
  "windows-sys 0.52.0",
  "x11-dl",
  "x11rb",
