@@ -2,17 +2,20 @@
 # MakeAppx and SignTool need MSVC and the Windows SDK. Each run uploads an artifact with the
 # signed .appx, its .cer, the UWP C runtime package it depends on, and the import audit.
 #
-# Phase 0: the hardware spike (xbox/spike). See docs/xbox/HANDOFF.md and docs/xbox/PHASE0-TEST.md.
+# The hardware spike (xbox/spike), built against Horizon's patched wgpu-hal. Horizon itself is
+# built by xbox-horizon.yml. See docs/xbox/HANDOFF.md and docs/xbox/PHASE0-TEST.md.
 name: xbox
 
 on:
   push:
     paths:
       - 'xbox/**'
+      - 'horizon/third_party/wgpu-hal/**'
       - '.github/workflows/xbox.yml'
   pull_request:
     paths:
       - 'xbox/**'
+      - 'horizon/third_party/wgpu-hal/**'
       - '.github/workflows/xbox.yml'
   workflow_dispatch:
 

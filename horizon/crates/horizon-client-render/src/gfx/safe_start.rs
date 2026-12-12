@@ -62,6 +62,10 @@ pub fn clear_watchdog_hang() {
 
 /// Next graphics API to try after `hung` timed out inside the driver on `os`.
 pub fn fallback_api_for_hang(hung: GraphicsApi, os: &str) -> Option<GraphicsApi> {
+    // Unofficial Xbox port: DirectX 12 is the only API a UWP build has, so nothing to fall back to.
+    if cfg!(target_vendor = "uwp") {
+        return None;
+    }
     if os == "windows" {
         match hung {
             GraphicsApi::Auto | GraphicsApi::Vulkan => Some(GraphicsApi::Dx12),

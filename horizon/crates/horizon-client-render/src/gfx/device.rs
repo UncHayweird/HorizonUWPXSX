@@ -92,6 +92,10 @@ pub(crate) fn backend_order(
     wgpu_backend: bool,
 ) -> Vec<wgpu::Backends> {
     use wgpu::Backends;
+    // Unofficial Xbox port: a UWP build has only DirectX 12 (no Vulkan driver, no opengl32.dll).
+    if cfg!(target_vendor = "uwp") {
+        return vec![Backends::DX12];
+    }
     if os == "macos" || wgpu_backend {
         return vec![Backends::default()];
     }

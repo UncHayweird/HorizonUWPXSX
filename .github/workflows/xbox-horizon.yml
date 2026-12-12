@@ -1,0 +1,112 @@
+# Builds Horizon's game executable (horizon-client, from crates/horizon-game) for the Xbox's UWP
+# target and audits its imports. Phase 1 of docs/xbox/HANDOFF.md: the exe links and would load on
+# the console. It can't run there yet: the CoreWindow host (phase 2) replaces winit's window.
+#
+# Built as the handoff says (ground rule 4): the plain horizon-client executable, without Horizon's
+# extras: --no-default-features --features audio,controllers.
+name: xbox-horizon
+
+on:
+  push:
+    paths:
+      - 'horizon/**'
+      - 'xbox/tools/check_imports.py'
+      - '.github/workflows/xbox-horizon.yml'
+  pull_request:
+    paths:
+      - 'horizon/**'
+      - 'xbox/tools/check_imports.py'
+      - '.github/workflows/xbox-horizon.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xbox-horizon-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_VERSION: '1.99.1'
+  RUSTC_BOOTSTRAP: '1'
+  TARGET: x86_64-uwp-windows-msvc
+  CARGO_TERM_COLOR: never
+  # Horizon's `fast` profile (optimized, no LTO, 16 codegen units), with line tables so crash
+  # backtraces from the console name functions and lines.
+  CARGO_PROFILE_FAST_DEBUG: line-tables-only
+  CARGO_PROFILE_FAST_INCREMENTAL: 'false'
+
+jobs:
+  horizon:
+    name: horizon-client (x86_64-uwp-windows-msvc)
+    runs-on: windows-latest
+    timeout-minutes: 340
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find MSVC and the Windows SDK
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $ver = (Get-Content "$vs\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt").Trim()
+          $tools = "$vs\VC\Tools\MSVC\$ver\"
+          if (-not (Test-Path "$tools\lib\x64\store\msvcrt.lib")) { throw "no UWP (store) C runtime libs in $tools" }
+          "VCToolsInstallDir=$tools" >> $env:GITHUB_ENV
+          "DUMPBIN=$tools\bin\Hostx64\x64\dumpbin.exe" >> $env:GITHUB_ENV
+          "SUPPORTED_APIS=${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\SupportedAPIs-x64.xml" >> $env:GITHUB_ENV
+          Write-Output "MSVC $ver at $tools"
+
+      - name: Install Rust ${{ env.RUST_VERSION }} with rust-src
+        run: |
+          rustup toolchain install $env:RUST_VERSION --profile minimal --component rust-src --no-self-update
+          rustup default $env:RUST_VERSION
+          rustc --version
+          cargo --version
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: horizon -> target
+          key: ${{ env.TARGET }}-${{ env.RUST_VERSION }}-fast
+          # Keep what a long build got even if a later step fails.
+          save-if: ${{ github.event_name != 'pull_request' }}
+          cache-on-failure: true
+
+      - name: Build horizon-client
+        working-directory: horizon
+        run: |
+          cargo build --locked --profile fast -p horizon-game --no-default-features --features audio,controllers --target $env:TARGET "-Zbuild-std=std,panic_unwind"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Audit the exe's imports
+        run: |
+          $exe = "horizon/target/$env:TARGET/fast/horizon-client.exe"
+          New-Item -ItemType Directory -Force dist/build-info | Out-Null
+          & $env:DUMPBIN /nologo /imports $exe | Out-File -Encoding utf8 dist/build-info/imports.txt
+          & $env:DUMPBIN /nologo /headers $exe | Out-File -Encoding utf8 dist/build-info/headers.txt
+          python xbox/tools/check_imports.py --strict --imports dist/build-info/imports.txt --headers dist/build-info/headers.txt --supported "$env:SUPPORTED_APIS" --out dist/build-info/import-check.txt
+          $code = $LASTEXITCODE
+          if (Test-Path dist/build-info/import-check.txt) {
+            "## Import audit`n``````text`n$(Get-Content -Raw dist/build-info/import-check.txt)`n``````" >> $env:GITHUB_STEP_SUMMARY
+          }
+          exit $code
+
+      - name: Collect the exe
+        if: ${{ !cancelled() }}
+        run: |
+          New-Item -ItemType Directory -Force dist/build-info | Out-Null
+          Copy-Item "horizon/target/$env:TARGET/fast/horizon-client.exe" dist/ -ErrorAction SilentlyContinue
+          Copy-Item "horizon/target/$env:TARGET/fast/horizon_client.pdb" dist/build-info/ -ErrorAction SilentlyContinue
+          Get-ChildItem dist -Recurse | Select-Object FullName, Length | Format-Table -AutoSize
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: horizon-client-uwp-${{ github.run_number }}
+          path: dist/
+          if-no-files-found: warn
+          retention-days: 14

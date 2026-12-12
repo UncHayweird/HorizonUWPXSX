@@ -7,6 +7,9 @@
 
 #[path = "../executable_link.rs"]
 pub mod executable_link;
+// Unofficial Xbox port: link settings for the UWP target (docs/xbox/UPSTREAM-CHANGES.md).
+#[path = "uwp.rs"]
+mod uwp;
 
 /// The resources and the stack size of the executable `bin` of the package being built; nothing
 /// for other targets than Windows.
@@ -33,6 +36,19 @@ pub fn resources(bin: &str) {
     let target_env = std::env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     for arg in executable_link::arguments(&target_os, &target_env) {
         println!("cargo:rustc-link-arg-bin={bin}={arg}");
+    }
+    // Unofficial Xbox port: a UWP build links the UWP C runtime and delay-loads desktop DLLs, and
+    // leaves out Horizon's icon (the port may not use it; the package's own images stand in).
+    if std::env::var("CARGO_CFG_TARGET_VENDOR").as_deref() == Ok("uwp") {
+        match uwp::arguments() {
+            Ok(args) => {
+                for arg in args {
+                    println!("cargo:rustc-link-arg-bin={bin}={arg}");
+                }
+            }
+            Err(e) => println!("cargo:warning={e}"),
+        }
+        return;
     }
     if target_os == "windows" {
         println!("cargo:rerun-if-env-changed=WINDRES");

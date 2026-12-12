@@ -8,3 +8,7 @@ for. `git log -- horizon/<path>` shows each change in full.
 | Date | File | Change |
 |---|---|---|
 | 2026-12-12 | `third_party/wgpu-hal/src/dx12/mod.rs`, `instance.rs`, `adapter.rs` | DirectX 12 surface for a UWP `CoreWindow` (`SurfaceTarget::CoreWindow`, `CreateSwapChainForCoreWindow`). On UWP targets, no setupapi.dll lookup for the PCI bus id. Same as `xbox/patches/wgpu-hal-uwp.patch`. |
+| 2026-12-12 | `packaging/windows/uwp.rs` (new), `packaging/windows/exe.rs` | UWP builds link the UWP C runtime (MSVC's `lib\x64\store`), delay-load desktop DLLs (the list is in `uwp.rs`), and leave out Horizon's icon. The stack reserve is unchanged. |
+| 2026-12-12 | `crates/horizon-client/Cargo.toml`, `crates/horizon-client-render/Cargo.toml`, `crates/horizon-client-lib/Cargo.toml` | No `gles` wgpu backend on UWP: the Xbox has no opengl32.dll. |
+| 2026-12-12 | `crates/horizon-client-render/src/gfx/device.rs` (`backend_order`) | UWP: DirectX 12 only. |
+| 2026-12-12 | `crates/horizon-client-render/src/gfx/safe_start.rs` (`fallback_api_for_hang`) | UWP: no fallback API after a hang (DirectX 12 is the only one). |
