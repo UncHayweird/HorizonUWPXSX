@@ -1,0 +1,66 @@
+[package]
+name = "xbox-spike"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+publish = false
+description = "Phase 0 hardware probe for the unofficial Horizon Xbox port: a UWP CoreApplication that reports what the console allows and clears the screen with wgpu on DirectX 12."
+
+[[bin]]
+name = "xbox-spike"
+path = "src/main.rs"
+
+[dependencies]
+wgpu = { version = "=30.0.1", default-features = false, features = ["std", "parking_lot", "dx12", "wgsl"] }
+raw-window-handle = "0.6.2"
+pollster = "0.4"
+log = "0.4"
+mio = { version = "1", features = ["os-poll", "net"] }
+windows-core = "0.62"
+
+[dependencies.windows]
+version = "0.62"
+features = [
+    "ApplicationModel",
+    "ApplicationModel_Activation",
+    "ApplicationModel_Core",
+    "Foundation",
+    "Foundation_Collections",
+    "Gaming_Input",
+    "Graphics_Display",
+    "Graphics_Display_Core",
+    "Security_ExchangeActiveSyncProvisioning",
+    "Storage",
+    "Storage_Search",
+    "System",
+    "System_Profile",
+    "UI_Core",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D12",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_XAudio2",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Environment",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_WinRT",
+]
+
+# The spike is not part of any workspace: it builds on its own, for x86_64-uwp-windows-msvc.
+[workspace]
+
+[patch.crates-io]
+# Horizon's wgpu-hal with the CoreWindow surface added (xbox/third_party/README.md).
+wgpu-hal = { path = "../third_party/wgpu-hal" }
+
+[profile.release]
+opt-level = 2
+debug = "line-tables-only"
+codegen-units = 16
+incremental = false

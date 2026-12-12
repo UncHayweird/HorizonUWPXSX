@@ -1,0 +1,103 @@
+# Builds the Xbox (UWP) packages on a Windows runner, since linking for x86_64-uwp-windows-msvc,
+# MakeAppx and SignTool need MSVC and the Windows SDK. Each run uploads an artifact with the
+# signed .appx, its .cer, the UWP C runtime package it depends on, and the import audit.
+#
+# Phase 0: the hardware spike (xbox/spike). See docs/xbox/HANDOFF.md and docs/xbox/PHASE0-TEST.md.
+name: xbox
+
+on:
+  push:
+    paths:
+      - 'xbox/**'
+      - '.github/workflows/xbox.yml'
+  pull_request:
+    paths:
+      - 'xbox/**'
+      - '.github/workflows/xbox.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xbox-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The toolchain Horizon's CI uses (tools/ci/rust-version upstream).
+  RUST_VERSION: '1.99.1'
+  # -Zbuild-std on a stable toolchain, as Horizon's .cargo/config.toml does for -Zthreads.
+  RUSTC_BOOTSTRAP: '1'
+  TARGET: x86_64-uwp-windows-msvc
+  CARGO_TERM_COLOR: never
+
+jobs:
+  spike:
+    name: spike (x86_64-uwp-windows-msvc)
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Find MSVC and the Windows SDK
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $ver = (Get-Content "$vs\VC\Auxiliary\Build\Microsoft.VCToolsVersion.default.txt").Trim()
+          $tools = "$vs\VC\Tools\MSVC\$ver\"
+          if (-not (Test-Path "$tools\lib\x64\store\msvcrt.lib")) { throw "no UWP (store) C runtime libs in $tools" }
+          "VCToolsInstallDir=$tools" >> $env:GITHUB_ENV
+          "DUMPBIN=$tools\bin\Hostx64\x64\dumpbin.exe" >> $env:GITHUB_ENV
+          "SUPPORTED_APIS=${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\SupportedAPIs-x64.xml" >> $env:GITHUB_ENV
+          Write-Output "MSVC $ver at $tools"
+
+      - name: Install Rust ${{ env.RUST_VERSION }} with rust-src
+        run: |
+          rustup toolchain install $env:RUST_VERSION --profile minimal --component rust-src --no-self-update
+          rustup default $env:RUST_VERSION
+          rustc --version
+          cargo --version
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: xbox/spike -> target
+          key: ${{ env.TARGET }}-${{ env.RUST_VERSION }}
+
+      - name: Build the spike
+        working-directory: xbox/spike
+        env:
+          SPIKE_BUILD_ID: run ${{ github.run_number }}, ${{ github.sha }}
+        run: |
+          cargo build --release --locked --target $env:TARGET -Zbuild-std=std,panic_unwind
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Audit the exe's imports
+        run: |
+          $exe = "xbox/spike/target/$env:TARGET/release/xbox-spike.exe"
+          New-Item -ItemType Directory -Force dist/build-info | Out-Null
+          & $env:DUMPBIN /nologo /imports $exe | Out-File -Encoding utf8 dist/build-info/imports.txt
+          & $env:DUMPBIN /nologo /headers $exe | Out-File -Encoding utf8 dist/build-info/headers.txt
+          python xbox/tools/check_imports.py --imports dist/build-info/imports.txt --headers dist/build-info/headers.txt --supported "$env:SUPPORTED_APIS" --out dist/build-info/import-check.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "## Import audit`n``````text`n$(Get-Content -Raw dist/build-info/import-check.txt)`n``````" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: Pack and sign
+        env:
+          SIGNING_PFX_BASE64: ${{ secrets.XBOX_SIGNING_PFX_BASE64 }}
+          SIGNING_PFX_PASSWORD: ${{ secrets.XBOX_SIGNING_PFX_PASSWORD }}
+        run: |
+          ./xbox/tools/package.ps1 -Exe "xbox/spike/target/$env:TARGET/release/xbox-spike.exe" -Version "0.1.${{ github.run_number }}.0" -OutDir dist
+          Copy-Item "xbox/spike/target/$env:TARGET/release/xbox_spike.pdb" dist/build-info/ -ErrorAction SilentlyContinue
+          Copy-Item docs/xbox/PHASE0-TEST.md dist/HOW-TO-TEST.md
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xbox-spike-${{ github.run_number }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30

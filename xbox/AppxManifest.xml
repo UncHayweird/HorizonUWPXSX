@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Package manifest for the phase 0 spike of the unofficial Xbox port of Horizon.
+  xbox/tools/package.ps1 fills in the @...@ values.
+
+  - TargetDeviceFamily Windows.Xbox (needs MinVersion 10.0.14393.0 or later) plus Windows.Universal.
+  - The UWP C runtime (vcruntime140_app.dll) comes from the Microsoft.VCLibs.140.00 framework
+    package, which ships beside this package in the build artifact.
+  - Capabilities: internetClient and internetClientServer (servers, downloads, Open to LAN),
+    privateNetworkClientServer (LAN discovery), codeGeneration (the spike tests whether it gives
+    executable memory, for wasm mods). Never runFullTrust or broadFileSystemAccess: neither works
+    on Xbox.
+  - The name says it is an unofficial port, and the images are plain generated ones
+    (docs/xbox/HANDOFF.md, rule 5).
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  IgnorableNamespaces="uap">
+
+  <Identity
+    Name="UnofficialHorizonXboxPort.Spike"
+    Publisher="@PUBLISHER@"
+    Version="@VERSION@"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>Horizon port spike (unofficial)</DisplayName>
+    <PublisherDisplayName>Unofficial Horizon Xbox port</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Xbox" MinVersion="10.0.14393.0" MaxVersionTested="10.0.26100.0" />
+    <TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.14393.0" MaxVersionTested="10.0.26100.0" />
+    <PackageDependency
+      Name="Microsoft.VCLibs.140.00"
+      MinVersion="@VCLIBS_VERSION@"
+      Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="App" Executable="xbox-spike.exe" EntryPoint="XboxSpike.App">
+      <uap:VisualElements
+        DisplayName="Horizon port spike (unofficial)"
+        Description="Hardware test for an unofficial, personal Xbox port of Horizon. Not made by or affiliated with the Horizon project, Mojang or Microsoft."
+        BackgroundColor="#1f3a5f"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+        <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#1f3a5f" />
+      </uap:VisualElements>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <Capability Name="internetClient" />
+    <Capability Name="internetClientServer" />
+    <Capability Name="privateNetworkClientServer" />
+    <Capability Name="codeGeneration" />
+  </Capabilities>
+</Package>
