@@ -1,0 +1,46 @@
+//! `winit::platform::windows` for a UWP build (unofficial Xbox port).
+//!
+//! A UWP app has one CoreWindow and no task bar or Win32 message loop, so the desktop Windows
+//! extensions don't apply. This module keeps the few that code shared with desktop Windows names,
+//! so that code compiles unchanged; each one does nothing.
+
+use crate::event_loop::EventLoopBuilder;
+use crate::icon::Icon;
+use crate::window::{Window, WindowAttributes};
+
+/// Desktop Windows window extensions; no-ops on UWP.
+pub trait WindowExtWindows {
+    /// The task bar icon. A UWP app's tile comes from its package, so this does nothing.
+    fn set_taskbar_icon(&self, taskbar_icon: Option<Icon>);
+}
+
+impl WindowExtWindows for Window {
+    #[inline]
+    fn set_taskbar_icon(&self, _taskbar_icon: Option<Icon>) {}
+}
+
+/// Desktop Windows window-attribute extensions; no-ops on UWP.
+pub trait WindowAttributesExtWindows {
+    /// The task bar icon. A UWP app's tile comes from its package, so this does nothing.
+    fn with_taskbar_icon(self, taskbar_icon: Option<Icon>) -> Self;
+}
+
+impl WindowAttributesExtWindows for WindowAttributes {
+    #[inline]
+    fn with_taskbar_icon(self, _taskbar_icon: Option<Icon>) -> Self {
+        self
+    }
+}
+
+/// Desktop Windows event-loop extensions; no-ops on UWP.
+pub trait EventLoopBuilderExtWindows {
+    /// The UWP loop always runs on the thread that owns the CoreWindow, so this does nothing.
+    fn with_any_thread(&mut self, any_thread: bool) -> &mut Self;
+}
+
+impl<T> EventLoopBuilderExtWindows for EventLoopBuilder<T> {
+    #[inline]
+    fn with_any_thread(&mut self, _any_thread: bool) -> &mut Self {
+        self
+    }
+}

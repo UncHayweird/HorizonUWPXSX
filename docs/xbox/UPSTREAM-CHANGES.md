@@ -12,3 +12,4 @@ for. `git log -- horizon/<path>` shows each change in full.
 | 2026-12-12 | `crates/horizon-client/Cargo.toml`, `crates/horizon-client-render/Cargo.toml`, `crates/horizon-client-lib/Cargo.toml` | No `gles` wgpu backend on UWP: the Xbox has no opengl32.dll. |
 | 2026-12-12 | `crates/horizon-client-render/src/gfx/device.rs` (`backend_order`) | UWP: DirectX 12 only. |
 | 2026-12-12 | `crates/horizon-client-render/src/gfx/safe_start.rs` (`fallback_api_for_hang`) | UWP: no fallback API after a hang (DirectX 12 is the only one). |
+| 2026-12-12 | `third_party/winit/` (new), `Cargo.toml` (`[patch.crates-io]`), `Cargo.lock`, `THIRD_PARTY_NOTICES.md` | winit 0.30.13 with a UWP backend (`src/platform_impl/uwp/`, `src/platform/uwp_windows.rs`), written for this port from the public WinRT documentation. It runs the event loop on the `CoreWindow`'s thread and maps its keyboard, mouse, focus, size and suspend/resume events to winit's. Desktop targets build winit unchanged. |

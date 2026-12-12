@@ -99,6 +99,16 @@ encoder is reset, where only the resource was dropped and the allocation leaked.
 Apache-2.0; both licenses are in that folder
 (`LICENSE.MIT`, `LICENSE.APACHE`).
 
+## winit
+
+`third_party/winit` is [winit](https://github.com/rust-windowing/winit) 0.30.13 by the winit
+contributors, with a backend added for UWP targets (`x86_64-uwp-windows-msvc`) by the unofficial
+Xbox port: `src/platform_impl/uwp/` and `src/platform/uwp_windows.rs`, with `build.rs`,
+`Cargo.toml`, `src/event.rs`, `src/platform/mod.rs` and `src/platform_impl/mod.rs` changed to
+select it. The backend drives the app's one `CoreWindow` through its `CoreDispatcher`. Other
+targets build winit unchanged. Its `docs/`, `examples/` and `tests/` folders are left out. It is
+licensed under Apache-2.0 (`LICENSE` in that folder).
+
 ## naga
 
 `third_party/naga` is [naga](https://github.com/gfx-rs/wgpu) 30.0.1 by the gfx-rs developers, with

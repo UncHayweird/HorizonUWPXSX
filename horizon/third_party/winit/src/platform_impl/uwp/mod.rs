@@ -1,0 +1,159 @@
+//! UWP backend: one `CoreWindow`, driven by its `CoreDispatcher` (unofficial Xbox port).
+//!
+//! Written for a sideloaded UWP game on Xbox Developer Mode, where a process gets exactly one
+//! window from `CoreApplication` and can't make Win32 windows. The event loop must run on the
+//! thread that owns that CoreWindow: the one `IFrameworkView::Run` is called on. Everything here
+//! comes from the public WinRT API (Windows.UI.Core, Windows.ApplicationModel.Core,
+//! Windows.Devices.Input, Windows.Graphics.Display).
+
+use std::fmt;
+
+use smol_str::SmolStr;
+
+use crate::dpi::{PhysicalPosition, PhysicalSize};
+use crate::keyboard::{Key, PhysicalKey};
+
+mod event_loop;
+mod keyboard;
+mod window;
+
+pub(crate) use self::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy, OwnedDisplayHandle};
+pub use self::window::Window;
+
+pub(crate) use crate::cursor::{
+    NoCustomCursor as PlatformCustomCursor, NoCustomCursor as PlatformCustomCursorSource,
+};
+pub(crate) use crate::icon::NoIcon as PlatformIcon;
+
+#[derive(Default, Debug, Copy, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct PlatformSpecificEventLoopAttributes {}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct PlatformSpecificWindowAttributes;
+
+/// The CoreWindow is the only window, so every id is the same one.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct WindowId(u64);
+
+impl WindowId {
+    pub const fn dummy() -> Self {
+        WindowId(0)
+    }
+
+    pub(crate) const CORE: WindowId = WindowId(1);
+}
+
+impl From<WindowId> for u64 {
+    fn from(id: WindowId) -> Self {
+        id.0
+    }
+}
+
+impl From<u64> for WindowId {
+    fn from(raw: u64) -> Self {
+        WindowId(raw)
+    }
+}
+
+/// Input devices aren't told apart: one keyboard, one pointer.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct DeviceId;
+
+impl DeviceId {
+    pub const fn dummy() -> Self {
+        DeviceId
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum OsError {
+    WinRt(windows::core::Error),
+    Unsupported(&'static str),
+}
+
+impl From<windows::core::Error> for OsError {
+    fn from(error: windows::core::Error) -> Self {
+        OsError::WinRt(error)
+    }
+}
+
+impl fmt::Display for OsError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            OsError::WinRt(error) => write!(f, "{error}"),
+            OsError::Unsupported(what) => f.write_str(what),
+        }
+    }
+}
+
+/// The screen: the console's video output, as the HDMI mode and the CoreWindow describe it.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct MonitorHandle {
+    pub(crate) size: (u32, u32),
+    pub(crate) refresh_rate_millihertz: Option<u32>,
+    pub(crate) bit_depth: u16,
+}
+
+impl MonitorHandle {
+    pub fn name(&self) -> Option<String> {
+        Some("Display".to_string())
+    }
+
+    pub fn size(&self) -> PhysicalSize<u32> {
+        PhysicalSize::new(self.size.0, self.size.1)
+    }
+
+    pub fn position(&self) -> PhysicalPosition<i32> {
+        PhysicalPosition::new(0, 0)
+    }
+
+    pub fn scale_factor(&self) -> f64 {
+        1.0
+    }
+
+    pub fn refresh_rate_millihertz(&self) -> Option<u32> {
+        self.refresh_rate_millihertz
+    }
+
+    pub fn video_modes(&self) -> impl Iterator<Item = VideoModeHandle> {
+        std::iter::once(VideoModeHandle { monitor: self.clone() })
+    }
+}
+
+/// The one mode: the current one. A UWP app doesn't change the console's video mode.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct VideoModeHandle {
+    monitor: MonitorHandle,
+}
+
+impl VideoModeHandle {
+    pub fn size(&self) -> PhysicalSize<u32> {
+        self.monitor.size()
+    }
+
+    pub fn bit_depth(&self) -> u16 {
+        self.monitor.bit_depth
+    }
+
+    pub fn refresh_rate_millihertz(&self) -> u32 {
+        self.monitor.refresh_rate_millihertz.unwrap_or(60_000)
+    }
+
+    pub fn monitor(&self) -> MonitorHandle {
+        self.monitor.clone()
+    }
+}
+
+#[derive(Debug, Clone, Eq, PartialEq, Hash)]
+pub struct KeyEventExtra {
+    pub key_without_modifiers: Key,
+    pub text_with_all_modifiers: Option<SmolStr>,
+}
+
+pub(crate) fn scancode_to_physicalkey(scancode: u32) -> PhysicalKey {
+    keyboard::scancode_to_physicalkey(scancode)
+}
+
+pub(crate) fn physicalkey_to_scancode(physical_key: PhysicalKey) -> Option<u32> {
+    keyboard::physicalkey_to_scancode(physical_key)
+}
