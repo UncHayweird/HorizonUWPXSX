@@ -47,6 +47,13 @@ from the same commit as the Xbox package, so the two always match. Downloading t
 console, as Bandit does, would need ground rules 2 and 3 changed, plus your own Azure app and
 Mojang's approval. It would also still need the Java preparation step.
 
+**Plan for getting the files onto the console (phase 3, after the phase 2 test):** the player
+zips the prepared folder on the PC (Windows' "Send to, Compressed folder") and uploads that
+one file with Device Portal's file explorer to the app's LocalState as `resources.zip`. At its
+next start the game unpacks it into `LocalState\resources` and deletes the zip. If Device
+Portal can't take a file that big, a small PowerShell script can upload the folder file by file
+through Device Portal's REST API instead.
+
 ## Source
 
 - The handoff's snapshot `e140ea091018715d4688e529c0735cab361294c7` is **not** in the upstream repository.
