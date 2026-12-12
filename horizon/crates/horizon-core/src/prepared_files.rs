@@ -133,8 +133,7 @@ impl PreparedFiles {
         let (written_root, rest) = index.split_at(pad(root_len) as usize);
         let (source, rest) = rest.split_at(pad(source_len) as usize);
         let (raw_entries, pool) = rest.split_at(index_len as usize);
-        if written_root[..root_len as usize]
-            != *canonicalize(root)?.as_os_str().as_encoded_bytes()
+        if written_root[..root_len as usize] != *canonicalize(root)?.as_os_str().as_encoded_bytes()
             || source[..source_len as usize] != *fs::read(root.join(SOURCE))?
         {
             return Ok(None);

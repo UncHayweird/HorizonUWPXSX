@@ -1,8 +1,8 @@
-# Handoff to the next session (written 2026-12-12)
+# Handoff to the next session (updated 2026-12-12, build 7)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
-brief [HANDOFF.md](HANDOFF.md). The user will paste the results of testing build 6 after this.
+brief [HANDOFF.md](HANDOFF.md). The user will paste the results of testing build 7 after this.
 
 ## The project
 
@@ -38,8 +38,9 @@ brief [HANDOFF.md](HANDOFF.md). The user will paste the results of testing build
    only after sign-in confirms Java Edition ownership, only onto the user's own PC or console.
 3. Never use Horizon's Microsoft sign-in client ID.
 4. Build the plain client: `-p horizon-game --no-default-features --features audio,controllers`.
-5. Don't call the app "Horizon" or use Horizon's icons: it is "Horizon port (unofficial)", with
-   generated images (`xbox/tools/make_assets.py`).
+5. Don't call the app "Horizon" or use Horizon's icons: it is **Sunset** (user's choice), with our
+   own generated images (`xbox/tools/make_assets.py`); its description says it is an unofficial
+   port of Horizon.
 6. Write the Xbox host, the wgpu-hal patch and the audio code fresh. Copy nothing from Bandit
    Launcher (custom licence).
 
@@ -54,36 +55,32 @@ or paste client secrets. No model names in code, docs or commits.
 | 0: CI and hardware spike | Done (passed on the Series X). |
 | 1: Horizon builds for UWP | Done. |
 | 2: CoreWindow host | Done (build 4 passed on the console). |
-| 3: Playable | **In progress.** Build 6 is built and was tested by the user; results come next. |
-| 4: Sound | Not started (cpal's WASAPI output was already found by build 5). |
+| 3: Playable | **In progress.** Build 6 found the crash (cpal); build 7 has the fix. Results come next. |
+| 4: Sound | Not started. cpal's WASAPI output opens; build 7 fixes its thread's crash. |
 | 5: Online sign-in (optional) | Not started. The user has a free Azure account, no app registered yet; `AZURE-SETUP.md` is not needed yet. |
 
-## What build 6 (commit `ff574b9`, CI run xbox-horizon #6, green) changed, and what to check
+## What build 7 changes, and what to check
 
-1. **Text drawn as boxes (build 5).** Likely cause: `fs::canonicalize` fails on the console.
-   Horizon's folder walk (`horizon-assets/src/resource_source.rs` `walk`) silently skips any
-   folder it can't canonicalize, so no fonts were found (also atlas textures, models: anything
-   found by listing). `horizon_core::prepared_files::canonicalize` (new) falls back on UWP to
-   `std::path::absolute` for any error but NotFound, and logs **"Horizon: canonical path refused
-   (…); using the absolute path"** once. Used by the walk, `prepared_files` (writing
-   `horizon-data.bin`), `title.rs` `world_request_entry`, and local copies in
-   `horizon-chunk-store/src/vfs.rs` (`rename`) and `horizon-server-files/src/durable.rs`
-   (`replace`; the launcher's tests mount that file alone, hence the copy).
-   - That log line present + readable text = cause confirmed.
-   - Boxes still there and no such line = wrong guess; look again (fonts:
-     `horizon-client-render/src/font.rs`: `font_ids` → `list_under` → `walk`; `read_json` is
-     silent on errors).
-   - `horizon-data.bin not written: Access is denied` in build 5 may have been canonicalize too,
-     not a read-only folder. See whether build 6 writes it ("wrote horizon-data.bin").
-2. **2 of 3 starts crashed** right after "window visible: true", with no message. The host
-   (`xbox/uwp-host/src/lib.rs` `report_crashes`) now sets an unhandled exception filter, looked
-   up at run time, that prints **"The game crashed: exception 0x… at 0x… (exe base 0x…, offset
-   0x…) on thread …"**, plus the address for access violations. On UWP Rust prints nothing for
-   a stack overflow (`0xc00000fd`), so that is a suspect. To map the offset: take
-   `build-info/horizon_client.pdb` from the `horizon-port-6` artifact and `horizon-client.exe`
-   from inside the `.appx` (a zip); offset + image base (normally `0x140000000`) → function, for
-   example with `llvm-symbolizer` (not tried yet).
-3. **World saving** uses the same fallback, so "create world" should get past saving. Untested.
+Build 6's results (STATUS.md, "Phase 3 console test 2"): the canonicalize fallback fired as
+expected and `horizon-data.bin` was written; both starts then crashed ~32 s in with
+`0xc0000008` (STATUS_INVALID_HANDLE) on thread `cpal_wasapi_out`. Whether text is readable was
+not reported.
+
+1. **The crash.** cpal 0.16.0 called `SetThreadPriority(HANDLE(thread_id))`; the console checks
+   handles strictly. `horizon/third_party/cpal` is cpal 0.16.0 with cpal 0.17's fix
+   (`GetCurrentThread()`), wired in through `[patch.crates-io]`.
+   - No "The game crashed" line, title screen stays up = fixed. Ask whether sound plays.
+   - Another crash: the report now reads "exception … at 0x… (<module path> + 0x…) on thread …".
+     For `horizon-client.exe`, map the offset with `build-info/horizon_client.pdb`.
+2. **Text:** the test now asks whether text is readable. If still boxes, see build 6's notes in
+   STATUS.md (fonts: `horizon-client-render/src/font.rs`: `font_ids` → `list_under` → `walk`).
+3. **Sunset** (user's request): display name "Sunset", synthwave images
+   (`xbox/tools/make_assets.py`; the splash image's edges must equal the manifest's
+   BackgroundColor `#1a0b2e`, which the script asserts). The identity
+   (`UnofficialHorizonXboxPort.Game`, `CN=UnofficialHorizonXboxPort`) and the artifact name
+   `horizon-port-N` / `HorizonPort` stay on purpose: changing them would make a new package
+   without the uploaded game files. The user said "don't change the appx name yet".
+4. World creation and play: still untested.
 
 ## CI
 
@@ -109,8 +106,9 @@ or paste client secrets. No model names in code, docs or commits.
   `RUSTC_BOOTSTRAP=1 cargo +1.99.1 check -p <crate> --target x86_64-uwp-windows-msvc
   -Zbuild-std=std,panic_unwind` works only for pure-Rust crates (C build scripts need MSVC).
   `cargo check -p horizon-client` on Linux needs `--no-default-features` (no ALSA headers).
-- Pending, layout only: rustfmt wants changes in `horizon/crates/horizon-core/src/prepared_files.rs`
-  (one line) and `xbox/uwp-host/src/game_files.rs`. Fold them into the next real push.
+- `xbox/uwp-host` is written in rustfmt's `use_small_heuristics=Max` style (no config file):
+  `rustfmt --edition 2024 --config skip_children=true,use_small_heuristics=Max <file>`.
+  Horizon's own files use the default style.
 
 ## Console facts (Series X, measured)
 
@@ -151,10 +149,11 @@ title/onboarding screen drew with its panorama at 60 fps; controller connected; 
 found. Problems: all text as boxes; 2 of 3 starts crashed silently; `horizon-data.bin` not
 written (Access is denied).
 
-## Open items after build 6's results
+## Open items after build 7's results
 
-1. Act on the results above (text, crash report, world creation and play).
-2. Shader start time (DXC beside the exe and/or a cache).
+1. Act on the results (crash gone? sound? text readable? world creation and play).
+2. Shader start time (DXC beside the exe and/or a cache): the Sunset screen shows for ~30 s.
 3. CPU sets not found (pools sized to 8); mouse not delivered. Parked.
-4. Check that the new CI cache works and how long a small change takes.
-5. Update STATUS.md with build 6's findings; record any Horizon code change in UPSTREAM-CHANGES.md.
+4. Check that the new CI cache works and how long a small change takes (build 7 is its first
+   run, so a full build that fills the cache).
+5. Update STATUS.md with build 7's findings; record any Horizon code change in UPSTREAM-CHANGES.md.

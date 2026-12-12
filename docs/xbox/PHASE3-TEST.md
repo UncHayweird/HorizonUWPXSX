@@ -2,6 +2,9 @@
 
 This copies the game files from your PC to the Xbox, then starts the game for real.
 
+The app is now called **Sunset** (purple and pink triangle). It is the same app as before:
+installing it updates the old one and keeps your game files. **Never uninstall it first.**
+
 **You need:** the Horizon launcher on your PC with a nightly installed, the Xbox in Dev Mode,
 and Device Portal open in a browser.
 
@@ -36,8 +39,8 @@ Already did this for an earlier build? Skip this step: the files stay.
 
 ## 4. Play
 
-1. Start the app from Dev Home.
-2. The first start takes about half a minute before anything shows. Leave it.
+1. Start **Sunset** from Dev Home.
+2. The Sunset screen shows for about half a minute. Leave it.
 3. You should get the Minecraft title screen, with readable text.
 4. With the controller: make a new world and walk around for a minute.
 
@@ -54,4 +57,6 @@ From the same **LocalState** folder in Device Portal, download:
 Also say:
 
 - Did you get the title screen? How long did it take?
+- Was the text readable, or boxes?
+- Did you hear sound?
 - Could you make a world and move around? Did it feel smooth or choppy?

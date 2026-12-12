@@ -7,8 +7,8 @@
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use crate::Folders;
@@ -18,7 +18,9 @@ const MANIFEST: &str = "horizon-resources.json";
 /// Unpacks an uploaded zip, if there is one. `pump` runs on the calling thread while the work
 /// goes on in another, so the window keeps answering the system.
 pub(crate) fn unpack_uploaded(folders: &Folders, pump: impl Fn()) {
-    let Some(zip) = uploaded_zip(&folders.local_state) else { return };
+    let Some(zip) = uploaded_zip(&folders.local_state) else {
+        return;
+    };
     let size = fs::metadata(&zip).map_or(0, |m| m.len());
     println!(
         "Game files: found {} ({} MB); unpacking it into {}. This can take a few minutes.",
@@ -47,7 +49,7 @@ pub(crate) fn unpack_uploaded(folders: &Folders, pump: impl Fn()) {
         Ok(Ok(files)) => {
             let _ = fs::remove_file(&zip);
             println!("Game files: unpacked {files} files; the zip is deleted.");
-        },
+        }
         Ok(Err(error)) => println!(
             "Game files: unpacking {} failed: {error}. It is left as it is; the old game files \
              (if any) are unchanged.",
@@ -64,8 +66,7 @@ fn uploaded_zip(local_state: &Path) -> Option<PathBuf> {
         .flatten()
         .map(|entry| entry.path())
         .filter(|path| {
-            path.is_file()
-                && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"))
+            path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"))
         })
         .collect();
     zips.sort();
@@ -116,7 +117,9 @@ fn extract(zip: &Path, into: &Path) -> io::Result<usize> {
         let mut entry =
             archive.by_index(i).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
         // `enclosed_name` refuses names that climb out of the folder (`..`, absolute paths).
-        let Some(relative) = entry.enclosed_name() else { continue };
+        let Some(relative) = entry.enclosed_name() else {
+            continue;
+        };
         let path = into.join(relative);
         if entry.is_dir() {
             fs::create_dir_all(&path)?;

@@ -120,6 +120,15 @@ windows-sys feature that lookup needs to `Cargo.toml`. Other targets build it un
 `tests/` and `proptest-regressions/` folders are left out. It is licensed under Apache-2.0 with the
 LLVM exception (`LICENSE` in that folder).
 
+## cpal
+
+`third_party/cpal` is [cpal](https://github.com/RustAudio/cpal) 0.16.0 by the RustAudio
+developers. The unofficial Xbox port changed `src/host/wasapi/stream.rs` so that the WASAPI audio
+thread raises its priority through `GetCurrentThread()`, as cpal 0.17 does; 0.16.0 passed the
+thread's id where a handle belongs, and the Xbox, which checks handles strictly, ended the game.
+Its `examples/` and `.github/` folders and packaging files are left out. It is licensed under
+Apache-2.0 (`LICENSE` in that folder).
+
 ## naga
 
 `third_party/naga` is [naga](https://github.com/gfx-rs/wgpu) 30.0.1 by the gfx-rs developers, with

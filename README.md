@@ -1,6 +1,6 @@
-# HorizonUWPXSX
+# HorizonUWPXSX (Sunset)
 
-An unofficial, personal port of [Horizon](https://github.com/horizon-rust/horizon) (a Rust
+**Sunset** is an unofficial, personal port of [Horizon](https://github.com/horizon-rust/horizon) (a Rust
 reimplementation of Minecraft Java Edition, LGPL-3.0-or-later) to an Xbox in Developer Mode, as a
 sideloaded UWP game drawing with DirectX 12.
 

@@ -26,8 +26,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use windows::ApplicationModel::Core::{
-    CoreApplication, CoreApplicationView, IFrameworkView, IFrameworkView_Impl, IFrameworkViewSource,
-    IFrameworkViewSource_Impl,
+    CoreApplication, CoreApplicationView, IFrameworkView, IFrameworkView_Impl,
+    IFrameworkViewSource, IFrameworkViewSource_Impl,
 };
 use windows::Storage::ApplicationData;
 use windows::UI::Core::{CoreProcessEventsOption, CoreWindow};
@@ -110,8 +110,8 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
     unsafe { redirect_data_folders(&folders) };
 
     println!(
-        "Unofficial Xbox port of Horizon (personal build, not made or supported by Horizon's \
-         developers, Mojang or Microsoft). Host {}, build {}.",
+        "Sunset, an unofficial Xbox port of Horizon (personal build, not made or supported by \
+         Horizon's developers, Mojang or Microsoft). Host {}, build {}.",
         env!("CARGO_PKG_VERSION"),
         option_env!("XBOX_BUILD_ID").unwrap_or("local"),
     );
@@ -158,10 +158,7 @@ fn report_resources() {
     // A Game gets about 5 GiB and cores of its own; an App gets about 1 GiB and shares the
     // system's cores. Dev Home's "App type" setting decides which.
     let memory_limit = windows::System::MemoryManager::AppMemoryUsageLimit().unwrap_or(0);
-    println!(
-        "Memory limit: {:.2} GiB.",
-        memory_limit as f64 / (1u64 << 30) as f64
-    );
+    println!("Memory limit: {:.2} GiB.", memory_limit as f64 / (1u64 << 30) as f64);
     if memory_limit > 0 && memory_limit < 3 << 30 {
         println!(
             "This looks like it runs as an App, not a Game (less memory, no cores of its own). In \
@@ -233,7 +230,10 @@ fn temporary_folder() -> Option<PathBuf> {
 /// (the offset between them is looked up in `horizon_client.pdb`) and the thread. Looked up at
 /// run time, as the import audit's list does not show the console has it.
 fn report_crashes() {
-    use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows::Win32::Foundation::HMODULE;
+    use windows::Win32::System::LibraryLoader::{
+        GetModuleFileNameW, GetModuleHandleW, GetProcAddress,
+    };
     use windows::core::{s, w};
 
     #[repr(C)]
@@ -255,15 +255,30 @@ fn report_crashes() {
     unsafe extern "system" fn filter(pointers: *const Pointers) -> i32 {
         // SAFETY: the system passes a valid record for the exception being raised.
         let record = unsafe { &*(*pointers).record };
-        // SAFETY: a null name asks for the exe's own module.
-        let base = unsafe { GetModuleHandleW(None) }.map_or(0, |m| m.0 as usize);
+        // The module holding the address: build 6's crash was in a system DLL, where an offset
+        // from the exe meant nothing. GetModuleHandleExW is looked up like the filter itself.
+        let mut module = HMODULE::default();
+        // SAFETY: kernel32 is loaded; GetModuleHandleExW with FROM_ADDRESS (4) and
+        // UNCHANGED_REFCOUNT (2) reads the address only to find its module.
+        let found = unsafe { GetModuleHandleW(w!("kernel32.dll")) }
+            .ok()
+            .and_then(|kernel32| unsafe { GetProcAddress(kernel32, s!("GetModuleHandleExW")) })
+            .is_some_and(|f| {
+                let f: unsafe extern "system" fn(u32, usize, *mut HMODULE) -> i32 =
+                    unsafe { std::mem::transmute(f) };
+                unsafe { f(4 | 2, record.address, &mut module) != 0 }
+            });
+        let mut name = [0u16; 260];
+        // SAFETY: `module` is a loaded module; the buffer's length is passed with it.
+        let len = if found { unsafe { GetModuleFileNameW(Some(module), &mut name) } } else { 0 };
+        let name = String::from_utf16_lossy(&name[..len as usize]);
         let thread = std::thread::current();
         eprintln!(
-            "The game crashed: exception {:#010x} at {:#x} (exe base {base:#x}, offset {:#x}) \
-             on thread {:?}.",
+            "The game crashed: exception {:#010x} at {:#x} ({} + {:#x}) on thread {:?}.",
             record.code,
             record.address,
-            record.address.wrapping_sub(base),
+            if name.is_empty() { "unknown module" } else { &name },
+            record.address.wrapping_sub(module.0 as usize),
             thread.name().unwrap_or("unnamed"),
         );
         if record.code == 0xC000_0005 && record.count >= 2 {
@@ -274,9 +289,9 @@ fn report_crashes() {
     }
 
     // SAFETY: kernel32 is loaded in every process; the name is a valid C string.
-    let set = unsafe { GetModuleHandleW(w!("kernel32.dll")) }
-        .ok()
-        .and_then(|kernel32| unsafe { GetProcAddress(kernel32, s!("SetUnhandledExceptionFilter")) });
+    let set = unsafe { GetModuleHandleW(w!("kernel32.dll")) }.ok().and_then(|kernel32| unsafe {
+        GetProcAddress(kernel32, s!("SetUnhandledExceptionFilter"))
+    });
     match set {
         Some(set) => {
             // SAFETY: SetUnhandledExceptionFilter takes a filter and returns the previous one.
@@ -293,7 +308,9 @@ fn report_crashes() {
 fn capture_output(folders: &Folders) {
     let path = folders.output();
     let _ = std::fs::rename(&path, folders.local_state.join("output-previous.txt"));
-    let Ok(file) = File::create(&path) else { return };
+    let Ok(file) = File::create(&path) else {
+        return;
+    };
     let handle = HANDLE(file.as_raw_handle());
     // SAFETY: `handle` is an open file, kept open for the rest of the process (forgotten below).
     unsafe {

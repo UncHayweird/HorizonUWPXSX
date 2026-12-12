@@ -10,8 +10,11 @@
     privateNetworkClientServer (LAN worlds and discovery), codeGeneration (executable memory for
     wasm mods; the phase 0 test showed it works). Never runFullTrust or broadFileSystemAccess:
     neither works on Xbox.
-  - The name says it is an unofficial port, and the images are plain generated ones
-    (docs/xbox/HANDOFF.md, rule 5). The package holds no Mojang or Microsoft game files (rule 2).
+  - Shown as "Sunset", with our own generated synthwave images (xbox/tools/make_assets.py); the
+    description says it is an unofficial port of Horizon (docs/xbox/HANDOFF.md, rule 5). The
+    package holds no Mojang or Microsoft game files (rule 2).
+  - Identity Name and Publisher stay UnofficialHorizonXboxPort: changing either makes a new
+    package, and installing it would not reach the game files in the old one's LocalState.
 -->
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
@@ -25,8 +28,8 @@
     ProcessorArchitecture="x64" />
 
   <Properties>
-    <DisplayName>Horizon port (unofficial)</DisplayName>
-    <PublisherDisplayName>Unofficial Horizon Xbox port</PublisherDisplayName>
+    <DisplayName>Sunset</DisplayName>
+    <PublisherDisplayName>Sunset (unofficial Horizon port)</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
   </Properties>
 
@@ -46,13 +49,13 @@
   <Applications>
     <Application Id="App" Executable="horizon-client.exe" EntryPoint="HorizonPort.App">
       <uap:VisualElements
-        DisplayName="Horizon port (unofficial)"
-        Description="An unofficial, personal Xbox port of Horizon, a Rust game client. Not made by or affiliated with the Horizon project, Mojang or Microsoft. It holds no game files: you prepare them from your own copy."
-        BackgroundColor="#1f3a5f"
+        DisplayName="Sunset"
+        Description="Sunset: an unofficial, personal Xbox port of Horizon, a Rust game client. Not made by or affiliated with the Horizon project, Mojang or Microsoft. It holds no game files: you prepare them from your own copy."
+        BackgroundColor="#1a0b2e"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png">
         <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
-        <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#1f3a5f" />
+        <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#1a0b2e" />
       </uap:VisualElements>
     </Application>
   </Applications>

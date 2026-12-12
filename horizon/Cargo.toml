@@ -1,5 +1,5 @@
 [workspace]
-exclude = ["crates/horizon-telemetry-server", "launcher", "crates/horizon-mod-registry", "third_party/wgpu-hal", "third_party/naga", "third_party/libmimalloc-sys", "third_party/winit", "third_party/wasmtime", "tools/fixtures/paper-trace-mod"]
+exclude = ["crates/horizon-telemetry-server", "launcher", "crates/horizon-mod-registry", "third_party/wgpu-hal", "third_party/naga", "third_party/libmimalloc-sys", "third_party/winit", "third_party/wasmtime", "third_party/cpal", "tools/fixtures/paper-trace-mod"]
 members = [
     "crates/horizon-guest-stack",
     "crates/horizon-mod-vocab",
@@ -128,6 +128,9 @@ winit = { path = "third_party/winit" }
 # wasmtime 50.0.1 that looks up AddVectoredContinueHandler/RemoveVectoredContinueHandler at run
 # time on UWP targets (unofficial Xbox port); other targets build it unchanged.
 wasmtime = { path = "third_party/wasmtime" }
+# cpal 0.16.0 whose WASAPI audio thread raises its priority through GetCurrentThread(), as cpal
+# 0.17 does: it passed a thread id as a handle, which ended the game on the Xbox console.
+cpal = { path = "third_party/cpal" }
 
 # Line tables keep file:line in backtraces; full debug info made every
 # example and test binary hundreds of megabytes and slow to link.

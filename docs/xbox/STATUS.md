@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-12 (phase 3: title screen reached on the console; text and crash fixes in build 6).
+Last updated: 2026-12-12 (phase 3: build 6 found the crash, cpal's audio thread; build 7 has the fix and the Sunset name).
 
 ## Where things stand
 
@@ -9,8 +9,8 @@ Last updated: 2026-12-12 (phase 3: title screen reached on the console; text and
 | 0: CI pipeline and hardware spike | **Done.** Ran on an Xbox Series X on 2026-12-12; everything worked ([results](#phase-0-results-xbox-series-x)). |
 | 1: Horizon builds for UWP | **Done.** xbox-horizon build 2 (commit `57244b6`) links, passes the strict import audit (20 DLLs at start-up, none outside the list except `ProcessPrng`, which phase 0 confirmed, and ntdll), and packs a signed 64 MB `.appx`. Build 1 had three start-up imports outside the list (see "Run 1's audit findings" below). |
 | 2: CoreWindow host inside Horizon | **Done.** Build 4 on the Series X: window, DirectX 12 (HDR10, 1920x1080), text, keyboard (Esc) and controller (gilrs sees "Xbox One Game Controller"; A closes the screen) all work. The mouse sends nothing at all (see "Phase 2 console test 2"). |
-| 3: Playable on Xbox | **In progress.** Build 5 reached the title screen at 60 fps, but all text was boxes and 2 of 3 starts crashed (see "Phase 3 console test 1"). Build 6 has a fix for the boxes and a crash reporter. Test: [PHASE3-TEST.md](PHASE3-TEST.md). |
-| 4: Sound | Not started. The spike suggests cpal's WASAPI path may already work. |
+| 3: Playable on Xbox | **In progress.** Build 5 reached the title screen at 60 fps, but all text was boxes and 2 of 3 starts crashed (see "Phase 3 console test 1"). Build 6 confirmed the path fallback and named the crash: cpal's audio thread (see "Phase 3 console test 2"). Build 7 has cpal fixed. Test: [PHASE3-TEST.md](PHASE3-TEST.md). |
+| 4: Sound | Not started. cpal's WASAPI output opens on the console (build 6); its thread crashed until build 7's fix. |
 | 5: Online sign-in (optional) | Not started. Needs your own Azure app and Mojang's approval. |
 
 ## Goal (from the user, 2026-12-12)
@@ -122,6 +122,30 @@ through Device Portal's REST API instead.
 - **Package identity** `UnofficialHorizonXboxPort.Spike`, display name "Horizon port spike
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
+
+## Name and look: Sunset (user decision, 2026-12-12)
+
+The app shows as **Sunset**, with synthwave images drawn by `xbox/tools/make_assets.py` (the
+triangle kept, now a striped sunset over a neon grid; background `#1a0b2e`). The description and
+the first line of `output.txt` still say it is an unofficial port of Horizon. The package identity
+(`UnofficialHorizonXboxPort.Game`, publisher `CN=UnofficialHorizonXboxPort`) and the artifact's
+`HorizonPort` file name stay, so each build still installs over the old one and keeps LocalState
+(the game files). Renaming the identity would need the game files uploaded again.
+
+## Phase 3 console test 2 (build 6, 2026-12-12)
+
+- **Path fallback confirmed:** both starts logged "canonical path refused (Access is denied)",
+  and the first wrote `horizon-data.bin` (16 s); the second found it and skipped the write.
+  Whether the text is now readable wasn't reported (logs only); build 7's test asks.
+- **Both starts crashed** about 32 s in, as sound started: `exception 0xc0000008` (STATUS_INVALID_HANDLE)
+  on thread `cpal_wasapi_out`, at the same address in both runs, inside a system DLL (the exe
+  "offset" printed was meaningless there). cpal 0.16.0 raises the audio thread's priority with
+  `SetThreadPriority(HANDLE(thread id))`: an id passed as a handle. A PC only fails the call; the
+  console checks handles strictly and raises the exception. Build 7 vendors cpal 0.16.0 in
+  `horizon/third_party/cpal` with cpal 0.17's fix (`GetCurrentThread()`), and the crash report
+  now names the module holding the address and the offset into it.
+- Start-up timing: resources in 15–17 s (5.6 s in build 5; this time the title artwork and
+  pipelines were built alongside), first frame at about 30 s, as before (FXC pipelines).
 
 ## Phase 3 console test 1 (build 5, 2026-12-12)
 
