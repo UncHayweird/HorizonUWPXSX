@@ -123,6 +123,25 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
+## Console test 7 (run 12 = builds 12 and 13, 2026-12-12): the pipeline blob removes the device
+
+Two starts, both crashed at once: "No graphics driver … (DirectX 12 device: Parent device is
+lost)".
+
+- The driver reports shader cache support flags `0x63`: a pipeline's blob (1), pipeline
+  libraries (2), and the shader cache session controls (0x20, 0x40); no automatic cache (4, 8).
+- The first pipeline (wgpu's indirect-validation compute pipeline) was built normally in 17 ms;
+  the `GetCachedBlob` that followed returned `DXGI_ERROR_DEVICE_REMOVED`, and every call after it
+  failed ("Placed buffer creation failed", `DeviceError(Lost)`). Builds before 12 make the same
+  pipeline without asking for its blob and run, so the blob is the cause. The cache is off again
+  (`pso_cache::ENABLED = false`) from run 13. `ID3D12PipelineLibrary` would go through the same
+  driver path: untested, and a failure crashes the game.
+- **Display:** the console outputs 3840x2160 at 59.94 Hz, 36 bits (the window is still
+  1920x1080). Offered modes: 3840x2160 at 59.94, 50 and 23.976 Hz; 1920x1080 at 50 and
+  23.976 Hz; 1280x720 at 50 Hz. "Already at the fastest rate": build 11's request works as meant
+  on a 60 Hz display.
+- The suspend save was not reached.
+
 ## Console test 6 (build 10, 2026-12-12): where the start-up time goes
 
 Two starts, both `output.txt` files, plus `latest.log`:

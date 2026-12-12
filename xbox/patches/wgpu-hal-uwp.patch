@@ -558,10 +558,10 @@ index f269e36..8592559 100644
          unsafe { swap_chain.SetMaximumFrameLatency(config.maximum_frame_latency) }
 diff --git a/third_party/wgpu-hal/src/dx12/pso_cache.rs b/third_party/wgpu-hal/src/dx12/pso_cache.rs
 new file mode 100644
-index 0000000..49e2734
+index 0000000..ea9baab
 --- /dev/null
 +++ b/third_party/wgpu-hal/src/dx12/pso_cache.rs
-@@ -0,0 +1,145 @@
+@@ -0,0 +1,147 @@
 +//! Unofficial Xbox port: pipeline states the driver built in an earlier run.
 +//!
 +//! On the Xbox the driver takes about 2 s for each terrain pipeline and some 24 s for all of
@@ -584,8 +584,10 @@ index 0000000..49e2734
 +use super::disk_cache::Fnv128;
 +use super::pipeline_desc::RenderPipelineStateStreamDesc;
 +
-+/// Only the Xbox port keeps pipelines.
-+pub(super) const ENABLED: bool = cfg!(target_vendor = "uwp");
++/// Off: on the Xbox Series X (build 12, 2026-12-12) the first `GetCachedBlob` removed the
++/// device (`DXGI_ERROR_DEVICE_REMOVED`), and the game could not start, though the driver reports
++/// `D3D12_SHADER_CACHE_SUPPORT_SINGLE_PSO` (support flags 0x63). Kept for a later look.
++pub(super) const ENABLED: bool = false;
 +
 +/// A pipeline the driver built faster than this isn't kept: reading it back saves nothing.
 +pub(super) const WORTH_KEEPING: core::time::Duration = core::time::Duration::from_millis(5);
@@ -691,7 +693,7 @@ index 0000000..49e2734
 +    match result {
 +        Ok(()) => std::eprintln!(
 +            "dx12: driver shader cache support flags {:#x} (1: a pipeline's blob, 2: pipeline \
-+             libraries, 4: in-process, 8: on disk)",
++             libraries, 4: automatic in-process, 8: automatic on disk, 0x10: driver-managed)",
 +            data.SupportFlags.0
 +        ),
 +        Err(error) => std::eprintln!("dx12: driver shader cache support unknown: {error}"),

@@ -20,8 +20,10 @@ use windows::Win32::Graphics::Direct3D12;
 use super::disk_cache::Fnv128;
 use super::pipeline_desc::RenderPipelineStateStreamDesc;
 
-/// Only the Xbox port keeps pipelines.
-pub(super) const ENABLED: bool = cfg!(target_vendor = "uwp");
+/// Off: on the Xbox Series X (build 12, 2026-12-12) the first `GetCachedBlob` removed the
+/// device (`DXGI_ERROR_DEVICE_REMOVED`), and the game could not start, though the driver reports
+/// `D3D12_SHADER_CACHE_SUPPORT_SINGLE_PSO` (support flags 0x63). Kept for a later look.
+pub(super) const ENABLED: bool = false;
 
 /// A pipeline the driver built faster than this isn't kept: reading it back saves nothing.
 pub(super) const WORTH_KEEPING: core::time::Duration = core::time::Duration::from_millis(5);
@@ -127,7 +129,7 @@ pub(super) fn note_support(device: &Direct3D12::ID3D12Device) {
     match result {
         Ok(()) => std::eprintln!(
             "dx12: driver shader cache support flags {:#x} (1: a pipeline's blob, 2: pipeline \
-             libraries, 4: in-process, 8: on disk)",
+             libraries, 4: automatic in-process, 8: automatic on disk, 0x10: driver-managed)",
             data.SupportFlags.0
         ),
         Err(error) => std::eprintln!("dx12: driver shader cache support unknown: {error}"),

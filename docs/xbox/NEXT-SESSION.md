@@ -1,4 +1,4 @@
-# Handoff to the next session (updated 2026-12-12: builds 12 and 13 in CI run #12, `horizon-port-12`, green in 34 min; waiting on the console test)
+# Handoff to the next session (updated 2026-12-12: run 12 crashed at start, run 13 turns the pipeline blob cache off)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
@@ -62,6 +62,16 @@ or paste client secrets. No model names in code, docs or commits.
 | 3: Playable | **Done** (build 7: worlds play at a steady 60 fps, VSync on). |
 | 4: Sound | **Done** (the user heard it on build 7). |
 | 5: Online sign-in (optional) | Waiting on Mojang: the user has applied for approval of their Azure app. Start when they say it's approved. |
+
+## Run 13: the pipeline blob cache off again
+
+Run 12 (builds 12 and 13) could not start on the console: the first `GetCachedBlob` removed the
+device (STATUS.md, "Console test 7"). Run 13 sets `pso_cache::ENABLED = false` and is otherwise
+run 12: build 11's refresh-rate request, build 13's suspend save, the timing log. The test is
+build 13's (below). Start-up stays at ~25 s; next ideas for it, in order: create the renderer's
+pipelines on several threads (the driver builds them one at a time today; `CreatePipelineState`
+is free-threaded), DXC beside the exe (DXIL may build faster in the driver than FXC's DXBC), and
+only then `ID3D12PipelineLibrary` (same driver path as the blob; a failure crashes the game).
 
 ## Build 13 (after build 12): save when the console suspends the game
 
