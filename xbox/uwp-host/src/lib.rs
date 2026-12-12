@@ -103,16 +103,8 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
         let _ = std::fs::create_dir_all(folder);
     }
     capture_output(&folders);
-    let allotted = allotted_processors();
     // SAFETY: no other thread exists yet, so nothing reads the environment while it changes.
-    unsafe {
-        redirect_data_folders(&folders);
-        if let Some(count) = allotted
-            && std::env::var_os("HORIZON_WORKER_THREADS").is_none()
-        {
-            std::env::set_var("HORIZON_WORKER_THREADS", count.to_string());
-        }
-    }
+    unsafe { redirect_data_folders(&folders) };
 
     println!(
         "Unofficial Xbox port of Horizon (personal build, not made or supported by Horizon's \
@@ -121,26 +113,6 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
         option_env!("XBOX_BUILD_ID").unwrap_or("local"),
     );
     println!("LocalState: {}", folders.local_state.display());
-    println!(
-        "Processors: {} visible, {} given to this game alone.",
-        std::thread::available_parallelism().map_or(0, |n| n.get()),
-        allotted.map_or_else(|| "none".to_string(), |count| count.to_string()),
-    );
-    // A Game gets about 5 GiB and cores of its own; an App gets about 1 GiB and shares the
-    // system's cores. Dev Home's "App type" setting decides which.
-    let memory_limit = windows::System::MemoryManager::AppMemoryUsageLimit().unwrap_or(0);
-    println!(
-        "Memory limit: {:.2} GiB.",
-        memory_limit as f64 / (1u64 << 30) as f64
-    );
-    if allotted.is_none() || memory_limit < 3 << 30 {
-        println!(
-            "This looks like it runs as an App, not a Game: it has no cores of its own and less \
-             memory. In Dev Home, highlight it, press View, then View details, and set App type \
-             to Game."
-        );
-    }
-
     let source: IFrameworkViewSource =
         ViewSource { game: Mutex::new(Some(Box::new(game))), folders }.into();
     if let Err(error) = CoreApplication::Run(&source) {
@@ -155,6 +127,50 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
 /// How many logical processors the system gives this process, from its CPU sets: an Xbox game
 /// sees 8 but 2 belong to the system (phase 0 test). None where no set is marked as this
 /// process's, as on a desktop PC.
+/// Logs the cores and memory the system gave the app, and sizes Horizon's thread pools to the
+/// cores. Called once the window is up: the phase 0 test found a Game's own cores from there,
+/// and a check before `CoreApplication::Run` found none on a Game (console test 1 of build 2).
+fn report_resources() {
+    let mut allotted = allotted_processors();
+    // In case the system hands them out a moment after the window comes up.
+    for _ in 0..10 {
+        if allotted.is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        allotted = allotted_processors();
+    }
+    if let Some(count) = allotted
+        && std::env::var_os("HORIZON_WORKER_THREADS").is_none()
+    {
+        // SAFETY: the game, the only Rust code that reads the environment, hasn't started; the
+        // system's own threads use Windows' environment calls, which lock the block themselves.
+        unsafe { std::env::set_var("HORIZON_WORKER_THREADS", count.to_string()) };
+    }
+    println!(
+        "Processors: {} visible, {} given to this game alone.",
+        std::thread::available_parallelism().map_or(0, |n| n.get()),
+        allotted.map_or_else(|| "none".to_string(), |count| count.to_string()),
+    );
+    // A Game gets about 5 GiB and cores of its own; an App gets about 1 GiB and shares the
+    // system's cores. Dev Home's "App type" setting decides which.
+    let memory_limit = windows::System::MemoryManager::AppMemoryUsageLimit().unwrap_or(0);
+    println!(
+        "Memory limit: {:.2} GiB.",
+        memory_limit as f64 / (1u64 << 30) as f64
+    );
+    if memory_limit > 0 && memory_limit < 3 << 30 {
+        println!(
+            "This looks like it runs as an App, not a Game (less memory, no cores of its own). In \
+             Dev Home, highlight it, press View, then View details, and set App type to Game."
+        );
+    } else if allotted.is_none() {
+        println!(
+            "No cores of its own found; Horizon sizes its thread pools to every processor it sees."
+        );
+    }
+}
+
 fn allotted_processors() -> Option<usize> {
     /// `SYSTEM_CPU_SET_INFORMATION_ALLOCATED_TO_TARGET_PROCESS`.
     const TO_THIS_PROCESS: u8 = 4;
@@ -288,6 +304,7 @@ impl IFrameworkView_Impl for View_Impl {
         if let Ok(window) = CoreWindow::GetForCurrentThread() {
             let _ = window.Activate();
         }
+        report_resources();
         let game = self.game.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
         if let Some(game) = game {
             let folders = self.folders.clone();

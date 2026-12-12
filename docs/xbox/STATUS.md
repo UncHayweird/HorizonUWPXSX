@@ -122,8 +122,10 @@ through Device Portal's REST API instead.
   ignores controllers, quits on Esc, and only has a Quit button for the mouse. The log had no
   input lines, so it can't tell "input never arrived" from "the loop stopped after the first
   frame". Build 3 logs both (winit `diagnostics.rs`).
-- No CPU set was allocated to the process (phase 0 had six), so it probably ran as an App, not a
-  Game. Build 3 prints the memory limit and says so.
+- No CPU set was allocated to the process (phase 0 had six), though it was set to Game. The host
+  looked before `CoreApplication::Run`; phase 0 looked inside `IFrameworkView::Run`. Build 3
+  looks once the window is up (retrying for up to a second), then sets `HORIZON_WORKER_THREADS`
+  and prints the cores and the memory limit.
 - `wasm module cache disabled: ...\game\.horizon-cache/wasm: Access is denied`. Harmless for
   now (only wasm mods use it); to look into in phase 3.
 
