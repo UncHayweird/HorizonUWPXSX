@@ -83,10 +83,11 @@ mod conv;
 mod dcomp;
 mod descriptor;
 mod device;
-pub mod disk_cache;
 mod device_creation;
+pub mod disk_cache;
 mod instance;
 mod pipeline_desc;
+mod pso_cache;
 mod sampler;
 mod shader_compilation;
 mod suballocation;
@@ -962,6 +963,7 @@ impl PassState {
             resolves: ArrayVec::new(),
             layout: PipelineLayoutShared {
                 signature: None,
+                signature_key: 0,
                 total_root_elements: 0,
                 special_constants: None,
                 immediates_info: None,
@@ -1292,6 +1294,8 @@ struct DynamicStorageBufferOffsets {
 #[derive(Debug, Clone)]
 struct PipelineLayoutShared {
     signature: Option<Direct3D12::ID3D12RootSignature>,
+    /// Unofficial Xbox port: a hash of the serialized root signature, for [`pso_cache`]'s keys.
+    signature_key: u128,
     total_root_elements: RootIndex,
     special_constants: Option<PipelineLayoutSpecialConstants>,
     immediates_info: Option<ImmediatesInfo>,

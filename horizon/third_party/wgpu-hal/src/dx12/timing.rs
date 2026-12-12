@@ -19,11 +19,14 @@ pub(super) enum Step {
     Disk,
     /// `CreatePipelineState`: the driver turning bytecode into GPU code.
     Driver,
+    /// `CreatePipelineState` given what the driver built in an earlier run
+    /// ([`super::pso_cache`]).
+    Kept,
 }
 
-const NAMES: [&str; 4] = ["HLSL", "compile", "from disk", "driver"];
-static NANOS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
-static COUNT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
+const NAMES: [&str; 5] = ["HLSL", "compile", "from disk", "driver", "driver from kept"];
+static NANOS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
+static COUNT: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 static PIPELINES: AtomicU64 = AtomicU64::new(0);
 
 /// A single step this long gets its own line.
@@ -58,11 +61,12 @@ pub(super) fn pipeline_made() {
         alloc::format!("{} {} in {ms} ms", NAMES[i], COUNT[i].load(Relaxed))
     };
     std::eprintln!(
-        "dx12: {made} pipelines so far; {}, {}, {} {}, {}",
+        "dx12: {made} pipelines so far; {}, {}, {} {}, {}, {}",
         part(Step::Hlsl as usize),
         part(Step::Compile as usize),
         NAMES[Step::Disk as usize],
         COUNT[Step::Disk as usize].load(Relaxed),
         part(Step::Driver as usize),
+        part(Step::Kept as usize),
     );
 }

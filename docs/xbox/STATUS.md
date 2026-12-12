@@ -123,6 +123,21 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
+## Console test 6 (build 10, 2026-12-12): where the start-up time goes
+
+Two starts, both `output.txt` files, plus `latest.log`:
+
+- **The shader cache works:** "151 shaders read" on both starts; FXC compiled nothing (0 ms).
+- **The driver is the cost:** `CreatePipelineState` took 24.1 s and 25.2 s in all, for 120
+  pipelines before the first frame. About 11 of them take ~2 s each: "Terrain solid", "Terrain
+  solid opaque", "Terrain solid cutout", their "(flat)" variants, "Terrain translucent (flat)",
+  and the first three again. The other ~110 take ~1.5 s together. The renderer's two rebuilds
+  after the first frame keep their pipelines (another ~140, 1 s in all).
+- Loading screen at 26.0 / 26.6 s, world renderer ready at 27.9 / 28.5 s. Resources loaded in
+  6.4–8.6 s alongside.
+- Render distance 25 → 32 in a world: no crash. Surface Mailbox (VSync off), "6 frames ahead".
+- Build 12 keeps what the driver built (`third_party/wgpu-hal/src/dx12/pso_cache.rs`).
+
 ## Highest refresh rate (user decision, 2026-12-12)
 
 The port is meant for other players too, so it should run at the fastest refresh rate the

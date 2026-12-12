@@ -34,6 +34,10 @@ pub const MAX_BYTES: u64 = 64 << 20;
 
 static FILE: OnceLock<PathBuf> = OnceLock::new();
 static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+/// Unofficial Xbox port: pipeline states the driver built ([`super::pso_cache`]), in the same
+/// format, beside the shaders.
+static PIPELINES: OnceLock<Mutex<Cache>> = OnceLock::new();
+const PIPELINES_FILE: &str = "dx12-pipelines.bin";
 
 /// Keep compiled shaders in `path` for the rest of the run. Only the first
 /// call counts; without one nothing is kept on disk.
@@ -51,6 +55,29 @@ pub(super) struct Cache {
 fn cache() -> Option<&'static Mutex<Cache>> {
     let path = FILE.get()?;
     Some(CACHE.get_or_init(|| Mutex::new(Cache::load(path.clone()))))
+}
+
+fn pipelines() -> Option<&'static Mutex<Cache>> {
+    let path = FILE.get()?.with_file_name(PIPELINES_FILE);
+    Some(PIPELINES.get_or_init(|| Mutex::new(Cache::load(path))))
+}
+
+/// The pipeline state blob the driver gave for `key` in an earlier run.
+pub(super) fn pipeline_get(key: u128) -> Option<Vec<u8>> {
+    let cache = pipelines()?.lock().ok()?;
+    cache.entries.get(&key).cloned()
+}
+
+/// Keep the driver's blob for `key`, in place of any older one (which the driver refused).
+pub(super) fn pipeline_put(key: u128, bytes: &[u8]) {
+    let Some(cache) = pipelines() else { return };
+    let Ok(mut cache) = cache.lock() else { return };
+    if let Err(error) = cache.replace(key, bytes) {
+        log::warn!("DX12 pipeline cache {}: {error}", cache.path.display());
+        if cfg!(target_vendor = "uwp") {
+            std::eprintln!("dx12: pipeline cache {}: {error}", cache.path.display());
+        }
+    }
 }
 
 /// The bytecode compiled for `key` in an earlier run.
@@ -94,15 +121,27 @@ impl Cache {
             _ => Vec::new(),
         };
         let (entries, end) = parse(&bytes);
-        // Unofficial Xbox port: show in `output.txt` whether earlier runs' shaders came back.
+        // Unofficial Xbox port: show in `output.txt` whether earlier runs' work came back.
         if cfg!(target_vendor = "uwp") {
+            let what = if path.ends_with(PIPELINES_FILE) {
+                "pipelines"
+            } else {
+                "shaders"
+            };
             std::eprintln!(
-                "dx12: shader cache {}: {} shaders read",
+                "dx12: cache {}: {} {what} read ({} bytes)",
                 path.display(),
-                entries.len()
+                entries.len(),
+                end
             );
         }
         Self { path, entries, end }
+    }
+
+    /// [`Self::append`], writing over what `key` held: the newer record is read back.
+    fn replace(&mut self, key: u128, bytes: &[u8]) -> std::io::Result<()> {
+        self.entries.remove(&key);
+        self.append(key, bytes)
     }
 
     fn append(&mut self, key: u128, bytes: &[u8]) -> std::io::Result<()> {
@@ -163,14 +202,18 @@ fn parse(bytes: &[u8]) -> (HashMap<u128, Vec<u8>>, u64) {
     (entries, at as u64)
 }
 
-struct Fnv128(u128);
+pub(super) struct Fnv128(u128);
 
 impl Fnv128 {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self(0x6c62272e07bb014262b821756295c58d)
     }
 
-    fn write(&mut self, bytes: &[u8]) {
+    pub(super) fn finish(&self) -> u128 {
+        self.0
+    }
+
+    pub(super) fn write(&mut self, bytes: &[u8]) {
         for &b in bytes {
             self.0 ^= u128::from(b);
             self.0 = self.0.wrapping_mul(0x0000000001000000000000000000013b);
@@ -225,6 +268,21 @@ mod tests {
         assert_eq!(
             next.entries.get(&fs_).map(Vec::as_slice),
             Some(&b"DXBC fragment"[..])
+        );
+        let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn a_replaced_record_reads_back_as_the_new_bytes() {
+        let path = scratch("replace");
+        let a = key("pso", "", "", "", "terrain");
+        let mut run = Cache::load(path.clone());
+        run.append(a, b"old driver").unwrap();
+        run.replace(a, b"new driver").unwrap();
+        let next = Cache::load(path.clone());
+        assert_eq!(
+            next.entries.get(&a).map(Vec::as_slice),
+            Some(&b"new driver"[..])
         );
         let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
     }

@@ -63,6 +63,27 @@ or paste client secrets. No model names in code, docs or commits.
 | 4: Sound | **Done** (the user heard it on build 7). |
 | 5: Online sign-in (optional) | Waiting on Mojang: the user has applied for approval of their Azure app. Start when they say it's approved. |
 
+## Build 12 (after build 11): keep what the driver built
+
+Build 10's timing (STATUS.md, "Console test 6"): the shader cache works, and the ~25 s before
+the first frame is the driver's `CreatePipelineState`, mostly ~11 terrain pipelines at ~2 s each.
+Committed with `[skip ci]` while build 11 ran; start it by hand once build 11 has finished
+(same `dispatches` call as below).
+
+- `third_party/wgpu-hal/src/dx12/pso_cache.rs` (new): after the driver builds a pipeline (5 ms
+  or more), its `GetCachedBlob` goes to `LocalState\home\cache\dx12-pipelines.bin`
+  (`disk_cache.rs`, same format as the shader file); the next run passes it back in `CachedPSO`.
+  Key: FNV-128 of the serialized root signature (`PipelineLayoutShared::signature_key`), the
+  shaders' bytecode and the fixed-function state written through `Debug`. A blob the driver
+  refuses is built again without it and written over. UWP builds only.
+- Check in `output.txt`: `dx12: driver shader cache support flags 0x…` (bit 1 must be set),
+  `dx12: cache …dx12-pipelines.bin: N pipelines read` (0 on the first start, ~100+ after),
+  and the summary's `driver from kept N in … ms`. First start: as slow as before (it fills the
+  file). Second start: the goal is a first frame in a few seconds. Also an HDR switch: the
+  first one per format still builds, later ones should be quick.
+- If the flags lack bit 1, or `the driver gives no pipeline blob`: try `ID3D12PipelineLibrary`
+  (bit 2), or create the terrain pipelines on several threads.
+
 ## Build 11 (after build 10): fastest refresh rate
 
 Committed with `[skip ci]` while build 10 ran (a push would have cancelled it); start it by hand

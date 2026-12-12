@@ -68,7 +68,7 @@ index 621eea4..b27e51f 100644
      let device_info_set = unsafe {
          match SetupDiGetClassDevsW(Some(&GUID_DEVCLASS_DISPLAY), None, None, DIGCF_PRESENT) {
 diff --git a/third_party/wgpu-hal/src/dx12/device.rs b/third_party/wgpu-hal/src/dx12/device.rs
-index 39053e1..bdc039c 100644
+index 39053e1..c8f4cf1 100644
 --- a/third_party/wgpu-hal/src/dx12/device.rs
 +++ b/third_party/wgpu-hal/src/dx12/device.rs
 @@ -361,6 +361,7 @@ impl super::Device {
@@ -117,53 +117,238 @@ index 39053e1..bdc039c 100644
                  super::disk_cache::put(disk_key, compiled.bytes());
                  compiled
              }
-@@ -2171,6 +2186,7 @@ impl crate::Device for super::Device {
+@@ -1405,6 +1420,12 @@ impl crate::Device for super::Device {
+                 .CreateRootSignature::<Direct3D12::ID3D12RootSignature>(0, blob.as_slice())
+         }
+         .into_device_result("Root signature creation")?;
++        let signature_key = {
++            let mut hash = super::disk_cache::Fnv128::new();
++            // SAFETY: `blob` lives to the end of this function.
++            hash.write(unsafe { blob.as_slice() });
++            hash.finish()
++        };
+ 
+         let special_constants = if let Some(root_index) = special_constants_root_index {
+             let cmd_signatures = if desc
+@@ -1487,6 +1508,7 @@ impl crate::Device for super::Device {
+         Ok(super::PipelineLayout {
+             shared: super::PipelineLayoutShared {
+                 signature: Some(raw),
++                signature_key,
+                 total_root_elements: parameters.len() as super::RootIndex,
+                 special_constants,
+                 immediates_info,
+@@ -2171,26 +2193,89 @@ impl crate::Device for super::Device {
                  stream_desc.mesh_shader = blob_ms.as_ref().unwrap().create_native_shader();
              }
          };
-+        let driver_start = Instant::now();
-         let raw: Direct3D12::ID3D12PipelineState =
+-        let raw: Direct3D12::ID3D12PipelineState =
++        let create = |stream_desc: &RenderPipelineStateStreamDesc<'_>| {
              // If stream descriptors are available, use them as they are more flexible.
              if let Ok(device) = self.raw.cast::<Direct3D12::ID3D12Device2>() {
-@@ -2191,6 +2207,12 @@ impl crate::Device for super::Device {
-                     })?
+                 // Prefer stream descs where possible
+                 let mut stream = stream_desc.to_stream();
+                 unsafe {
+                     profiling::scope!("ID3D12Device2::CreatePipelineState");
+-                    stream.create_pipeline_state(&device).map_err(|err| {
+-                        crate::PipelineError::Linkage(shader_stages, err.to_string())
+-                    })?
++                    stream.create_pipeline_state(&device)
                  }
+             } else {
+                 unsafe {
+                     // Safety: `stream_desc` entirely outlives the `desc`.
+                     let desc = stream_desc.to_graphics_pipeline_descriptor();
+-                    self.raw.CreateGraphicsPipelineState(&desc).map_err(|err| {
+-                        crate::PipelineError::Linkage(shader_stages, err.to_string())
+-                    })?
++                    self.raw.CreateGraphicsPipelineState(&desc)
++                }
++            }
++        };
++        let label = desc.label.unwrap_or("a render pipeline");
++
++        // Unofficial Xbox port: what the driver built for this pipeline in an earlier run.
++        let pso_key = super::pso_cache::ENABLED.then(|| {
++            super::pso_cache::note_support(&self.raw);
++            let code = |shader: &Direct3D12::D3D12_SHADER_BYTECODE| -> &[u8] {
++                if shader.pShaderBytecode.is_null() {
++                    return &[];
+                 }
++                // SAFETY: the bytecode lives in a blob this function holds.
++                unsafe {
++                    core::slice::from_raw_parts(
++                        shader.pShaderBytecode.cast(),
++                        shader.BytecodeLength,
++                    )
++                }
++            };
++            super::pso_cache::render_key(
++                &stream_desc,
++                desc.layout.shared.signature_key,
++                &[
++                    code(&stream_desc.vertex_shader),
++                    code(&stream_desc.pixel_shader),
++                    code(&stream_desc.task_shader),
++                    code(&stream_desc.mesh_shader),
++                ],
++                &input_element_descs,
++                view_instancing_slice,
++            )
++        });
++        let kept = pso_key.and_then(super::disk_cache::pipeline_get);
++
++        let driver_start = Instant::now();
++        let mut from_kept = false;
++        let mut raw = None;
++        if let Some(blob) = &kept {
++            stream_desc.cached_pso = Direct3D12::D3D12_CACHED_PIPELINE_STATE {
++                pCachedBlob: blob.as_ptr().cast(),
++                CachedBlobSizeInBytes: blob.len(),
              };
-+        super::timing::add(
-+            super::timing::Step::Driver,
-+            driver_start.elapsed(),
-+            desc.label.unwrap_or("a render pipeline"),
-+        );
++            match create(&stream_desc) {
++                Ok(pipeline) => {
++                    raw = Some(pipeline);
++                    from_kept = true;
++                }
++                Err(error) => super::pso_cache::refused(label, &error),
++            }
++            stream_desc.cached_pso = Direct3D12::D3D12_CACHED_PIPELINE_STATE::default();
++        }
++        let raw: Direct3D12::ID3D12PipelineState = match raw {
++            Some(raw) => raw,
++            None => create(&stream_desc)
++                .map_err(|err| crate::PipelineError::Linkage(shader_stages, err.to_string()))?,
++        };
++        let took = driver_start.elapsed();
++        if from_kept {
++            super::timing::add(super::timing::Step::Kept, took, label);
++        } else {
++            super::timing::add(super::timing::Step::Driver, took, label);
++            if let Some(key) = pso_key.filter(|_| took >= super::pso_cache::WORTH_KEEPING) {
++                if let Some(blob) = super::pso_cache::blob(&raw) {
++                    super::disk_cache::pipeline_put(key, &blob);
++                }
++            }
++        }
 +        super::timing::pipeline_made();
  
          if let Some(label) = desc.label {
              raw.set_name(label)?;
-@@ -2221,6 +2243,7 @@ impl crate::Device for super::Device {
+@@ -2221,7 +2306,7 @@ impl crate::Device for super::Device {
          let blob_cs =
              self.load_shader(&desc.stage, desc.layout, naga::ShaderStage::Compute, None)?;
  
-+        let driver_start = Instant::now();
-         let pair = {
+-        let pair = {
++        let create = |cached: Direct3D12::D3D12_CACHED_PIPELINE_STATE| {
              profiling::scope!("ID3D12Device::CreateComputePipelineState");
              unsafe {
-@@ -2238,6 +2261,12 @@ impl crate::Device for super::Device {
+                 self.raw.CreateComputePipelineState(
+@@ -2231,16 +2316,54 @@ impl crate::Device for super::Device {
+                         ),
+                         CS: blob_cs.create_native_shader(),
+                         NodeMask: 0,
+-                        CachedPSO: Direct3D12::D3D12_CACHED_PIPELINE_STATE::default(),
++                        CachedPSO: cached,
+                         Flags: Direct3D12::D3D12_PIPELINE_STATE_FLAG_NONE,
+                     },
+                 )
              }
          };
++        let label = desc.label.unwrap_or("a compute pipeline");
  
-+        super::timing::add(
-+            super::timing::Step::Driver,
-+            driver_start.elapsed(),
-+            desc.label.unwrap_or("a compute pipeline"),
-+        );
+-        let raw: Direct3D12::ID3D12PipelineState = pair.map_err(|err| {
+-            crate::PipelineError::Linkage(wgt::ShaderStages::COMPUTE, err.to_string())
+-        })?;
++        // Unofficial Xbox port: what the driver built for this pipeline in an earlier run.
++        let pso_key = super::pso_cache::ENABLED.then(|| {
++            super::pso_cache::note_support(&self.raw);
++            super::pso_cache::compute_key(desc.layout.shared.signature_key, blob_cs.bytes())
++        });
++        let kept = pso_key.and_then(super::disk_cache::pipeline_get);
++
++        let driver_start = Instant::now();
++        let mut from_kept = false;
++        let mut raw = None;
++        if let Some(blob) = &kept {
++            match create(Direct3D12::D3D12_CACHED_PIPELINE_STATE {
++                pCachedBlob: blob.as_ptr().cast(),
++                CachedBlobSizeInBytes: blob.len(),
++            }) {
++                Ok(pipeline) => {
++                    raw = Some(pipeline);
++                    from_kept = true;
++                }
++                Err(error) => super::pso_cache::refused(label, &error),
++            }
++        }
++        let raw: Direct3D12::ID3D12PipelineState = match raw {
++            Some(raw) => raw,
++            None => create(Direct3D12::D3D12_CACHED_PIPELINE_STATE::default()).map_err(|err| {
++                crate::PipelineError::Linkage(wgt::ShaderStages::COMPUTE, err.to_string())
++            })?,
++        };
++        let took = driver_start.elapsed();
++        if from_kept {
++            super::timing::add(super::timing::Step::Kept, took, label);
++        } else {
++            super::timing::add(super::timing::Step::Driver, took, label);
++            if let Some(key) = pso_key.filter(|_| took >= super::pso_cache::WORTH_KEEPING) {
++                if let Some(blob) = super::pso_cache::blob(&raw) {
++                    super::disk_cache::pipeline_put(key, &blob);
++                }
++            }
++        }
 +        super::timing::pipeline_made();
-         let raw: Direct3D12::ID3D12PipelineState = pair.map_err(|err| {
-             crate::PipelineError::Linkage(wgt::ShaderStages::COMPUTE, err.to_string())
-         })?;
+ 
+         if let Some(label) = desc.label {
+             raw.set_name(label)?;
 diff --git a/third_party/wgpu-hal/src/dx12/disk_cache.rs b/third_party/wgpu-hal/src/dx12/disk_cache.rs
-index 406e2cc..28aacfe 100644
+index 406e2cc..0e4a1c6 100644
 --- a/third_party/wgpu-hal/src/dx12/disk_cache.rs
 +++ b/third_party/wgpu-hal/src/dx12/disk_cache.rs
-@@ -65,6 +65,9 @@ pub(super) fn put(key: u128, bytes: &[u8]) {
+@@ -34,6 +34,10 @@ pub const MAX_BYTES: u64 = 64 << 20;
+ 
+ static FILE: OnceLock<PathBuf> = OnceLock::new();
+ static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
++/// Unofficial Xbox port: pipeline states the driver built ([`super::pso_cache`]), in the same
++/// format, beside the shaders.
++static PIPELINES: OnceLock<Mutex<Cache>> = OnceLock::new();
++const PIPELINES_FILE: &str = "dx12-pipelines.bin";
+ 
+ /// Keep compiled shaders in `path` for the rest of the run. Only the first
+ /// call counts; without one nothing is kept on disk.
+@@ -53,6 +57,29 @@ fn cache() -> Option<&'static Mutex<Cache>> {
+     Some(CACHE.get_or_init(|| Mutex::new(Cache::load(path.clone()))))
+ }
+ 
++fn pipelines() -> Option<&'static Mutex<Cache>> {
++    let path = FILE.get()?.with_file_name(PIPELINES_FILE);
++    Some(PIPELINES.get_or_init(|| Mutex::new(Cache::load(path))))
++}
++
++/// The pipeline state blob the driver gave for `key` in an earlier run.
++pub(super) fn pipeline_get(key: u128) -> Option<Vec<u8>> {
++    let cache = pipelines()?.lock().ok()?;
++    cache.entries.get(&key).cloned()
++}
++
++/// Keep the driver's blob for `key`, in place of any older one (which the driver refused).
++pub(super) fn pipeline_put(key: u128, bytes: &[u8]) {
++    let Some(cache) = pipelines() else { return };
++    let Ok(mut cache) = cache.lock() else { return };
++    if let Err(error) = cache.replace(key, bytes) {
++        log::warn!("DX12 pipeline cache {}: {error}", cache.path.display());
++        if cfg!(target_vendor = "uwp") {
++            std::eprintln!("dx12: pipeline cache {}: {error}", cache.path.display());
++        }
++    }
++}
++
+ /// The bytecode compiled for `key` in an earlier run.
+ pub(super) fn get(key: u128) -> Option<Vec<u8>> {
+     let cache = cache()?.lock().ok()?;
+@@ -65,6 +92,9 @@ pub(super) fn put(key: u128, bytes: &[u8]) {
      let Ok(mut cache) = cache.lock() else { return };
      if let Err(error) = cache.append(key, bytes) {
          log::warn!("DX12 shader cache {}: {error}", cache.path.display());
@@ -173,21 +358,80 @@ index 406e2cc..28aacfe 100644
      }
  }
  
-@@ -91,6 +94,14 @@ impl Cache {
+@@ -91,9 +121,29 @@ impl Cache {
              _ => Vec::new(),
          };
          let (entries, end) = parse(&bytes);
-+        // Unofficial Xbox port: show in `output.txt` whether earlier runs' shaders came back.
++        // Unofficial Xbox port: show in `output.txt` whether earlier runs' work came back.
 +        if cfg!(target_vendor = "uwp") {
++            let what = if path.ends_with(PIPELINES_FILE) {
++                "pipelines"
++            } else {
++                "shaders"
++            };
 +            std::eprintln!(
-+                "dx12: shader cache {}: {} shaders read",
++                "dx12: cache {}: {} {what} read ({} bytes)",
 +                path.display(),
-+                entries.len()
++                entries.len(),
++                end
 +            );
 +        }
          Self { path, entries, end }
      }
  
++    /// [`Self::append`], writing over what `key` held: the newer record is read back.
++    fn replace(&mut self, key: u128, bytes: &[u8]) -> std::io::Result<()> {
++        self.entries.remove(&key);
++        self.append(key, bytes)
++    }
++
+     fn append(&mut self, key: u128, bytes: &[u8]) -> std::io::Result<()> {
+         if self.entries.contains_key(&key) {
+             return Ok(());
+@@ -152,14 +202,18 @@ fn parse(bytes: &[u8]) -> (HashMap<u128, Vec<u8>>, u64) {
+     (entries, at as u64)
+ }
+ 
+-struct Fnv128(u128);
++pub(super) struct Fnv128(u128);
+ 
+ impl Fnv128 {
+-    fn new() -> Self {
++    pub(super) fn new() -> Self {
+         Self(0x6c62272e07bb014262b821756295c58d)
+     }
+ 
+-    fn write(&mut self, bytes: &[u8]) {
++    pub(super) fn finish(&self) -> u128 {
++        self.0
++    }
++
++    pub(super) fn write(&mut self, bytes: &[u8]) {
+         for &b in bytes {
+             self.0 ^= u128::from(b);
+             self.0 = self.0.wrapping_mul(0x0000000001000000000000000000013b);
+@@ -218,6 +272,21 @@ mod tests {
+         let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+     }
+ 
++    #[test]
++    fn a_replaced_record_reads_back_as_the_new_bytes() {
++        let path = scratch("replace");
++        let a = key("pso", "", "", "", "terrain");
++        let mut run = Cache::load(path.clone());
++        run.append(a, b"old driver").unwrap();
++        run.replace(a, b"new driver").unwrap();
++        let next = Cache::load(path.clone());
++        assert_eq!(
++            next.entries.get(&a).map(Vec::as_slice),
++            Some(&b"new driver"[..])
++        );
++        let _ = fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
++    }
++
+     #[test]
+     fn each_part_of_the_compile_changes_the_key() {
+         let base = key("fxc", "5_1", "vs", "main", "src");
 diff --git a/third_party/wgpu-hal/src/dx12/instance.rs b/third_party/wgpu-hal/src/dx12/instance.rs
 index fdb63bc..75724a6 100644
 --- a/third_party/wgpu-hal/src/dx12/instance.rs
@@ -224,10 +468,19 @@ index fdb63bc..75724a6 100644
          }
      }
 diff --git a/third_party/wgpu-hal/src/dx12/mod.rs b/third_party/wgpu-hal/src/dx12/mod.rs
-index f269e36..59f60f1 100644
+index f269e36..8592559 100644
 --- a/third_party/wgpu-hal/src/dx12/mod.rs
 +++ b/third_party/wgpu-hal/src/dx12/mod.rs
-@@ -90,6 +90,7 @@ mod pipeline_desc;
+@@ -83,13 +83,15 @@ mod conv;
+ mod dcomp;
+ mod descriptor;
+ mod device;
+-pub mod disk_cache;
+ mod device_creation;
++pub mod disk_cache;
+ mod instance;
+ mod pipeline_desc;
++mod pso_cache;
  mod sampler;
  mod shader_compilation;
  mod suballocation;
@@ -235,7 +488,7 @@ index f269e36..59f60f1 100644
  mod types;
  mod view;
  
-@@ -630,6 +631,10 @@ enum SurfaceTarget {
+@@ -630,6 +632,10 @@ enum SurfaceTarget {
      /// Borrowed, lifetime externally managed
      SurfaceHandle(Foundation::HANDLE),
      SwapChainPanel(types::ISwapChainPanelNative),
@@ -246,7 +499,24 @@ index f269e36..59f60f1 100644
  }
  
  pub struct Surface {
-@@ -1590,6 +1595,17 @@ impl crate::Surface for Surface {
+@@ -957,6 +963,7 @@ impl PassState {
+             resolves: ArrayVec::new(),
+             layout: PipelineLayoutShared {
+                 signature: None,
++                signature_key: 0,
+                 total_root_elements: 0,
+                 special_constants: None,
+                 immediates_info: None,
+@@ -1287,6 +1294,8 @@ struct DynamicStorageBufferOffsets {
+ #[derive(Debug, Clone)]
+ struct PipelineLayoutShared {
+     signature: Option<Direct3D12::ID3D12RootSignature>,
++    /// Unofficial Xbox port: a hash of the serialized root signature, for [`pso_cache`]'s keys.
++    signature_key: u128,
+     total_root_elements: RootIndex,
+     special_constants: Option<PipelineLayoutSpecialConstants>,
+     immediates_info: Option<ImmediatesInfo>,
+@@ -1590,6 +1599,17 @@ impl crate::Surface for Surface {
                              )
                          }
                      }
@@ -264,7 +534,7 @@ index f269e36..59f60f1 100644
                  };
  
                  let swap_chain1 = swap_chain1.map_err(|err| {
-@@ -1598,7 +1614,10 @@ impl crate::Surface for Surface {
+@@ -1598,7 +1618,10 @@ impl crate::Surface for Surface {
                  })?;
  
                  match &self.target {
@@ -276,7 +546,7 @@ index f269e36..59f60f1 100644
                      SurfaceTarget::VisualFromWndHandle {
                          handle,
                          dcomp_state,
-@@ -1683,7 +1702,8 @@ impl crate::Surface for Surface {
+@@ -1683,7 +1706,8 @@ impl crate::Surface for Surface {
              SurfaceTarget::Visual(_)
              | SurfaceTarget::VisualFromWndHandle { .. }
              | SurfaceTarget::SurfaceHandle(_)
@@ -286,12 +556,163 @@ index f269e36..59f60f1 100644
          }
  
          unsafe { swap_chain.SetMaximumFrameLatency(config.maximum_frame_latency) }
+diff --git a/third_party/wgpu-hal/src/dx12/pso_cache.rs b/third_party/wgpu-hal/src/dx12/pso_cache.rs
+new file mode 100644
+index 0000000..49e2734
+--- /dev/null
++++ b/third_party/wgpu-hal/src/dx12/pso_cache.rs
+@@ -0,0 +1,145 @@
++//! Unofficial Xbox port: pipeline states the driver built in an earlier run.
++//!
++//! On the Xbox the driver takes about 2 s for each terrain pipeline and some 24 s for all of
++//! them, every start and every renderer rebuild (build 10's timing), while the shaders
++//! themselves come from [`super::disk_cache`] at once. Direct3D 12 can hand back what the driver
++//! built (`ID3D12PipelineState::GetCachedBlob`) and take it again in the description's
++//! `CachedPSO`, which skips the driver's work. The blobs go to a second file beside the shaders.
++//!
++//! A blob is found by a hash of everything that makes the pipeline: the root signature as
++//! serialized, the shaders' bytecode, and every fixed-function state, written out through
++//! `Debug` (no padding bytes, no pointers). The runtime checks a blob against the description
++//! and the driver; one it refuses (a console update, a key that matched by mistake) is built
++//! again without it and written over. UWP builds only.
++
++use alloc::{format, vec::Vec};
++use std::sync::atomic::{AtomicBool, Ordering};
++
++use windows::Win32::Graphics::Direct3D12;
++
++use super::disk_cache::Fnv128;
++use super::pipeline_desc::RenderPipelineStateStreamDesc;
++
++/// Only the Xbox port keeps pipelines.
++pub(super) const ENABLED: bool = cfg!(target_vendor = "uwp");
++
++/// A pipeline the driver built faster than this isn't kept: reading it back saves nothing.
++pub(super) const WORTH_KEEPING: core::time::Duration = core::time::Duration::from_millis(5);
++
++fn write_part(hash: &mut Fnv128, bytes: &[u8]) {
++    hash.write(&(bytes.len() as u64).to_le_bytes());
++    hash.write(bytes);
++}
++
++/// The key of a render pipeline. `shaders` are the bytecode of every stage it uses.
++pub(super) fn render_key(
++    desc: &RenderPipelineStateStreamDesc<'_>,
++    layout_key: u128,
++    shaders: &[&[u8]],
++    inputs: &[Direct3D12::D3D12_INPUT_ELEMENT_DESC],
++    views: &[Direct3D12::D3D12_VIEW_INSTANCE_LOCATION],
++) -> u128 {
++    let mut hash = Fnv128::new();
++    write_part(&mut hash, b"render");
++    hash.write(&layout_key.to_le_bytes());
++    for shader in shaders {
++        write_part(&mut hash, shader);
++    }
++    let state = format!(
++        "{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}|{:?}",
++        desc.blend_state,
++        desc.sample_mask,
++        desc.rasterizer_state,
++        desc.depth_stencil_state,
++        desc.primitive_topology_type,
++        desc.rtv_formats,
++        desc.dsv_format,
++        desc.sample_desc,
++        desc.node_mask,
++        desc.flags,
++        desc.index_buffer_strip_cut_value,
++    );
++    write_part(&mut hash, state.as_bytes());
++    for input in inputs {
++        // The semantic name is a pointer; the port only ever uses naga's one name.
++        let element = format!(
++            "{}|{:?}|{}|{}|{:?}|{}",
++            input.SemanticIndex,
++            input.Format,
++            input.InputSlot,
++            input.AlignedByteOffset,
++            input.InputSlotClass,
++            input.InstanceDataStepRate,
++        );
++        write_part(&mut hash, element.as_bytes());
++    }
++    let views = format!("{:?}|{:?}", views, desc.view_instancing.map(|v| v.Flags));
++    write_part(&mut hash, views.as_bytes());
++    hash.finish()
++}
++
++/// The key of a compute pipeline.
++pub(super) fn compute_key(layout_key: u128, shader: &[u8]) -> u128 {
++    let mut hash = Fnv128::new();
++    write_part(&mut hash, b"compute");
++    hash.write(&layout_key.to_le_bytes());
++    write_part(&mut hash, shader);
++    hash.finish()
++}
++
++/// What the driver built for `pipeline`, to keep.
++pub(super) fn blob(pipeline: &Direct3D12::ID3D12PipelineState) -> Option<Vec<u8>> {
++    match unsafe { pipeline.GetCachedBlob() } {
++        Ok(blob) => {
++            // SAFETY: the pointer and size describe the blob's buffer, alive while `blob` is.
++            let bytes = unsafe {
++                core::slice::from_raw_parts(
++                    blob.GetBufferPointer().cast::<u8>(),
++                    blob.GetBufferSize(),
++                )
++            };
++            Some(bytes.to_vec())
++        }
++        Err(error) => {
++            static SAID: AtomicBool = AtomicBool::new(false);
++            if !SAID.swap(true, Ordering::Relaxed) {
++                std::eprintln!("dx12: the driver gives no pipeline blob to keep: {error}");
++            }
++            None
++        }
++    }
++}
++
++/// Logs, once, which of Direct3D 12's shader caches the driver says it supports.
++pub(super) fn note_support(device: &Direct3D12::ID3D12Device) {
++    static SAID: AtomicBool = AtomicBool::new(false);
++    if SAID.swap(true, Ordering::Relaxed) {
++        return;
++    }
++    let mut data = Direct3D12::D3D12_FEATURE_DATA_SHADER_CACHE::default();
++    let result = unsafe {
++        device.CheckFeatureSupport(
++            Direct3D12::D3D12_FEATURE_SHADER_CACHE,
++            <*mut _>::cast(&mut data),
++            size_of_val(&data) as u32,
++        )
++    };
++    match result {
++        Ok(()) => std::eprintln!(
++            "dx12: driver shader cache support flags {:#x} (1: a pipeline's blob, 2: pipeline \
++             libraries, 4: in-process, 8: on disk)",
++            data.SupportFlags.0
++        ),
++        Err(error) => std::eprintln!("dx12: driver shader cache support unknown: {error}"),
++    }
++}
++
++/// A saved blob the driver refused: logged for the first few.
++pub(super) fn refused(label: &str, error: &windows::core::Error) {
++    static COUNT: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
++    if COUNT.fetch_add(1, Ordering::Relaxed) < 3 {
++        std::eprintln!(
++            "dx12: the driver refused the kept pipeline for {label} ({error}); building it again"
++        );
++    }
++}
 diff --git a/third_party/wgpu-hal/src/dx12/timing.rs b/third_party/wgpu-hal/src/dx12/timing.rs
 new file mode 100644
-index 0000000..b7845c8
+index 0000000..5687de1
 --- /dev/null
 +++ b/third_party/wgpu-hal/src/dx12/timing.rs
-@@ -0,0 +1,68 @@
+@@ -0,0 +1,72 @@
 +//! Unofficial Xbox port: where the time making pipelines goes, written to stderr (the console's
 +//! `output.txt`). On the Xbox the first frame waits 20–25 s for pipelines and every renderer
 +//! rebuild as long again, while a PC takes about 2.6 s. These lines tell apart writing HLSL,
@@ -313,11 +734,14 @@ index 0000000..b7845c8
 +    Disk,
 +    /// `CreatePipelineState`: the driver turning bytecode into GPU code.
 +    Driver,
++    /// `CreatePipelineState` given what the driver built in an earlier run
++    /// ([`super::pso_cache`]).
++    Kept,
 +}
 +
-+const NAMES: [&str; 4] = ["HLSL", "compile", "from disk", "driver"];
-+static NANOS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
-+static COUNT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
++const NAMES: [&str; 5] = ["HLSL", "compile", "from disk", "driver", "driver from kept"];
++static NANOS: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
++static COUNT: [AtomicU64; 5] = [const { AtomicU64::new(0) }; 5];
 +static PIPELINES: AtomicU64 = AtomicU64::new(0);
 +
 +/// A single step this long gets its own line.
@@ -352,11 +776,12 @@ index 0000000..b7845c8
 +        alloc::format!("{} {} in {ms} ms", NAMES[i], COUNT[i].load(Relaxed))
 +    };
 +    std::eprintln!(
-+        "dx12: {made} pipelines so far; {}, {}, {} {}, {}",
++        "dx12: {made} pipelines so far; {}, {}, {} {}, {}, {}",
 +        part(Step::Hlsl as usize),
 +        part(Step::Compile as usize),
 +        NAMES[Step::Disk as usize],
 +        COUNT[Step::Disk as usize].load(Relaxed),
 +        part(Step::Driver as usize),
++        part(Step::Kept as usize),
 +    );
 +}

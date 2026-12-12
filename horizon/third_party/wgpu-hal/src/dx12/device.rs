@@ -1420,6 +1420,12 @@ impl crate::Device for super::Device {
                 .CreateRootSignature::<Direct3D12::ID3D12RootSignature>(0, blob.as_slice())
         }
         .into_device_result("Root signature creation")?;
+        let signature_key = {
+            let mut hash = super::disk_cache::Fnv128::new();
+            // SAFETY: `blob` lives to the end of this function.
+            hash.write(unsafe { blob.as_slice() });
+            hash.finish()
+        };
 
         let special_constants = if let Some(root_index) = special_constants_root_index {
             let cmd_signatures = if desc
@@ -1502,6 +1508,7 @@ impl crate::Device for super::Device {
         Ok(super::PipelineLayout {
             shared: super::PipelineLayoutShared {
                 signature: Some(raw),
+                signature_key,
                 total_root_elements: parameters.len() as super::RootIndex,
                 special_constants,
                 immediates_info,
@@ -2186,32 +2193,88 @@ impl crate::Device for super::Device {
                 stream_desc.mesh_shader = blob_ms.as_ref().unwrap().create_native_shader();
             }
         };
-        let driver_start = Instant::now();
-        let raw: Direct3D12::ID3D12PipelineState =
+        let create = |stream_desc: &RenderPipelineStateStreamDesc<'_>| {
             // If stream descriptors are available, use them as they are more flexible.
             if let Ok(device) = self.raw.cast::<Direct3D12::ID3D12Device2>() {
                 // Prefer stream descs where possible
                 let mut stream = stream_desc.to_stream();
                 unsafe {
                     profiling::scope!("ID3D12Device2::CreatePipelineState");
-                    stream.create_pipeline_state(&device).map_err(|err| {
-                        crate::PipelineError::Linkage(shader_stages, err.to_string())
-                    })?
+                    stream.create_pipeline_state(&device)
                 }
             } else {
                 unsafe {
                     // Safety: `stream_desc` entirely outlives the `desc`.
                     let desc = stream_desc.to_graphics_pipeline_descriptor();
-                    self.raw.CreateGraphicsPipelineState(&desc).map_err(|err| {
-                        crate::PipelineError::Linkage(shader_stages, err.to_string())
-                    })?
+                    self.raw.CreateGraphicsPipelineState(&desc)
+                }
+            }
+        };
+        let label = desc.label.unwrap_or("a render pipeline");
+
+        // Unofficial Xbox port: what the driver built for this pipeline in an earlier run.
+        let pso_key = super::pso_cache::ENABLED.then(|| {
+            super::pso_cache::note_support(&self.raw);
+            let code = |shader: &Direct3D12::D3D12_SHADER_BYTECODE| -> &[u8] {
+                if shader.pShaderBytecode.is_null() {
+                    return &[];
+                }
+                // SAFETY: the bytecode lives in a blob this function holds.
+                unsafe {
+                    core::slice::from_raw_parts(
+                        shader.pShaderBytecode.cast(),
+                        shader.BytecodeLength,
+                    )
                 }
             };
-        super::timing::add(
-            super::timing::Step::Driver,
-            driver_start.elapsed(),
-            desc.label.unwrap_or("a render pipeline"),
-        );
+            super::pso_cache::render_key(
+                &stream_desc,
+                desc.layout.shared.signature_key,
+                &[
+                    code(&stream_desc.vertex_shader),
+                    code(&stream_desc.pixel_shader),
+                    code(&stream_desc.task_shader),
+                    code(&stream_desc.mesh_shader),
+                ],
+                &input_element_descs,
+                view_instancing_slice,
+            )
+        });
+        let kept = pso_key.and_then(super::disk_cache::pipeline_get);
+
+        let driver_start = Instant::now();
+        let mut from_kept = false;
+        let mut raw = None;
+        if let Some(blob) = &kept {
+            stream_desc.cached_pso = Direct3D12::D3D12_CACHED_PIPELINE_STATE {
+                pCachedBlob: blob.as_ptr().cast(),
+                CachedBlobSizeInBytes: blob.len(),
+            };
+            match create(&stream_desc) {
+                Ok(pipeline) => {
+                    raw = Some(pipeline);
+                    from_kept = true;
+                }
+                Err(error) => super::pso_cache::refused(label, &error),
+            }
+            stream_desc.cached_pso = Direct3D12::D3D12_CACHED_PIPELINE_STATE::default();
+        }
+        let raw: Direct3D12::ID3D12PipelineState = match raw {
+            Some(raw) => raw,
+            None => create(&stream_desc)
+                .map_err(|err| crate::PipelineError::Linkage(shader_stages, err.to_string()))?,
+        };
+        let took = driver_start.elapsed();
+        if from_kept {
+            super::timing::add(super::timing::Step::Kept, took, label);
+        } else {
+            super::timing::add(super::timing::Step::Driver, took, label);
+            if let Some(key) = pso_key.filter(|_| took >= super::pso_cache::WORTH_KEEPING) {
+                if let Some(blob) = super::pso_cache::blob(&raw) {
+                    super::disk_cache::pipeline_put(key, &blob);
+                }
+            }
+        }
         super::timing::pipeline_made();
 
         if let Some(label) = desc.label {
@@ -2243,8 +2306,7 @@ impl crate::Device for super::Device {
         let blob_cs =
             self.load_shader(&desc.stage, desc.layout, naga::ShaderStage::Compute, None)?;
 
-        let driver_start = Instant::now();
-        let pair = {
+        let create = |cached: Direct3D12::D3D12_CACHED_PIPELINE_STATE| {
             profiling::scope!("ID3D12Device::CreateComputePipelineState");
             unsafe {
                 self.raw.CreateComputePipelineState(
@@ -2254,22 +2316,54 @@ impl crate::Device for super::Device {
                         ),
                         CS: blob_cs.create_native_shader(),
                         NodeMask: 0,
-                        CachedPSO: Direct3D12::D3D12_CACHED_PIPELINE_STATE::default(),
+                        CachedPSO: cached,
                         Flags: Direct3D12::D3D12_PIPELINE_STATE_FLAG_NONE,
                     },
                 )
             }
         };
+        let label = desc.label.unwrap_or("a compute pipeline");
 
-        super::timing::add(
-            super::timing::Step::Driver,
-            driver_start.elapsed(),
-            desc.label.unwrap_or("a compute pipeline"),
-        );
+        // Unofficial Xbox port: what the driver built for this pipeline in an earlier run.
+        let pso_key = super::pso_cache::ENABLED.then(|| {
+            super::pso_cache::note_support(&self.raw);
+            super::pso_cache::compute_key(desc.layout.shared.signature_key, blob_cs.bytes())
+        });
+        let kept = pso_key.and_then(super::disk_cache::pipeline_get);
+
+        let driver_start = Instant::now();
+        let mut from_kept = false;
+        let mut raw = None;
+        if let Some(blob) = &kept {
+            match create(Direct3D12::D3D12_CACHED_PIPELINE_STATE {
+                pCachedBlob: blob.as_ptr().cast(),
+                CachedBlobSizeInBytes: blob.len(),
+            }) {
+                Ok(pipeline) => {
+                    raw = Some(pipeline);
+                    from_kept = true;
+                }
+                Err(error) => super::pso_cache::refused(label, &error),
+            }
+        }
+        let raw: Direct3D12::ID3D12PipelineState = match raw {
+            Some(raw) => raw,
+            None => create(Direct3D12::D3D12_CACHED_PIPELINE_STATE::default()).map_err(|err| {
+                crate::PipelineError::Linkage(wgt::ShaderStages::COMPUTE, err.to_string())
+            })?,
+        };
+        let took = driver_start.elapsed();
+        if from_kept {
+            super::timing::add(super::timing::Step::Kept, took, label);
+        } else {
+            super::timing::add(super::timing::Step::Driver, took, label);
+            if let Some(key) = pso_key.filter(|_| took >= super::pso_cache::WORTH_KEEPING) {
+                if let Some(blob) = super::pso_cache::blob(&raw) {
+                    super::disk_cache::pipeline_put(key, &blob);
+                }
+            }
+        }
         super::timing::pipeline_made();
-        let raw: Direct3D12::ID3D12PipelineState = pair.map_err(|err| {
-            crate::PipelineError::Linkage(wgt::ShaderStages::COMPUTE, err.to_string())
-        })?;
 
         if let Some(label) = desc.label {
             raw.set_name(label)?;
