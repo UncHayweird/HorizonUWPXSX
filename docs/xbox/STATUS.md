@@ -1,14 +1,14 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-12 (first full CI build linked; fixing its import audit findings).
+Last updated: 2026-12-12 (build 2 passed; phase 2 waiting on the console test).
 
 ## Where things stand
 
 | Phase | State |
 |---|---|
 | 0: CI pipeline and hardware spike | **Done.** Ran on an Xbox Series X on 2026-12-12; everything worked ([results](#phase-0-results-xbox-series-x)). |
-| 1: Horizon builds for UWP | **In progress.** The first full CI build (run 1) linked a 178 MB exe. Its import audit found three start-up imports outside the UWP list; build 2 removes or allows them (see "Import audit is strict" below). |
-| 2: CoreWindow host inside Horizon | **Code written**, waiting on phase 1's build. Test: [PHASE2-TEST.md](PHASE2-TEST.md) (the "game files missing" screen). |
+| 1: Horizon builds for UWP | **Done.** xbox-horizon build 2 (commit `57244b6`) links, passes the strict import audit (20 DLLs at start-up, none outside the list except `ProcessPrng`, which phase 0 confirmed, and ntdll), and packs a signed 64 MB `.appx`. Build 1 had three start-up imports outside the list (see "Run 1's audit findings" below). |
+| 2: CoreWindow host inside Horizon | **Ready to test** with artifact `horizon-port-2`: [PHASE2-TEST.md](PHASE2-TEST.md) (the "game files missing" screen). |
 | 3: Playable on Xbox | Not started. |
 | 4: Sound | Not started. The spike suggests cpal's WASAPI path may already work. |
 | 5: Online sign-in (optional) | Not started. Needs your own Azure app and Mojang's approval. |
