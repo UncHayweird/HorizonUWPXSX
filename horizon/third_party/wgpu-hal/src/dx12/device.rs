@@ -361,6 +361,7 @@ impl super::Device {
                 };
 
                 //TODO: reuse the writer
+                let hlsl_start = Instant::now();
                 let (source, entry_point) = {
                     let mut source = String::new();
                     let mut writer =
@@ -383,6 +384,11 @@ impl super::Device {
 
                     (source, entry_point)
                 };
+                super::timing::add(
+                    super::timing::Step::Hlsl,
+                    hlsl_start.elapsed(),
+                    stage.entry_point,
+                );
                 log::debug!(
                     "Naga generated shader for {entry_point:?} at {naga_stage:?}:\n{source}"
                 );
@@ -433,8 +439,12 @@ impl super::Device {
             &key.source,
         );
         let compiled_shader = match super::disk_cache::get(disk_key) {
-            Some(bytes) => super::CompiledShader::Precompiled(bytes),
+            Some(bytes) => {
+                super::timing::add(super::timing::Step::Disk, Default::default(), "");
+                super::CompiledShader::Precompiled(bytes)
+            }
             None => {
+                let compile_start = Instant::now();
                 let compiled = self.compiler_container.compile(
                     self,
                     &key.source,
@@ -443,6 +453,11 @@ impl super::Device {
                     stage_bit,
                     &full_stage,
                 )?;
+                super::timing::add(
+                    super::timing::Step::Compile,
+                    compile_start.elapsed(),
+                    &key.entry_point,
+                );
                 super::disk_cache::put(disk_key, compiled.bytes());
                 compiled
             }
@@ -2171,6 +2186,7 @@ impl crate::Device for super::Device {
                 stream_desc.mesh_shader = blob_ms.as_ref().unwrap().create_native_shader();
             }
         };
+        let driver_start = Instant::now();
         let raw: Direct3D12::ID3D12PipelineState =
             // If stream descriptors are available, use them as they are more flexible.
             if let Ok(device) = self.raw.cast::<Direct3D12::ID3D12Device2>() {
@@ -2191,6 +2207,12 @@ impl crate::Device for super::Device {
                     })?
                 }
             };
+        super::timing::add(
+            super::timing::Step::Driver,
+            driver_start.elapsed(),
+            desc.label.unwrap_or("a render pipeline"),
+        );
+        super::timing::pipeline_made();
 
         if let Some(label) = desc.label {
             raw.set_name(label)?;
@@ -2221,6 +2243,7 @@ impl crate::Device for super::Device {
         let blob_cs =
             self.load_shader(&desc.stage, desc.layout, naga::ShaderStage::Compute, None)?;
 
+        let driver_start = Instant::now();
         let pair = {
             profiling::scope!("ID3D12Device::CreateComputePipelineState");
             unsafe {
@@ -2238,6 +2261,12 @@ impl crate::Device for super::Device {
             }
         };
 
+        super::timing::add(
+            super::timing::Step::Driver,
+            driver_start.elapsed(),
+            desc.label.unwrap_or("a compute pipeline"),
+        );
+        super::timing::pipeline_made();
         let raw: Direct3D12::ID3D12PipelineState = pair.map_err(|err| {
             crate::PipelineError::Linkage(wgt::ShaderStages::COMPUTE, err.to_string())
         })?;

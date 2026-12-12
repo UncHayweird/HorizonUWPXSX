@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-12 (phase 3 passed with build 7; build 8 caps render distance at 32 after an out-of-memory crash at 80).
+Last updated: 2026-12-12 (phases 3 and 4 passed: play, sound, over 140 fps with VSync off; build 9 caps render distance at 32 and times pipeline creation).
 
 ## Where things stand
 
@@ -10,7 +10,7 @@ Last updated: 2026-12-12 (phase 3 passed with build 7; build 8 caps render dista
 | 1: Horizon builds for UWP | **Done.** xbox-horizon build 2 (commit `57244b6`) links, passes the strict import audit (20 DLLs at start-up, none outside the list except `ProcessPrng`, which phase 0 confirmed, and ntdll), and packs a signed 64 MB `.appx`. Build 1 had three start-up imports outside the list (see "Run 1's audit findings" below). |
 | 2: CoreWindow host inside Horizon | **Done.** Build 4 on the Series X: window, DirectX 12 (HDR10, 1920x1080), text, keyboard (Esc) and controller (gilrs sees "Xbox One Game Controller"; A closes the screen) all work. The mouse sends nothing at all, and a UWP app cannot turn it on (see "Phase 3 console test 4"). |
 | 3: Playable on Xbox | **Done.** Build 7 on the Series X: no crash, worlds created and played (an Amplified world too) at a steady 60 fps with VSync, controller play, clean exit (see "Phase 3 console test 3"). Builds 5 and 6 found and fixed the text boxes and the audio-thread crash. |
-| 4: Sound | **Likely working already.** Build 7 opened WASAPI output and decoded music and sounds all session; the user still has to confirm it is audible. |
+| 4: Sound | **Done.** Build 7: the user heard music and sounds (WASAPI through the patched cpal). |
 | 5: Online sign-in (optional) | Not started. Needs your own Azure app and Mojang's approval. |
 
 ## Goal (from the user, 2026-12-12)
@@ -132,14 +132,21 @@ the first line of `output.txt` still say it is an unofficial port of Horizon. Th
 `HorizonPort` file name stay, so each build still installs over the old one and keeps LocalState
 (the game files). Renaming the identity would need the game files uploaded again.
 
+## Console test 5 (build 7, 2026-12-12): sound works, over 140 fps
+
+- **Sound works** (the user's words: "sounds worked fine"). Phase 4 is done.
+- **Over 140 fps** with VSync off, render distance 30 and LOD distance about 40,000 chunks
+  (Horizon's distant-terrain setting), in a world, no crash. The TV still shows 60 frames a
+  second (the F3 line ends `@60Hz`); showing more needs a 120 Hz output mode.
+
 ## Phase 3 console test 4 (build 7 again, 2026-12-12): out of memory at render distance 80
 
 - **Present Mode Immediate changed nothing:** the frame rate stayed at 60. Horizon only applies
   Present Mode when VSync is off; with VSync on the surface is always Fifo (vanilla's rule).
 - **Crash:** render distance raised from 32 to 80 (the user set 82), fps fell to about 44 while
   flying, then `memory allocation of 524288 bytes failed`: the 5 GiB a game gets on the console
-  ran out. Render distance 32 played fine. Build 8 caps render distance at 32 (vanilla's limit)
-  on UWP builds; a saved value above it reads as the default (12), so the next start is safe.
+  ran out. Render distance 32 played fine. Build 9 caps render distance at 32 (vanilla's limit)
+  on UWP builds (build 8 had the same cap; build 9 replaced it before it was tested); a saved value above it reads as the default (12), so the next start is safe.
 - **Mouse: still nothing.** Build 4 showed no pointer events even with the arrow cursor set, so
   a null cursor isn't the cause. Microsoft's answer is that a UWP app can't turn on hardware mouse
   support itself; the publisher has to have it enabled for the title. Parked for good: keyboard

@@ -65,6 +65,9 @@ pub(super) fn put(key: u128, bytes: &[u8]) {
     let Ok(mut cache) = cache.lock() else { return };
     if let Err(error) = cache.append(key, bytes) {
         log::warn!("DX12 shader cache {}: {error}", cache.path.display());
+        if cfg!(target_vendor = "uwp") {
+            std::eprintln!("dx12: shader cache {}: {error}", cache.path.display());
+        }
     }
 }
 
@@ -91,6 +94,14 @@ impl Cache {
             _ => Vec::new(),
         };
         let (entries, end) = parse(&bytes);
+        // Unofficial Xbox port: show in `output.txt` whether earlier runs' shaders came back.
+        if cfg!(target_vendor = "uwp") {
+            std::eprintln!(
+                "dx12: shader cache {}: {} shaders read",
+                path.display(),
+                entries.len()
+            );
+        }
         Self { path, entries, end }
     }
 

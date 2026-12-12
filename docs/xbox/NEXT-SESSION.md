@@ -1,9 +1,10 @@
-# Handoff to the next session (updated 2026-12-12, build 8: render distance cap)
+# Handoff to the next session (updated 2026-12-12, build 9: render distance cap, pipeline timing)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
 brief [HANDOFF.md](HANDOFF.md). Build 7 passed phase 3 (STATUS.md, "Phase 3 console test 3");
-its second test ran out of memory at render distance 80 ("Phase 3 console test 4").
+its second test ran out of memory at render distance 80 ("Phase 3 console test 4"). Sound
+works and VSync off gives over 140 fps ("Console test 5").
 
 ## The project
 
@@ -59,20 +60,32 @@ or paste client secrets. No model names in code, docs or commits.
 | 1: Horizon builds for UWP | Done. |
 | 2: CoreWindow host | Done (build 4 passed on the console). |
 | 3: Playable | **Done** (build 7: worlds play at a steady 60 fps, VSync on). |
-| 4: Sound | Likely working: build 7 decoded music and sounds all session. Ask whether it is audible. |
+| 4: Sound | **Done** (the user heard it on build 7). |
 | 5: Online sign-in (optional) | Not started. The user has a free Azure account, no app registered yet; `AZURE-SETUP.md` is not needed yet. |
 
-## What build 8 changes, and what to check
+## What build 9 changes, and what to check
 
 Build 7's second test (STATUS.md, "Phase 3 console test 4"): Present Mode Immediate did nothing
 (it only applies with VSync off), and render distance 80 crashed with `memory allocation of
 524288 bytes failed` (the console's 5 GiB limit); 32 played fine.
 
+Build 8 (the cap alone) was replaced by build 9 before the user installed it.
+
 1. **Render distance cap.** UWP builds cap it at 32 (`MAX_RENDER_DISTANCE` in
    `horizon-client-render/src/options_file.rs`), vanilla's limit. The slider stops at 32. The
    saved 80 reads as the default 12 on the first start, so the game starts. Check: no crash at 32
    while flying in a big world.
-2. **Frame rate:** ask for the F3 line with VSync OFF (see open item 1).
+2. **Pipeline timing** (`third_party/wgpu-hal/src/dx12/timing.rs`): `output.txt` now has
+   `dx12: shader cache …: N shaders read` at start, then `dx12: N pipelines so far; HLSL …,
+   compile …, from disk …, driver …` every 10 pipelines, and a line for any step over 500 ms.
+   Read it to decide the fix for the 20–25 s waits:
+   - "compile" large: FXC is the cost and the disk cache isn't helping (check "shaders read" on
+     a second start: 0 means the cache isn't written; look for `dx12: shader cache … <error>`).
+   - "driver" large: the console's driver is the cost; FXC caching can't help. Next step would be
+     an `ID3D12PipelineLibrary` cache of the pipeline states, or fewer pipelines at start.
+   - Neither: the wait is elsewhere in the renderer rebuild.
+   Ask the user to start the game twice and send both `output.txt` files (second start is
+   `output.txt`, first is `output-previous.txt`).
 3. Mouse: nothing to check (parked for good).
 
 ## CI
@@ -145,16 +158,16 @@ written (Access is denied).
 
 ## Open items after build 8
 
-1. **Frame rate above 60.** The 60 fps lock is VSync (Fifo, vanilla's default `enableVsync`).
-   With VSync off, `horizon-client-input/src/window.rs` `vsync_present_mode` picks Immediate if
-   the surface offers it, else Mailbox. Present Mode alone did nothing (VSync was still on). The
-   user was asked to try VSync OFF with Max Framerate Unlimited and read the fps on F3. Showing more than 60 on screen needs a 120 Hz output mode
-   and a TV that takes it; a UWP app on Xbox asks for one through
-   `Windows.Graphics.Display.Core.HdmiDisplayInformation` (not tried yet).
+1. **Frame rate above 60 on screen.** VSync off gives over 140 fps (render distance 30), but the
+   TV runs at 60 Hz. Showing more needs a 120 Hz output mode and a TV that takes it; a UWP app
+   on Xbox asks for one through `Windows.Graphics.Display.Core.HdmiDisplayInformation`
+   (`GetSupportedDisplayModes`, `RequestSetCurrentDisplayModeAsync`), not tried yet. The user
+   hasn't said whether their TV does 120 Hz; logging the supported modes would answer it.
 2. Shader compile time: ~25 s at start and 21–27 s at every renderer rebuild (HDR switch).
    DXC beside the exe and/or a pipeline cache.
-3. Sound: confirm it is audible (phase 4).
+3. Sound: done.
 4. CPU sets not found (pools sized to 8). Parked. Mouse: not possible for this app.
-5. CI cache: build 8 is the first run that should reuse it. Note its time.
+5. CI cache: build 8 restored it in 29 s and started compiling at once (then was cancelled by
+   build 9's push). Note build 9's total time.
 6. Memory: with the cap, watch for out-of-memory at 32 on long sessions. Measure the limit on
    Xbox One and Series S before trusting 32 there.

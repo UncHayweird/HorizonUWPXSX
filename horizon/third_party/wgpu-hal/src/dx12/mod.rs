@@ -90,6 +90,7 @@ mod pipeline_desc;
 mod sampler;
 mod shader_compilation;
 mod suballocation;
+mod timing;
 mod types;
 mod view;
 

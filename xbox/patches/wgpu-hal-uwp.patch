@@ -67,6 +67,127 @@ index 621eea4..b27e51f 100644
      // SAFETY: SetupDiGetClassDevsW is called with valid parameters
      let device_info_set = unsafe {
          match SetupDiGetClassDevsW(Some(&GUID_DEVCLASS_DISPLAY), None, None, DIGCF_PRESENT) {
+diff --git a/third_party/wgpu-hal/src/dx12/device.rs b/third_party/wgpu-hal/src/dx12/device.rs
+index 39053e1..bdc039c 100644
+--- a/third_party/wgpu-hal/src/dx12/device.rs
++++ b/third_party/wgpu-hal/src/dx12/device.rs
+@@ -361,6 +361,7 @@ impl super::Device {
+                 };
+ 
+                 //TODO: reuse the writer
++                let hlsl_start = Instant::now();
+                 let (source, entry_point) = {
+                     let mut source = String::new();
+                     let mut writer =
+@@ -383,6 +384,11 @@ impl super::Device {
+ 
+                     (source, entry_point)
+                 };
++                super::timing::add(
++                    super::timing::Step::Hlsl,
++                    hlsl_start.elapsed(),
++                    stage.entry_point,
++                );
+                 log::debug!(
+                     "Naga generated shader for {entry_point:?} at {naga_stage:?}:\n{source}"
+                 );
+@@ -433,8 +439,12 @@ impl super::Device {
+             &key.source,
+         );
+         let compiled_shader = match super::disk_cache::get(disk_key) {
+-            Some(bytes) => super::CompiledShader::Precompiled(bytes),
++            Some(bytes) => {
++                super::timing::add(super::timing::Step::Disk, Default::default(), "");
++                super::CompiledShader::Precompiled(bytes)
++            }
+             None => {
++                let compile_start = Instant::now();
+                 let compiled = self.compiler_container.compile(
+                     self,
+                     &key.source,
+@@ -443,6 +453,11 @@ impl super::Device {
+                     stage_bit,
+                     &full_stage,
+                 )?;
++                super::timing::add(
++                    super::timing::Step::Compile,
++                    compile_start.elapsed(),
++                    &key.entry_point,
++                );
+                 super::disk_cache::put(disk_key, compiled.bytes());
+                 compiled
+             }
+@@ -2171,6 +2186,7 @@ impl crate::Device for super::Device {
+                 stream_desc.mesh_shader = blob_ms.as_ref().unwrap().create_native_shader();
+             }
+         };
++        let driver_start = Instant::now();
+         let raw: Direct3D12::ID3D12PipelineState =
+             // If stream descriptors are available, use them as they are more flexible.
+             if let Ok(device) = self.raw.cast::<Direct3D12::ID3D12Device2>() {
+@@ -2191,6 +2207,12 @@ impl crate::Device for super::Device {
+                     })?
+                 }
+             };
++        super::timing::add(
++            super::timing::Step::Driver,
++            driver_start.elapsed(),
++            desc.label.unwrap_or("a render pipeline"),
++        );
++        super::timing::pipeline_made();
+ 
+         if let Some(label) = desc.label {
+             raw.set_name(label)?;
+@@ -2221,6 +2243,7 @@ impl crate::Device for super::Device {
+         let blob_cs =
+             self.load_shader(&desc.stage, desc.layout, naga::ShaderStage::Compute, None)?;
+ 
++        let driver_start = Instant::now();
+         let pair = {
+             profiling::scope!("ID3D12Device::CreateComputePipelineState");
+             unsafe {
+@@ -2238,6 +2261,12 @@ impl crate::Device for super::Device {
+             }
+         };
+ 
++        super::timing::add(
++            super::timing::Step::Driver,
++            driver_start.elapsed(),
++            desc.label.unwrap_or("a compute pipeline"),
++        );
++        super::timing::pipeline_made();
+         let raw: Direct3D12::ID3D12PipelineState = pair.map_err(|err| {
+             crate::PipelineError::Linkage(wgt::ShaderStages::COMPUTE, err.to_string())
+         })?;
+diff --git a/third_party/wgpu-hal/src/dx12/disk_cache.rs b/third_party/wgpu-hal/src/dx12/disk_cache.rs
+index 406e2cc..28aacfe 100644
+--- a/third_party/wgpu-hal/src/dx12/disk_cache.rs
++++ b/third_party/wgpu-hal/src/dx12/disk_cache.rs
+@@ -65,6 +65,9 @@ pub(super) fn put(key: u128, bytes: &[u8]) {
+     let Ok(mut cache) = cache.lock() else { return };
+     if let Err(error) = cache.append(key, bytes) {
+         log::warn!("DX12 shader cache {}: {error}", cache.path.display());
++        if cfg!(target_vendor = "uwp") {
++            std::eprintln!("dx12: shader cache {}: {error}", cache.path.display());
++        }
+     }
+ }
+ 
+@@ -91,6 +94,14 @@ impl Cache {
+             _ => Vec::new(),
+         };
+         let (entries, end) = parse(&bytes);
++        // Unofficial Xbox port: show in `output.txt` whether earlier runs' shaders came back.
++        if cfg!(target_vendor = "uwp") {
++            std::eprintln!(
++                "dx12: shader cache {}: {} shaders read",
++                path.display(),
++                entries.len()
++            );
++        }
+         Self { path, entries, end }
+     }
+ 
 diff --git a/third_party/wgpu-hal/src/dx12/instance.rs b/third_party/wgpu-hal/src/dx12/instance.rs
 index fdb63bc..75724a6 100644
 --- a/third_party/wgpu-hal/src/dx12/instance.rs
@@ -103,10 +224,18 @@ index fdb63bc..75724a6 100644
          }
      }
 diff --git a/third_party/wgpu-hal/src/dx12/mod.rs b/third_party/wgpu-hal/src/dx12/mod.rs
-index f269e36..2e8b0e3 100644
+index f269e36..59f60f1 100644
 --- a/third_party/wgpu-hal/src/dx12/mod.rs
 +++ b/third_party/wgpu-hal/src/dx12/mod.rs
-@@ -630,6 +630,10 @@ enum SurfaceTarget {
+@@ -90,6 +90,7 @@ mod pipeline_desc;
+ mod sampler;
+ mod shader_compilation;
+ mod suballocation;
++mod timing;
+ mod types;
+ mod view;
+ 
+@@ -630,6 +631,10 @@ enum SurfaceTarget {
      /// Borrowed, lifetime externally managed
      SurfaceHandle(Foundation::HANDLE),
      SwapChainPanel(types::ISwapChainPanelNative),
@@ -117,7 +246,7 @@ index f269e36..2e8b0e3 100644
  }
  
  pub struct Surface {
-@@ -1590,6 +1594,17 @@ impl crate::Surface for Surface {
+@@ -1590,6 +1595,17 @@ impl crate::Surface for Surface {
                              )
                          }
                      }
@@ -135,7 +264,7 @@ index f269e36..2e8b0e3 100644
                  };
  
                  let swap_chain1 = swap_chain1.map_err(|err| {
-@@ -1598,7 +1613,10 @@ impl crate::Surface for Surface {
+@@ -1598,7 +1614,10 @@ impl crate::Surface for Surface {
                  })?;
  
                  match &self.target {
@@ -147,7 +276,7 @@ index f269e36..2e8b0e3 100644
                      SurfaceTarget::VisualFromWndHandle {
                          handle,
                          dcomp_state,
-@@ -1683,7 +1701,8 @@ impl crate::Surface for Surface {
+@@ -1683,7 +1702,8 @@ impl crate::Surface for Surface {
              SurfaceTarget::Visual(_)
              | SurfaceTarget::VisualFromWndHandle { .. }
              | SurfaceTarget::SurfaceHandle(_)
@@ -157,3 +286,77 @@ index f269e36..2e8b0e3 100644
          }
  
          unsafe { swap_chain.SetMaximumFrameLatency(config.maximum_frame_latency) }
+diff --git a/third_party/wgpu-hal/src/dx12/timing.rs b/third_party/wgpu-hal/src/dx12/timing.rs
+new file mode 100644
+index 0000000..b7845c8
+--- /dev/null
++++ b/third_party/wgpu-hal/src/dx12/timing.rs
+@@ -0,0 +1,68 @@
++//! Unofficial Xbox port: where the time making pipelines goes, written to stderr (the console's
++//! `output.txt`). On the Xbox the first frame waits 20–25 s for pipelines and every renderer
++//! rebuild as long again, while a PC takes about 2.6 s. These lines tell apart writing HLSL,
++//! compiling it (FXC or DXC), shaders read back from [`super::disk_cache`], and the driver
++//! building the pipeline state. UWP builds only; elsewhere every call returns at once.
++
++use core::{
++    sync::atomic::{AtomicU64, Ordering::Relaxed},
++    time::Duration,
++};
++
++#[derive(Clone, Copy)]
++pub(super) enum Step {
++    /// naga writing HLSL.
++    Hlsl,
++    /// The shader compiler.
++    Compile,
++    /// A shader read back from the disk cache.
++    Disk,
++    /// `CreatePipelineState`: the driver turning bytecode into GPU code.
++    Driver,
++}
++
++const NAMES: [&str; 4] = ["HLSL", "compile", "from disk", "driver"];
++static NANOS: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
++static COUNT: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
++static PIPELINES: AtomicU64 = AtomicU64::new(0);
++
++/// A single step this long gets its own line.
++const SLOW: Duration = Duration::from_millis(500);
++/// A summary line after this many pipelines.
++const EVERY: u64 = 10;
++
++/// Count `took` for `step`; `what` names the shader or pipeline for a slow step's line.
++pub(super) fn add(step: Step, took: Duration, what: &str) {
++    if !cfg!(target_vendor = "uwp") {
++        return;
++    }
++    let i = step as usize;
++    NANOS[i].fetch_add(u64::try_from(took.as_nanos()).unwrap_or(u64::MAX), Relaxed);
++    COUNT[i].fetch_add(1, Relaxed);
++    if took >= SLOW {
++        std::eprintln!("dx12: {} for {what} took {} ms", NAMES[i], took.as_millis());
++    }
++}
++
++/// One pipeline made; every [`EVERY`] pipelines (and the first) print the totals so far.
++pub(super) fn pipeline_made() {
++    if !cfg!(target_vendor = "uwp") {
++        return;
++    }
++    let made = PIPELINES.fetch_add(1, Relaxed) + 1;
++    if made != 1 && made % EVERY != 0 {
++        return;
++    }
++    let part = |i: usize| {
++        let ms = NANOS[i].load(Relaxed) / 1_000_000;
++        alloc::format!("{} {} in {ms} ms", NAMES[i], COUNT[i].load(Relaxed))
++    };
++    std::eprintln!(
++        "dx12: {made} pipelines so far; {}, {}, {} {}, {}",
++        part(Step::Hlsl as usize),
++        part(Step::Compile as usize),
++        NAMES[Step::Disk as usize],
++        COUNT[Step::Disk as usize].load(Relaxed),
++        part(Step::Driver as usize),
++    );
++}
