@@ -1,4 +1,4 @@
-# Handoff to the next session (updated 2026-12-12, build 9: render distance cap, pipeline timing)
+# Handoff to the next session (updated 2026-12-12, build 10: render distance cap, pipeline timing)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
@@ -63,13 +63,14 @@ or paste client secrets. No model names in code, docs or commits.
 | 4: Sound | **Done** (the user heard it on build 7). |
 | 5: Online sign-in (optional) | Not started. The user has a free Azure account, no app registered yet; `AZURE-SETUP.md` is not needed yet. |
 
-## What build 9 changes, and what to check
+## What build 10 changes, and what to check
 
 Build 7's second test (STATUS.md, "Phase 3 console test 4"): Present Mode Immediate did nothing
 (it only applies with VSync off), and render distance 80 crashed with `memory allocation of
 524288 bytes failed` (the console's 5 GiB limit); 32 played fine.
 
-Build 8 (the cap alone) was replaced by build 9 before the user installed it.
+Build 8 (the cap alone) was cancelled by build 9's push. Build 9 failed in CI (see the CI
+section: the repository rename broke the cache). Build 10 is the same code with the cache fixed.
 
 1. **Render distance cap.** UWP builds cap it at 32 (`MAX_RENDER_DISTANCE` in
    `horizon-client-render/src/options_file.rs`), vanilla's limit. The slider stops at 32. The
@@ -101,12 +102,16 @@ Build 8 (the cap alone) was replaced by build 9 before the user installed it.
 - Concurrency cancels a running build when the branch gets a new push.
 - **A full build takes ~42 minutes.** The cache holds the whole `horizon/target`;
   `xbox/tools/ci_mtimes.py` gives unchanged files an old mtime so cargo rebuilds only changed
-  crates. Build 7 filled it (44 min; "Save compiled crates" took 78 s). Build 8 is the first
-  build that uses it: check its time and the "Rebuild only what changed" step's list. If it
-  misbehaves (stale code: compare the build number at the top of `output.txt`), revert to
-  rust-cache.
-- The proxy here blocks the Actions logs and caches APIs; run and job status (with step times)
-  work through `gh api repos/UncHayweird/SunsetUWP/actions/runs…`.
+  crates. Its key holds the repository's name: build scripts keep the folder they were built in
+  (`env!("CARGO_MANIFEST_DIR")`), and the runner checks out to `D:\a\<repo>\<repo>`. Build 9
+  restored build 7's cache after the rename to SunsetUWP and failed in `horizon-client-lib`'s
+  build script ("discovering ingredient tests … cannot find the path", looking in
+  `D:\a\HorizonUWPXSX`). Build 10 starts a fresh cache (full build). If the repository is
+  renamed again, the next build is a full one, by design. If the cache misbehaves otherwise
+  (stale code: compare the build number at the top of `output.txt`), revert to rust-cache.
+- Job logs: `gh api repos/UncHayweird/SunsetUWP/actions/jobs/<job id>/logs` works now (it was
+  blocked before). Error annotations: `gh api repos/UncHayweird/SunsetUWP/check-runs/<job id>/annotations`.
+  Run and job status with step times: `gh api repos/UncHayweird/SunsetUWP/actions/runs…`.
 - Local checks: `cargo check` on Linux works for most crates. For the UWP target,
   `RUSTC_BOOTSTRAP=1 cargo +1.99.1 check -p <crate> --target x86_64-uwp-windows-msvc
   -Zbuild-std=std,panic_unwind` works only for pure-Rust crates (C build scripts need MSVC).
@@ -167,7 +172,7 @@ written (Access is denied).
    DXC beside the exe and/or a pipeline cache.
 3. Sound: done.
 4. CPU sets not found (pools sized to 8). Parked. Mouse: not possible for this app.
-5. CI cache: build 8 restored it in 29 s and started compiling at once (then was cancelled by
-   build 9's push). Note build 9's total time.
+5. CI cache: build 10 is a full build that fills the new cache. Note how long the next code
+   change takes after it.
 6. Memory: with the cap, watch for out-of-memory at 32 on long sessions. Measure the limit on
    Xbox One and Series S before trusting 32 there.
