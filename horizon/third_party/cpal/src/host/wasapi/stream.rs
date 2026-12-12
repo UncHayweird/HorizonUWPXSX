@@ -346,8 +346,9 @@ fn boost_current_thread_priority(buffer_size: BufferSize, sample_rate: crate::Sa
 #[cfg(not(feature = "audio_thread_priority"))]
 fn boost_current_thread_priority(_: BufferSize, _: crate::SampleRate) {
     unsafe {
-        // A thread id is not a handle: where handles are checked strictly (the Xbox console) the
-        // old call raised STATUS_INVALID_HANDLE and ended the game. Same fix as cpal 0.17.
+        // Unofficial Xbox port: a thread id is not a handle; where handles are checked strictly
+        // (the Xbox console) the old call raised STATUS_INVALID_HANDLE and ended the game. Same
+        // fix as cpal 0.17.
         let _ = Threading::SetThreadPriority(
             Threading::GetCurrentThread(),
             Threading::THREAD_PRIORITY_TIME_CRITICAL,

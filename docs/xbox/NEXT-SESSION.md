@@ -1,8 +1,8 @@
-# Handoff to the next session (updated 2026-12-12, build 7)
+# Handoff to the next session (updated 2026-12-12, build 7 passed)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
-brief [HANDOFF.md](HANDOFF.md). The user will paste the results of testing build 7 after this.
+brief [HANDOFF.md](HANDOFF.md). Build 7 passed phase 3 (STATUS.md, "Phase 3 console test 3").
 
 ## The project
 
@@ -11,7 +11,8 @@ brief [HANDOFF.md](HANDOFF.md). The user will paste the results of testing build
   sideloaded UWP *Game* drawing with DirectX 12.
 - **The user's goal:** a faster alternative to the Bandit launcher: higher-fps "Java" Minecraft
   on console. Target is the **Xbox Series X** first; Xbox One and Series S later.
-- Repo `UncHayweird/HorizonUWPXSX` (private). Work branch `claude/fervent-goldberg-057seu`; push
+- Repo `UncHayweird/SunsetUWP` (**public**; renamed by the user from `HorizonUWPXSX`; this
+  session attached it with `add_repo`). Work branch `claude/fervent-goldberg-057seu`; push
   with `git push -u origin claude/fervent-goldberg-057seu`. No pull request unless the user asks.
 - Horizon is vendored as source under `horizon/` (base commit `0d80655`). Port code lives in
   `xbox/` (host, manifests, tools) and in patched crates under `horizon/third_party/`.
@@ -55,8 +56,8 @@ or paste client secrets. No model names in code, docs or commits.
 | 0: CI and hardware spike | Done (passed on the Series X). |
 | 1: Horizon builds for UWP | Done. |
 | 2: CoreWindow host | Done (build 4 passed on the console). |
-| 3: Playable | **In progress.** Build 6 found the crash (cpal); build 7 has the fix. Results come next. |
-| 4: Sound | Not started. cpal's WASAPI output opens; build 7 fixes its thread's crash. |
+| 3: Playable | **Done** (build 7: worlds play at a steady 60 fps, VSync on). |
+| 4: Sound | Likely working: build 7 decoded music and sounds all session. Ask whether it is audible. |
 | 5: Online sign-in (optional) | Not started. The user has a free Azure account, no app registered yet; `AZURE-SETUP.md` is not needed yet. |
 
 ## What build 7 changes, and what to check
@@ -149,11 +150,17 @@ title/onboarding screen drew with its panorama at 60 fps; controller connected; 
 found. Problems: all text as boxes; 2 of 3 starts crashed silently; `horizon-data.bin` not
 written (Access is denied).
 
-## Open items after build 7's results
+## Open items after build 7
 
-1. Act on the results (crash gone? sound? text readable? world creation and play).
-2. Shader start time (DXC beside the exe and/or a cache): the Sunset screen shows for ~30 s.
-3. CPU sets not found (pools sized to 8); mouse not delivered. Parked.
-4. Check that the new CI cache works and how long a small change takes (build 7 is its first
-   run, so a full build that fills the cache).
-5. Update STATUS.md with build 7's findings; record any Horizon code change in UPSTREAM-CHANGES.md.
+1. **Frame rate above 60.** The 60 fps lock is VSync (Fifo, vanilla's default `enableVsync`).
+   With VSync off, `horizon-client-input/src/window.rs` `vsync_present_mode` picks Immediate if
+   the surface offers it, else Mailbox. The user was asked to try VSync off with Max Framerate
+   Unlimited and read the fps on F3. Showing more than 60 on screen needs a 120 Hz output mode
+   and a TV that takes it; a UWP app on Xbox asks for one through
+   `Windows.Graphics.Display.Core.HdmiDisplayInformation` (not tried yet).
+2. Shader compile time: ~25 s at start and 21–27 s at every renderer rebuild (HDR switch).
+   DXC beside the exe and/or a pipeline cache.
+3. Sound: confirm it is audible (phase 4).
+4. CPU sets not found (pools sized to 8); mouse not delivered. Parked.
+5. CI cache: build 7 filled it (full build, 44 min; "Save compiled crates" took 78 s). Check how
+   long the next code change takes.

@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-12 (phase 3: build 6 found the crash, cpal's audio thread; build 7 has the fix and the Sunset name).
+Last updated: 2026-12-12 (phase 3 passed with build 7: worlds load and play at a steady 60 fps).
 
 ## Where things stand
 
@@ -9,8 +9,8 @@ Last updated: 2026-12-12 (phase 3: build 6 found the crash, cpal's audio thread;
 | 0: CI pipeline and hardware spike | **Done.** Ran on an Xbox Series X on 2026-12-12; everything worked ([results](#phase-0-results-xbox-series-x)). |
 | 1: Horizon builds for UWP | **Done.** xbox-horizon build 2 (commit `57244b6`) links, passes the strict import audit (20 DLLs at start-up, none outside the list except `ProcessPrng`, which phase 0 confirmed, and ntdll), and packs a signed 64 MB `.appx`. Build 1 had three start-up imports outside the list (see "Run 1's audit findings" below). |
 | 2: CoreWindow host inside Horizon | **Done.** Build 4 on the Series X: window, DirectX 12 (HDR10, 1920x1080), text, keyboard (Esc) and controller (gilrs sees "Xbox One Game Controller"; A closes the screen) all work. The mouse sends nothing at all (see "Phase 2 console test 2"). |
-| 3: Playable on Xbox | **In progress.** Build 5 reached the title screen at 60 fps, but all text was boxes and 2 of 3 starts crashed (see "Phase 3 console test 1"). Build 6 confirmed the path fallback and named the crash: cpal's audio thread (see "Phase 3 console test 2"). Build 7 has cpal fixed. Test: [PHASE3-TEST.md](PHASE3-TEST.md). |
-| 4: Sound | Not started. cpal's WASAPI output opens on the console (build 6); its thread crashed until build 7's fix. |
+| 3: Playable on Xbox | **Done.** Build 7 on the Series X: no crash, worlds created and played (an Amplified world too) at a steady 60 fps with VSync, controller play, clean exit (see "Phase 3 console test 3"). Builds 5 and 6 found and fixed the text boxes and the audio-thread crash. |
+| 4: Sound | **Likely working already.** Build 7 opened WASAPI output and decoded music and sounds all session; the user still has to confirm it is audible. |
 | 5: Online sign-in (optional) | Not started. Needs your own Azure app and Mojang's approval. |
 
 ## Goal (from the user, 2026-12-12)
@@ -132,6 +132,22 @@ the first line of `output.txt` still say it is an unofficial port of Horizon. Th
 `HorizonPort` file name stay, so each build still installs over the old one and keeps LocalState
 (the game files). Renaming the identity would need the game files uploaded again.
 
+## Phase 3 console test 3 (build 7, 2026-12-12): passed
+
+- **No crash.** The audio thread runs; music and sounds were decoded all session
+  (`symphonia` streams), and the game exited cleanly ("event loop exiting").
+- **Played:** several worlds created and loaded, an Amplified one among them, about 14 minutes.
+  The user: never below 60 fps, no spikes. The log shows 300 frames per 5 s: the surface is Fifo
+  (VSync on, vanilla's default), so the frame rate is held at the TV's 60 Hz.
+- **Start-up:** resources in 7.8 s, first frame (the game's loading screen) at 25.7 s, nearly all
+  of it FXC building pipelines.
+- **Changing video settings stalls the game for 21–27 s:** each HDR switch rebuilt the renderer
+  ("made again … in 26563 ms", then 20996 ms), recompiling the pipelines with FXC while the
+  event loop waited. HDR went on, then off 3 s later ("the display stopped reporting HDR").
+  Same cause as the start-up time: DXC beside the exe and/or a pipeline cache.
+- Harmless: "shader pack : The system cannot find the file specified" (the shader pack screen,
+  with no packs), gilrs "No mapping found for UUID 0000…" (default mapping works).
+
 ## Phase 3 console test 2 (build 6, 2026-12-12)
 
 - **Path fallback confirmed:** both starts logged "canonical path refused (Access is denied)",
@@ -144,8 +160,9 @@ the first line of `output.txt` still say it is an unofficial port of Horizon. Th
   console checks handles strictly and raises the exception. Build 7 vendors cpal 0.16.0 in
   `horizon/third_party/cpal` with cpal 0.17's fix (`GetCurrentThread()`), and the crash report
   now names the module holding the address and the offset into it.
-- Start-up timing: resources in 15–17 s (5.6 s in build 5; this time the title artwork and
-  pipelines were built alongside), first frame at about 30 s, as before (FXC pipelines).
+- Start-up timing: resources in 15–17 s and first frame at about 30 s, both slower than build 5
+  (5.6 s, 20–24 s); probably because build 5's folder walk found almost nothing to load. Not
+  measured.
 
 ## Phase 3 console test 1 (build 5, 2026-12-12)
 
