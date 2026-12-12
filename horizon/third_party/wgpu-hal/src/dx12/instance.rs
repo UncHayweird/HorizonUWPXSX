@@ -157,8 +157,29 @@ impl crate::Instance for super::Instance {
                     hdr_source: Some(auxil::dxgi::hdr::DxgiHdrSource::new(handle)),
                 })
             }
+            raw_window_handle::RawWindowHandle::WinRt(handle) => {
+                // A UWP CoreWindow (the app's ICoreWindow). The handle borrows it; the surface
+                // keeps a reference of its own. There is no HWND or monitor behind it, so no
+                // HDR source: the display reports no HDR, which is what we want on Xbox.
+                let raw = handle.core_window.as_ptr();
+                let core_window = unsafe {
+                    <windows_core::IUnknown as windows_core::Interface>::from_raw_borrowed(&raw)
+                }
+                .ok_or_else(|| crate::InstanceError::new(String::from("CoreWindow is null")))?
+                .clone();
+
+                Ok(super::Surface {
+                    factory: self.factory.clone(),
+                    factory_media: self.factory_media.clone(),
+                    target: SurfaceTarget::CoreWindow(core_window),
+                    supports_allow_tearing: self.supports_allow_tearing,
+                    swap_chain: RwLock::new(None),
+                    options: self.options.clone(),
+                    hdr_source: None,
+                })
+            }
             _ => Err(crate::InstanceError::new(format!(
-                "window handle {window_handle:?} is not a Win32 handle"
+                "window handle {window_handle:?} is not a Win32 or WinRT (CoreWindow) handle"
             ))),
         }
     }

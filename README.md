@@ -22,9 +22,10 @@ draws with wgpu on DirectX 12 through a CoreWindow surface. Test steps:
 | `docs/xbox/HANDOFF.md` | The full plan and the source map of Horizon. |
 | `docs/xbox/STATUS.md` | Where things stand, decisions made, what the console has answered. |
 | `docs/xbox/PHASE0-TEST.md` | Install-and-test steps for the console (short, phone-friendly). |
+| `horizon/` | Horizon's source (upstream `0d80655`, imported with `git subtree --squash`), with this port's changes. |
+| `docs/xbox/UPSTREAM-CHANGES.md` | Every file this port changes inside `horizon/`, with the date and the reason. |
 | `xbox/spike/` | The phase 0 test app (standalone crate, `x86_64-uwp-windows-msvc`). |
-| `xbox/third_party/wgpu-hal/` | Horizon's wgpu-hal 30.0.1 plus a CoreWindow surface for DirectX 12. |
-| `xbox/patches/` | The same wgpu-hal change as a patch, for Horizon's own copy (phase 1). |
+| `xbox/patches/` | The wgpu-hal changes (a CoreWindow surface for DirectX 12) as a patch against upstream. |
 | `xbox/AppxManifest.xml`, `xbox/Assets/` | Package manifest and plain generated images. |
 | `xbox/tools/` | Packing and signing, the import audit, the image generator. |
 | `.github/workflows/xbox.yml` | Builds, audits, packs and signs on a Windows runner; uploads the package. |
@@ -41,5 +42,5 @@ RUSTC_BOOTSTRAP=1 cargo +1.99.1 check --target x86_64-uwp-windows-msvc -Zbuild-s
 
 ## Licence
 
-Horizon's code and this port's changes to it are LGPL-3.0-or-later. `xbox/third_party/wgpu-hal` is
-MIT OR Apache-2.0 (gfx-rs developers), with this port's change under the same terms.
+Horizon's code and this port's changes to it are LGPL-3.0-or-later. `horizon/third_party/wgpu-hal`
+is MIT OR Apache-2.0 (gfx-rs developers), with this port's changes under the same terms.

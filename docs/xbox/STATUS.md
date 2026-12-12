@@ -47,15 +47,21 @@ Mojang's approval. It would also still need the Java preparation step.
 
 ## Decisions made here (beyond the handoff)
 
-- **Repository layout.** This repo isn't a GitHub fork of Horizon. Phase 0 needs no Horizon code
-  except wgpu-hal, so it lives under `xbox/` with its own copy of wgpu-hal. For phase 1, Horizon's
-  source comes into this repo. The plan is to merge upstream's history so the repo works as a fork,
-  and to turn off upstream's own workflows so they don't use up Actions minutes.
+- **Repository layout: Horizon in `horizon/`, as a squashed subtree.** Upstream has more than 52,000
+  commits, so merging its full history would make every clone and push heavy. Instead,
+  `git subtree add --squash` brought in one commit holding upstream `0d80655`, under `horizon/`.
+  Newer upstream versions come in the same way:
+  `git subtree pull --prefix=horizon https://github.com/horizon-rust/horizon <ref> --squash`.
+  Upstream's 34 workflows sit in `horizon/.github/`, where GitHub doesn't run them, so they can't
+  use up this repo's Actions minutes. Every port change inside `horizon/` is listed in
+  [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md), which serves as the LGPL's "prominent notice" of
+  modification.
 - **The wgpu-hal changes** are `SurfaceTarget::CoreWindow` plus `CreateSwapChainForCoreWindow`
   (commit "wgpu-hal DX12: add a CoreWindow surface for UWP"), and, on UWP targets only, skipping
   the setupapi.dll lookup for the adapter's PCI bus id. The CI import audit flagged setupapi as a
-  start-up import outside the supported-API list. Both changes are also
-  `xbox/patches/wgpu-hal-uwp.patch`, checked to apply cleanly to upstream `0d80655`.
+  start-up import outside the supported-API list. They're applied to `horizon/third_party/wgpu-hal`,
+  which the spike now uses too. They're also kept as `xbox/patches/wgpu-hal-uwp.patch`, checked
+  to apply cleanly to upstream `0d80655`.
 - **Import audit is strict.** CI fails if the exe statically imports a function outside the
   App Certification Kit's supported-API list, because the console may refuse to load such an exe.
   ntdll's native API (used by Rust's std and by mio) is the exception: every Windows has it.

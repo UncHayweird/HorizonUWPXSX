@@ -57,7 +57,7 @@ features = [
 
 [patch.crates-io]
 # Horizon's wgpu-hal with the CoreWindow surface added (xbox/third_party/README.md).
-wgpu-hal = { path = "../third_party/wgpu-hal" }
+wgpu-hal = { path = "../../horizon/third_party/wgpu-hal" }
 
 [profile.release]
 opt-level = 2
