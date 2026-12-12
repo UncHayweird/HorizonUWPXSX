@@ -41,6 +41,13 @@ pub fn set_launcher_download(page: &'static str) {
     let _ = page;
 }
 
+/// Starts the game with these arguments in place of the command line's. Call it before [`main`].
+/// The unofficial Xbox port's UWP host uses it: a UWP app's command line holds only the system's
+/// `-ServerName:` switch.
+pub fn set_arguments(arguments: Vec<std::ffi::OsString>) {
+    horizon_client::entry::set_arguments(arguments);
+}
+
 /// Gives the menus the platform's look (tokens and fonts of `horizon-theme`). [`main`] calls it;
 /// an executable that starts the game another way (the launcher's native-mod build) calls it
 /// before. A second call keeps the first look.

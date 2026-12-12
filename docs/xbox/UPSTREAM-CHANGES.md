@@ -13,3 +13,7 @@ for. `git log -- horizon/<path>` shows each change in full.
 | 2026-12-12 | `crates/horizon-client-render/src/gfx/device.rs` (`backend_order`) | UWP: DirectX 12 only. |
 | 2026-12-12 | `crates/horizon-client-render/src/gfx/safe_start.rs` (`fallback_api_for_hang`) | UWP: no fallback API after a hang (DirectX 12 is the only one). |
 | 2026-12-12 | `third_party/winit/` (new), `Cargo.toml` (`[patch.crates-io]`), `Cargo.lock`, `THIRD_PARTY_NOTICES.md` | winit 0.30.13 with a UWP backend (`src/platform_impl/uwp/`, `src/platform/uwp_windows.rs`), written for this port from the public WinRT documentation. It runs the event loop on the `CoreWindow`'s thread and maps its keyboard, mouse, focus, size and suspend/resume events to winit's. Desktop targets build winit unchanged. |
+| 2026-12-12 | `crates/horizon-client/src/entry.rs` (`set_arguments`), `crates/horizon-game/src/lib.rs` (`set_arguments`) | An executable can give the game its arguments in place of the command line's. The UWP host uses it: a UWP app's command line holds only the system's `-ServerName:` switch. |
+| 2026-12-12 | `crates/horizon-game/src/main.rs`, `crates/horizon-game/Cargo.toml` | UWP builds start through the port's host (`xbox/uwp-host`), which runs the game on the CoreWindow's thread with its folders in LocalState, and use the Windows subsystem. Other targets are unchanged. |
+| 2026-12-12 | `Cargo.toml` (`exclude`) | `third_party/winit` is left out of the workspace, as the other patched crates are. |
+

@@ -14,6 +14,10 @@ horizon-mod-package = { path = "../horizon-mod-package", default-features = fals
 
 horizon-mod-host = { path = "../horizon-mod-host", default-features = false }
 
+# The unofficial Xbox port's UWP host (outside Horizon's tree, in the port repository's xbox/).
+[target.'cfg(target_vendor = "uwp")'.dependencies]
+xbox-uwp-host = { path = "../../../xbox/uwp-host" }
+
 [lints]
 workspace = true
 

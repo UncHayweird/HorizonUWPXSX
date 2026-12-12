@@ -1,0 +1,27 @@
+[package]
+name = "xbox-uwp-host"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+publish = false
+description = "Starts the game as a UWP app on Xbox (unofficial personal port): one CoreApplication view, the game run on its thread"
+
+# Only UWP builds use it (horizon-game names it for target_vendor = "uwp"); it has no workspace
+# of its own and builds as a path dependency of Horizon's.
+[target.'cfg(target_vendor = "uwp")'.dependencies]
+windows-core = "0.62"
+
+[target.'cfg(target_vendor = "uwp")'.dependencies.windows]
+version = "0.62"
+features = [
+    "ApplicationModel",
+    "ApplicationModel_Activation",
+    "ApplicationModel_Core",
+    "Foundation",
+    "Storage",
+    "Storage_Search",
+    "UI_Core",
+    "Win32_Foundation",
+    "Win32_System_Console",
+    "Win32_System_WinRT",
+]

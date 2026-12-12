@@ -18,6 +18,20 @@ impl Startup {
     }
 }
 
+/// Arguments an executable gives in place of its command line ([`set_arguments`]).
+static ARGUMENTS: std::sync::OnceLock<Vec<std::ffi::OsString>> = std::sync::OnceLock::new();
+
+/// Starts the game with `arguments` in place of the command line's. Call it before [`prepare`].
+/// The unofficial Xbox port's UWP host uses it: a UWP app's command line holds only the system's
+/// `-ServerName:` switch.
+pub fn set_arguments(arguments: Vec<std::ffi::OsString>) {
+    let _ = ARGUMENTS.set(arguments);
+}
+
+fn arguments() -> Vec<std::ffi::OsString> {
+    ARGUMENTS.get().cloned().unwrap_or_else(|| std::env::args_os().skip(1).collect())
+}
+
 /// Holder mode runs first. The game's sole Options validation reads arguments/environment
 /// and resource marker metadata only: no logging, account loading, mods or worker threads.
 /// Account IO, cwd changes and command registration remain in Options::read, after leases.
@@ -27,7 +41,7 @@ pub fn prepare() -> Startup {
     game::exit_if_supervisor_is_gone();
     let result: crate::Result<_> = (|| {
         let mut command = std::process::Command::new(std::env::current_exe()?);
-        command.args(std::env::args_os().skip(1));
+        command.args(arguments());
         let launch = LaunchArguments::for_command(&command)?;
         let options = game::Options::validate(launch.clone())?;
         Ok((launch, options))

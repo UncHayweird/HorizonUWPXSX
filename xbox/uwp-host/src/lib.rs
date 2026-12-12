@@ -1,0 +1,227 @@
+//! Starts a game as a UWP app, for the unofficial Xbox port. Written for the port from the public
+//! WinRT documentation (`Windows.ApplicationModel.Core`, `Windows.Storage`).
+//!
+//! CoreApplication gives a UWP app one view: a CoreWindow owned by a thread the system starts,
+//! with the executable's stack reserve. The game runs entirely on that thread, inside
+//! `IFrameworkView::Run`, so winit's UWP backend can drive the window from there.
+//!
+//! A UWP app has no console and may write only to its own folders, so the host also:
+//! - sends standard output and standard error to `output.txt` in LocalState, where Device
+//!   Portal's file explorer can fetch it;
+//! - points the variables that name data folders (`APPDATA`, `HOME`, `HORIZON_HOME`, ...) into
+//!   LocalState, so nothing tries to write where the app may not.
+
+#![cfg(target_vendor = "uwp")]
+
+use std::ffi::OsString;
+use std::fs::File;
+use std::io::Write;
+use std::os::windows::io::AsRawHandle;
+use std::panic::AssertUnwindSafe;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+use windows::ApplicationModel::Core::{
+    CoreApplication, CoreApplicationView, IFrameworkView, IFrameworkView_Impl, IFrameworkViewSource,
+    IFrameworkViewSource_Impl,
+};
+use windows::Storage::ApplicationData;
+use windows::UI::Core::CoreWindow;
+use windows::Win32::Foundation::HANDLE;
+use windows::Win32::System::Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
+use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
+use windows_core::{HSTRING, Ref, Result, implement};
+
+/// The exit code when the app can't start at all (EX_SOFTWARE).
+const CANNOT_START: i32 = 70;
+
+/// The app's folders. Everything it keeps is under LocalState, the one folder a UWP app may write
+/// that also survives updates, and that Device Portal's file explorer shows.
+#[derive(Clone, Debug)]
+pub struct Folders {
+    pub local_state: PathBuf,
+    /// The package's temporary folder; the system may empty it between runs.
+    pub temporary: Option<PathBuf>,
+}
+
+impl Folders {
+    /// Saves, `options.txt` and resource packs (the game's `--game-dir`).
+    pub fn game(&self) -> PathBuf {
+        self.local_state.join("game")
+    }
+
+    /// Logs and crash reports (`--home`, `HORIZON_HOME`).
+    pub fn home(&self) -> PathBuf {
+        self.local_state.join("home")
+    }
+
+    /// The prepared game data, made on a PC and copied here (`--resources`).
+    pub fn resources(&self) -> PathBuf {
+        self.local_state.join("resources")
+    }
+
+    /// This run's standard output and standard error.
+    pub fn output(&self) -> PathBuf {
+        self.local_state.join("output.txt")
+    }
+
+    /// The arguments to start the game with: a UWP app's own command line holds only the
+    /// system's `-ServerName:` switch.
+    pub fn game_arguments(&self) -> Vec<OsString> {
+        vec![
+            "--game-dir".into(),
+            self.game().into_os_string(),
+            "--home".into(),
+            self.home().into_os_string(),
+            "--resources".into(),
+            self.resources().into_os_string(),
+        ]
+    }
+}
+
+type Game = Box<dyn FnOnce(&Folders) + Send>;
+
+/// Runs `game` as this UWP app's one view, on the CoreWindow's thread, then ends the process.
+/// Call it first in `main`, before any other thread starts.
+pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
+    // SAFETY: first call on the process's only thread; the host makes this thread an MTA one
+    // before CoreApplication starts the view's own thread.
+    let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+
+    let folders = match local_state() {
+        Ok(local_state) => Folders { local_state, temporary: temporary_folder() },
+        // Without LocalState there is nowhere to write even the reason.
+        Err(_) => std::process::exit(CANNOT_START),
+    };
+    for folder in [folders.game(), folders.home(), folders.resources()] {
+        let _ = std::fs::create_dir_all(folder);
+    }
+    capture_output(&folders);
+    // SAFETY: no other thread exists yet, so nothing reads the environment while it changes.
+    unsafe { redirect_data_folders(&folders) };
+
+    println!(
+        "Unofficial Xbox port of Horizon (personal build, not made or supported by Horizon's \
+         developers, Mojang or Microsoft). Host {}, build {}.",
+        env!("CARGO_PKG_VERSION"),
+        option_env!("XBOX_BUILD_ID").unwrap_or("local"),
+    );
+    println!("LocalState: {}", folders.local_state.display());
+
+    let source: IFrameworkViewSource =
+        ViewSource { game: Mutex::new(Some(Box::new(game))), folders }.into();
+    if let Err(error) = CoreApplication::Run(&source) {
+        eprintln!("CoreApplication::Run failed: {error}");
+        let _ = std::io::stderr().flush();
+        std::process::exit(CANNOT_START);
+    }
+    let _ = std::io::stdout().flush();
+    std::process::exit(0)
+}
+
+fn local_state() -> Result<PathBuf> {
+    let path = ApplicationData::Current()?.LocalFolder()?.Path()?;
+    Ok(PathBuf::from(path.to_os_string()))
+}
+
+fn temporary_folder() -> Option<PathBuf> {
+    let path = ApplicationData::Current().ok()?.TemporaryFolder().ok()?.Path().ok()?;
+    Some(PathBuf::from(path.to_os_string()))
+}
+
+/// Sends standard output and standard error to `output.txt`, keeping the last run's as
+/// `output-previous.txt`. Rust's standard streams look the handle up on every write.
+fn capture_output(folders: &Folders) {
+    let path = folders.output();
+    let _ = std::fs::rename(&path, folders.local_state.join("output-previous.txt"));
+    let Ok(file) = File::create(&path) else { return };
+    let handle = HANDLE(file.as_raw_handle());
+    // SAFETY: `handle` is an open file, kept open for the rest of the process (forgotten below).
+    unsafe {
+        let _ = SetStdHandle(STD_OUTPUT_HANDLE, handle);
+        let _ = SetStdHandle(STD_ERROR_HANDLE, handle);
+    }
+    std::mem::forget(file);
+}
+
+/// Points the variables that name data folders into LocalState. The user's own profile folders
+/// exist on the console but a UWP app may not write there.
+///
+/// # Safety
+///
+/// No other thread may read or write the environment meanwhile.
+unsafe fn redirect_data_folders(folders: &Folders) {
+    let local = &folders.local_state;
+    let mut set = vec![
+        ("HORIZON_HOME", folders.home()),
+        ("HOME", local.clone()),
+        ("USERPROFILE", local.clone()),
+        ("APPDATA", local.join("AppData").join("Roaming")),
+        ("LOCALAPPDATA", local.join("AppData").join("Local")),
+    ];
+    if let Some(temporary) = &folders.temporary {
+        set.push(("TEMP", temporary.clone()));
+        set.push(("TMP", temporary.clone()));
+    }
+    for (name, path) in set {
+        let _ = std::fs::create_dir_all(&path);
+        // SAFETY: the caller guarantees no other thread uses the environment now.
+        unsafe { std::env::set_var(name, path) };
+    }
+}
+
+#[implement(IFrameworkViewSource)]
+struct ViewSource {
+    game: Mutex<Option<Game>>,
+    folders: Folders,
+}
+
+impl IFrameworkViewSource_Impl for ViewSource_Impl {
+    fn CreateView(&self) -> Result<IFrameworkView> {
+        let game = self.game.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+        Ok(View { game: Mutex::new(game), folders: self.folders.clone() }.into())
+    }
+}
+
+#[implement(IFrameworkView)]
+struct View {
+    game: Mutex<Option<Game>>,
+    folders: Folders,
+}
+
+impl IFrameworkView_Impl for View_Impl {
+    fn Initialize(&self, _view: Ref<CoreApplicationView>) -> Result<()> {
+        Ok(())
+    }
+
+    fn SetWindow(&self, _window: Ref<CoreWindow>) -> Result<()> {
+        Ok(())
+    }
+
+    fn Load(&self, _entry_point: &HSTRING) -> Result<()> {
+        Ok(())
+    }
+
+    /// Runs the game on this, the CoreWindow's thread. Returning ends the app.
+    fn Run(&self) -> Result<()> {
+        // Take down the splash screen now; the game shows its own loading screen soon after.
+        if let Ok(window) = CoreWindow::GetForCurrentThread() {
+            let _ = window.Activate();
+        }
+        let game = self.game.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
+        if let Some(game) = game {
+            let folders = self.folders.clone();
+            // A panic must not unwind into the system's code that called Run.
+            if std::panic::catch_unwind(AssertUnwindSafe(move || game(&folders))).is_err() {
+                eprintln!("The game stopped with a panic; its message is above.");
+            }
+        }
+        let _ = std::io::stdout().flush();
+        let _ = std::io::stderr().flush();
+        Ok(())
+    }
+
+    fn Uninitialize(&self) -> Result<()> {
+        Ok(())
+    }
+}
