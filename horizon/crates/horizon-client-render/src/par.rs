@@ -41,6 +41,50 @@ pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec
     out.into_iter().map(|(_, r)| r).collect()
 }
 
+/// Unofficial Xbox port: the console's driver spends some 2 s of one core on each terrain
+/// pipeline (build 10's timing: 24 s before the first frame), and the renderer asks for them one
+/// after another. UWP builds start the slow ones each on a thread of its own; elsewhere each is
+/// built where it is asked for, in the same order, as before.
+pub(crate) const PIPELINES_AT_ONCE: bool = cfg!(target_vendor = "uwp");
+
+/// Something [`start`]ed: being built on a thread of its own, or built.
+pub(crate) enum Started<'scope, T> {
+    Running(std::thread::ScopedJoinHandle<'scope, T>),
+    Built(T),
+}
+
+/// Starts `make` on a thread of `scope` when [`PIPELINES_AT_ONCE`], else runs it now.
+pub(crate) fn start<'scope, T: Send + 'scope>(
+    scope: &'scope std::thread::Scope<'scope, '_>,
+    make: impl FnOnce() -> T + Send + 'scope,
+) -> Started<'scope, T> {
+    if !PIPELINES_AT_ONCE {
+        return Started::Built(make());
+    }
+    // Room for wgpu's validation and naga's HLSL writer, which the render thread's big stack
+    // otherwise gives them.
+    std::thread::Builder::new()
+        .name("pipeline builder".into())
+        .stack_size(32 << 20)
+        .spawn_scoped(scope, make)
+        .map_or_else(
+            |e| panic!("Horizon renderer: no thread for a pipeline: {e}"),
+            Started::Running,
+        )
+}
+
+impl<T> Started<'_, T> {
+    /// What it built; a panic on its thread goes on here.
+    pub(crate) fn wait(self) -> T {
+        match self {
+            Self::Running(thread) => thread
+                .join()
+                .unwrap_or_else(|e| std::panic::resume_unwind(e)),
+            Self::Built(built) => built,
+        }
+    }
+}
+
 /// Runs `run(k)` once for every `k` in `0..parts`, on a pool's threads and the calling one, and
 /// returns once every call has.
 pub type FrameRun = fn(usize, &(dyn Fn(usize) + Sync));

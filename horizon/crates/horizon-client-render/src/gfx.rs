@@ -3399,33 +3399,6 @@ impl Renderer {
             )
         };
         let tri = wgpu::PrimitiveTopology::TriangleList;
-        let solid = solid_in(
-            &layout,
-            "Terrain solid",
-            "vs_terrain",
-            "fs_solid",
-            &terrain_buffers,
-            wgpu::Face::Back,
-        );
-        // `solid` in two passes (terrain.wgsl's `opaque_quad`, `mesher::Part`), for the
-        // world pass without a shader pack: no cutout first, through a shader that never
-        // discards, then the rest.
-        let solid_opaque = solid_in(
-            &layout,
-            "Terrain solid opaque",
-            "vs_terrain_opaque",
-            "fs_opaque",
-            &terrain_buffers,
-            wgpu::Face::Back,
-        );
-        let solid_cutout = solid_in(
-            &layout,
-            "Terrain solid cutout",
-            "vs_terrain_cutout",
-            "fs_solid",
-            &terrain_buffers,
-            wgpu::Face::Back,
-        );
         // The water mirror's camera sees the world from the other side of the plane, and a
         // mirrored world view's picture is flipped (`world_views::Flipped`): each turns the
         // winding round, so their terrain culls the front.
@@ -3442,15 +3415,65 @@ impl Renderer {
                 blend,
             )
         };
-        let solid_mirror = front("Terrain solid (mirrored)", "fs_solid_mirror", None);
-        let flipped = solid_in(
-            &layout,
-            "Terrain solid (flipped)",
-            "vs_terrain",
-            "fs_solid",
-            &terrain_buffers,
-            wgpu::Face::Front,
-        );
+        // The solid terrain from per-section vertex buffers: built where flat draws don't
+        // replace it (below), since each of these took the Xbox's driver ~2 s for nothing.
+        let vertex_solids = || {
+            std::thread::scope(|scope| {
+                let solid = crate::par::start(scope, || {
+                    solid_in(
+                        &layout,
+                        "Terrain solid",
+                        "vs_terrain",
+                        "fs_solid",
+                        &terrain_buffers,
+                        wgpu::Face::Back,
+                    )
+                });
+                // `solid` in two passes (terrain.wgsl's `opaque_quad`, `mesher::Part`), for the
+                // world pass without a shader pack: no cutout first, through a shader that never
+                // discards, then the rest.
+                let solid_opaque = crate::par::start(scope, || {
+                    solid_in(
+                        &layout,
+                        "Terrain solid opaque",
+                        "vs_terrain_opaque",
+                        "fs_opaque",
+                        &terrain_buffers,
+                        wgpu::Face::Back,
+                    )
+                });
+                let solid_cutout = crate::par::start(scope, || {
+                    solid_in(
+                        &layout,
+                        "Terrain solid cutout",
+                        "vs_terrain_cutout",
+                        "fs_solid",
+                        &terrain_buffers,
+                        wgpu::Face::Back,
+                    )
+                });
+                let solid_mirror = crate::par::start(scope, || {
+                    front("Terrain solid (mirrored)", "fs_solid_mirror", None)
+                });
+                let flipped = crate::par::start(scope, || {
+                    solid_in(
+                        &layout,
+                        "Terrain solid (flipped)",
+                        "vs_terrain",
+                        "fs_solid",
+                        &terrain_buffers,
+                        wgpu::Face::Front,
+                    )
+                });
+                (
+                    solid.wait(),
+                    solid_opaque.wait(),
+                    solid_cutout.wait(),
+                    solid_mirror.wait(),
+                    flipped.wait(),
+                )
+            })
+        };
         let alpha = Some(alpha_blend);
         let translucent_flipped = front("Terrain translucent (flipped)", "fs_translucent", alpha);
         let translucent = pipeline(
@@ -5035,36 +5058,53 @@ impl Renderer {
                     solid_in(&pulled_layout, label, vertex, fragment, &origins, cull)
                 };
                 let (back, front) = (wgpu::Face::Back, wgpu::Face::Front);
-                (
-                    solid("Terrain solid", "vs_section", "fs_solid", back),
-                    solid(
-                        "Terrain solid opaque",
-                        "vs_section_opaque",
-                        "fs_opaque",
-                        back,
-                    ),
-                    solid(
-                        "Terrain solid cutout",
-                        "vs_section_cutout",
-                        "fs_solid",
-                        back,
-                    ),
-                    pipeline_in(
-                        &pulled_layout,
-                        "Terrain solid (mirrored)",
-                        "vs_section",
-                        "fs_solid_mirror",
-                        &origins,
-                        tri,
-                        Some(front),
-                        true,
-                        true,
-                        None,
-                    ),
-                    solid("Terrain solid (flipped)", "vs_section", "fs_solid", front),
-                )
+                std::thread::scope(|scope| {
+                    let solid_plain = crate::par::start(scope, || {
+                        solid("Terrain solid", "vs_section", "fs_solid", back)
+                    });
+                    let solid_opaque = crate::par::start(scope, || {
+                        solid(
+                            "Terrain solid opaque",
+                            "vs_section_opaque",
+                            "fs_opaque",
+                            back,
+                        )
+                    });
+                    let solid_cutout = crate::par::start(scope, || {
+                        solid(
+                            "Terrain solid cutout",
+                            "vs_section_cutout",
+                            "fs_solid",
+                            back,
+                        )
+                    });
+                    let solid_mirror = crate::par::start(scope, || {
+                        pipeline_in(
+                            &pulled_layout,
+                            "Terrain solid (mirrored)",
+                            "vs_section",
+                            "fs_solid_mirror",
+                            &origins,
+                            tri,
+                            Some(front),
+                            true,
+                            true,
+                            None,
+                        )
+                    });
+                    let flipped = crate::par::start(scope, || {
+                        solid("Terrain solid (flipped)", "vs_section", "fs_solid", front)
+                    });
+                    (
+                        solid_plain.wait(),
+                        solid_opaque.wait(),
+                        solid_cutout.wait(),
+                        solid_mirror.wait(),
+                        flipped.wait(),
+                    )
+                })
             }
-            None => (solid, solid_opaque, solid_cutout, solid_mirror, flipped),
+            None => vertex_solids(),
         };
         // The solid quads in the compact layout where every pass reads it; the first world
         // frames settle it for the picked pack (`follow_packed_layout`).

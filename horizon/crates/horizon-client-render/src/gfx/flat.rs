@@ -514,8 +514,9 @@ impl Flat {
             Option<wgpu::BlendState>,
             Option<wgpu::Face>,
             bool,
-        ) -> wgpu::RenderPipeline,
-        solid: impl Fn(&wgpu::PipelineLayout, &str, &str, &str, wgpu::Face) -> SolidPipeline,
+        ) -> wgpu::RenderPipeline
+        + Sync,
+        solid: impl Fn(&wgpu::PipelineLayout, &str, &str, &str, wgpu::Face) -> SolidPipeline + Sync,
     ) -> Self {
         let vertex = wgpu::ShaderStages::VERTEX;
         let compute = wgpu::ShaderStages::COMPUTE;
@@ -581,67 +582,109 @@ impl Flat {
         let flatten_seen = compute_pipeline(&seen_layout, "flatten_seen");
         let storage_usage = wgpu::BufferUsages::STORAGE;
         let back = Some(wgpu::Face::Back);
-        Self {
-            looks: Vec::new(),
+        // Each on a thread of its own on the Xbox (`par::PIPELINES_AT_ONCE`).
+        let (
+            solid_flat,
+            solid_opaque,
+            solid_cutout,
+            solid_mirror,
+            translucent,
+            flipped_solid,
+            flipped_translucent,
+        ) = std::thread::scope(|scope| {
+            let (layout, solid, pipeline) = (&layout, &solid, &pipeline);
             // The solid draws read either layout of the solid quads (`mesher::packed`) from
             // the page; translucent ones keep their vertex buffer.
-            solid: solid(
-                &layout,
-                "Terrain solid (flat)",
-                "vs_section_flat",
-                "fs_solid",
-                wgpu::Face::Back,
-            ),
-            solid_opaque: solid(
-                &layout,
-                "Terrain solid opaque (flat)",
-                "vs_section_flat_opaque",
-                "fs_opaque",
-                wgpu::Face::Back,
-            ),
-            solid_cutout: solid(
-                &layout,
-                "Terrain solid cutout (flat)",
-                "vs_section_flat_cutout",
-                "fs_solid",
-                wgpu::Face::Back,
-            ),
+            let solid_flat = crate::par::start(scope, move || {
+                solid(
+                    layout,
+                    "Terrain solid (flat)",
+                    "vs_section_flat",
+                    "fs_solid",
+                    wgpu::Face::Back,
+                )
+            });
+            let solid_opaque = crate::par::start(scope, move || {
+                solid(
+                    layout,
+                    "Terrain solid opaque (flat)",
+                    "vs_section_flat_opaque",
+                    "fs_opaque",
+                    wgpu::Face::Back,
+                )
+            });
+            let solid_cutout = crate::par::start(scope, move || {
+                solid(
+                    layout,
+                    "Terrain solid cutout (flat)",
+                    "vs_section_flat_cutout",
+                    "fs_solid",
+                    wgpu::Face::Back,
+                )
+            });
             // The mirror flips the winding: its solid terrain culls the front.
-            solid_mirror: pipeline(
-                &layout,
-                "Terrain solid mirrored (flat)",
-                "vs_section_flat",
-                "fs_solid_mirror",
-                None,
-                Some(wgpu::Face::Front),
-                true,
-            ),
-            translucent: pipeline(
-                &layout,
-                "Terrain translucent (flat)",
-                "vs_terrain_flat",
-                "fs_translucent",
-                Some(wgpu::BlendState::ALPHA_BLENDING),
-                back,
-                false,
-            ),
-            flipped: super::world_views::Flipped {
-                solid: solid(
-                    &layout,
+            let solid_mirror = crate::par::start(scope, move || {
+                pipeline(
+                    layout,
+                    "Terrain solid mirrored (flat)",
+                    "vs_section_flat",
+                    "fs_solid_mirror",
+                    None,
+                    Some(wgpu::Face::Front),
+                    true,
+                )
+            });
+            let translucent = crate::par::start(scope, move || {
+                pipeline(
+                    layout,
+                    "Terrain translucent (flat)",
+                    "vs_terrain_flat",
+                    "fs_translucent",
+                    Some(wgpu::BlendState::ALPHA_BLENDING),
+                    back,
+                    false,
+                )
+            });
+            let flipped_solid = crate::par::start(scope, move || {
+                solid(
+                    layout,
                     "Terrain solid flipped (flat)",
                     "vs_section_flat",
                     "fs_solid",
                     wgpu::Face::Front,
-                ),
-                translucent: pipeline(
-                    &layout,
+                )
+            });
+            let flipped_translucent = crate::par::start(scope, move || {
+                pipeline(
+                    layout,
                     "Terrain translucent flipped (flat)",
                     "vs_terrain_flat",
                     "fs_translucent",
                     Some(wgpu::BlendState::ALPHA_BLENDING),
                     Some(wgpu::Face::Front),
                     false,
-                ),
+                )
+            });
+            (
+                solid_flat.wait(),
+                solid_opaque.wait(),
+                solid_cutout.wait(),
+                solid_mirror.wait(),
+                translucent.wait(),
+                flipped_solid.wait(),
+                flipped_translucent.wait(),
+            )
+        });
+        Self {
+            looks: Vec::new(),
+            solid: solid_flat,
+            solid_opaque,
+            solid_cutout,
+            solid_mirror,
+            translucent,
+            flipped: super::world_views::Flipped {
+                solid: flipped_solid,
+                translucent: flipped_translucent,
             },
             flatten,
             compute_layout,

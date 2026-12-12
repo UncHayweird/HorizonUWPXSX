@@ -1,4 +1,4 @@
-# Handoff to the next session (updated 2026-12-12: run 12 crashed at start, run 13 turns the pipeline blob cache off)
+# Handoff to the next session (updated 2026-12-12: run 13 under test; run 15 builds the terrain pipelines at once)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
@@ -68,6 +68,27 @@ or paste client secrets. No model names in code, docs or commits.
 | 3: Playable | **Done** (build 7: worlds play at a steady 60 fps, VSync on). |
 | 4: Sound | **Done** (the user heard it on build 7). |
 | 5: Online sign-in (optional) | Waiting on Mojang: the user has applied for approval of their Azure app. Start when they say it's approved. |
+
+## Run 15 (after run 13): fewer terrain pipelines, built at once
+
+Build 10's log (STATUS.md, "Console test 6"): of the ~24 s before the first frame, ~20 s are ten
+terrain pipelines at ~2 s each, built one after another; a pipeline that repeats a vertex and
+fragment shader pair (the "flipped" ones) is fast, so the driver keeps compiled shader pairs for
+the process.
+
+- `crates/horizon-client-render/src/gfx.rs` (`Renderer::new`): the per-section vertex-buffer
+  terrain set ("Terrain solid", "… opaque", "… cutout", "… (mirrored)", "… (flipped)") was built
+  and then thrown away wherever flat draws replace it with the pulled set (the console: ~6.7 s).
+  It is now built only where flat draws are off. Every target.
+- `crates/horizon-client-render/src/par.rs` (`PIPELINES_AT_ONCE`, `start`, `Started`): UWP builds
+  start each slow terrain pipeline on a thread of its own (32 MiB stack) and wait for them
+  together: the flat set (`gfx/flat.rs`, `Flat::new`, 7 pipelines; its closures are now `Sync`)
+  and the pulled set (5). Elsewhere each is built where it was, in the same order.
+- Check in `output.txt`: "loading screen shown after N ms" (build 10: 26.6 s; the goal is under
+  10 s), the per-pipeline "dx12: driver for … took" lines (they overlap now, so the summary's
+  driver total adds up to more than the wall time), and that the world draws as before.
+- Not yet: the flat set and the pulled set one after the other (the pulled set needs
+  `Flat::draw_layout`); a renderer rebuild (HDR switch) gets the same gains.
 
 ## Run 13: the pipeline blob cache off again
 
