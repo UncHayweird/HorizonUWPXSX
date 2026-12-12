@@ -24,6 +24,19 @@ What this port gives up compared with Bandit: Java mods (Fabric, Forge) can't ru
 is no JVM. Horizon has its own mods, native and wasm. The game data is also prepared on a PC
 (see "Game data" below), not downloaded on the console.
 
+## Sign-in and downloads (user decision, 2026-12-12)
+
+The user wants sign-in, and wants the game files downloaded from Mojang, as Bandit does. Ground
+rule 3 is met by design: the port uses its own Azure app, never Horizon's client ID. Steps are in
+[AZURE-SETUP.md](AZURE-SETUP.md); nothing is registered yet. Ground rule 2 is amended:
+
+- Game files may be downloaded **only** from Mojang's own servers.
+- Only after sign-in has confirmed that the account owns Java Edition.
+- Only onto the user's own PC or console.
+- Still never into this repo, a CI artifact or the package.
+
+This is phase 5 work. It can't be tested end to end until Mojang approves the app.
+
 ## Game data
 
 Horizon's `horizon-prepare` runs Mojang's own data generator and about 15 Java exporters in up
