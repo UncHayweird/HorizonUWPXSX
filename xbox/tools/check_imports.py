@@ -8,7 +8,8 @@ checks the header for the AppContainer flag and the stack reserve.
 A function the list does not name may still exist on the Xbox (Dev Mode does not run the
 certification kit), so for the phase 0 spike this only reports. With --strict it fails when a
 function that is loaded at start-up (a normal import, not a delay-load import) is not listed:
-those stop the exe from loading if the console lacks them.
+those stop the exe from loading if the console lacks them. It also fails when it could not check:
+no supported-API list, an empty one, no header text, or no imports found in the dumpbin text.
 
     python check_imports.py --imports imports.txt --headers headers.txt \
         --supported "C:/Program Files (x86)/Windows Kits/10/App Certification Kit/SupportedAPIs-x64.xml" \
@@ -127,7 +128,9 @@ def main():
     problems = []  # start-up imports that are not listed
     notes = []
 
-    if args.headers:
+    if not args.headers:
+        problems.append("no header text (--headers): the AppContainer flag was not checked")
+    else:
         facts = header_facts(open(args.headers, encoding="utf-8", errors="replace").read())
         reserve = facts.get("stack reserve")
         out.append("Header")
@@ -139,6 +142,11 @@ def main():
             problems.append("the exe is not linked with /APPCONTAINER")
         out.append("")
 
+    if supported and supported[2] == 0:
+        supported = None
+        problems.append(f"the supported-API list ({args.supported}) has no entries this script reads")
+    elif not supported:
+        problems.append("no supported-API list (--supported): no import was checked")
     if supported:
         by_module, by_name, count = supported
         out.append(f"Supported-API list: {count} entries, {len(by_module)} modules")
@@ -146,6 +154,8 @@ def main():
         by_module, by_name = {}, {}
         out.append("Supported-API list: not available; listing imports only")
     out.append("")
+    if not imports["imports"]:
+        problems.append("no start-up imports found in the dumpbin text: its format may have changed")
 
     for section, title in (("imports", "Loaded at start-up"), ("delay", "Delay-loaded (loaded on first call)")):
         dlls = imports[section]
@@ -197,7 +207,7 @@ def main():
 
     out.append("Summary")
     if problems:
-        out.append("  Start-up problems (these can stop the exe from loading on the console):")
+        out.append("  Problems (a start-up import the console lacks stops the exe from loading):")
         out.extend(f"    - {p}" for p in problems)
     else:
         out.append("  No start-up problems found.")

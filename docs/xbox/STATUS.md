@@ -53,10 +53,10 @@ in and prepares the game files on the PC. They zip its prepared folder
 The latest upstream `main` (`db81395`) and this port's base (`0d80655`) both write layout
 `schema` 7, `OUTPUT_VERSION` 5, and the game checks only that `horizon-resources.json` is there
 and parses, so a current nightly's files fit. If the loader rejects them, sync `horizon/` to the
-nightly's commit. `xbox/uwp-host/src/game_files.rs` unpacks the first `*.zip` in LocalState on
-a worker thread once the window is up, finds the folder holding `horizon-resources.json` (at
-most two levels down), swaps it in for `resources`, and deletes the zip; a zip without the
-manifest is left alone and logged.
+nightly's commit. Device Portal's file explorer unpacks an uploaded zip into a folder named
+after it. The host uses `LocalState\resources` if it holds `horizon-resources.json`, or else the
+one other LocalState folder that does (such as `26.3`), and moves nothing. (Builds 4 to 15 had a
+zip unpacker in `xbox/uwp-host/src/game_files.rs`; it never ran, and was removed after build 15.)
 
 **The original plan (before the user offered the launcher):** the player
 zips the prepared folder on the PC (Windows' "Send to, Compressed folder") and uploads that
@@ -234,8 +234,8 @@ the first line of `output.txt` still say it is an unofficial port of Horizon. Th
 
 - **Game files:** Device Portal's file explorer unpacks an uploaded `.zip` by itself, into a
   folder named after it, so the host's unpacker never sees a zip. The tester renamed the
-  unpacked `26.3` folder to `resources` instead (the test steps now say so). The host's
-  unpacker stays for now; it does nothing unless a zip is in LocalState.
+  unpacked `26.3` folder to `resources` instead (the test steps now say so). After build 15
+  the unpacker is gone: the host uses whichever one LocalState folder holds the manifest.
 - **Loads:** resources in 5.6 s (35,723 block states, 1,658 items, 67 biomes); 7 worker
   threads; the title screen's first-start screens with the panorama, at 60 fps (Fifo). The
   controller connects. Audio finds "Digital Output (Virtual Audio Device)". The narrator fails
@@ -332,7 +332,9 @@ the first line of `output.txt` still say it is an unofficial port of Horizon. Th
   is a phase 3 performance item.
 - **Thread pools get the 6 cores the game is given.** The host counts the CPU sets marked as
   the process's and sets `HORIZON_WORKER_THREADS` (Horizon's own override) to that number, since
-  `available_parallelism` says 8.
+  `available_parallelism` says 8. No build has found a set marked so, so after build 15 the host
+  logs every set's id and flags once, and otherwise uses the sets no other process holds, or 6 on
+  an Xbox (device family `Windows.Xbox`). The one-second retry is gone.
 - **Still to do for a playable build (phase 3):** save the world when the console suspends the
   game (build 13 adds a `suspended` handler: `Game::save_for_suspend`; to test on the console); check that Horizon's server-thread core pinning
   (`horizon-threads/src/server_core.rs`) picks one of the game's cores; get the prepared game

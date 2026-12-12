@@ -1,4 +1,4 @@
-# Handoff to the next session (updated 2026-12-12: run 13 under test; run 15 builds the terrain pipelines at once)
+# Handoff to the next session (updated 2026-12-12: run 15 under test; cores and cleanups queued for the next run)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
@@ -92,6 +92,30 @@ The in-game **Mods** page and its **Browse Mods** (which downloads content mods 
 registry) are behind `horizon-extras`, which ground rule 4 leaves out (it also brings Play with
 Friends, cosmetics, presence and the official server). Turning on only the Mods page would be a
 port change and the user's decision on ground rule 4.
+
+## Queued for the run after 15 (pushed with `[skip ci]`, so build 15 stays the test build)
+
+Build it together with whatever build 15's test needs (dispatch, or push without `[skip ci]`).
+
+- **Cores** (`xbox/uwp-host/src/lib.rs`, `report_resources`, `cpu_sets`, `on_xbox`): no build
+  has found a CPU set marked as the game's, so pools ran 8 threads on the 6 cores a Game gets.
+  The host now logs every set once (`CPU sets (id: flags; 2 another process's, 4 this one's)`),
+  then sets `HORIZON_WORKER_THREADS` to the sets marked as the game's, else those no other
+  process holds, else 6 when the device family is `Windows.Xbox` (windows feature
+  `System_Profile`). The one-second retry loop at every start is gone. Check:
+  `Processors: 8 visible, 6 for the game's thread pools (…)` and the CPU set line.
+- **Game files** (`Folders::resources`): the zip unpacker (`game_files.rs`, which never ran and
+  renamed and deleted folders) and the `zip` dependency are removed. The host uses
+  `LocalState\resources` if it holds `horizon-resources.json`, else the one other LocalState
+  folder that does (Device Portal's `26.3`), moving nothing; it logs `Game files: using …` or
+  `Game files: none found …`.
+- **Import audit** (`xbox/tools/check_imports.py --strict`) now fails when it could not check
+  anything: no supported-API list, an empty one, no header text, or no imports parsed. Build 15
+  read 15,866 entries, so it passes today.
+- Removed a committed `__pycache__/*.pyc`; `.gitignore` has `__pycache__/`.
+- Left for the mods phase: the wasm module cache's `Access is denied`
+  (`horizon-mod-wasm/src/module_cache.rs`, Windows `prepare_folder` checks owners and ACLs,
+  which an AppContainer probably can't read). Security code; change it only with a console test.
 
 ## Run 15 (after run 13): fewer terrain pipelines, built at once
 
@@ -268,9 +292,10 @@ section: the repository rename broke the cache). Build 10 is the same code with 
   incomplete copies and are no use.
 - **Device Portal's file explorer unpacks an uploaded .zip by itself** into a folder named after
   it. The user uploaded `26.3.zip`, then renamed the resulting `26.3` folder to `resources`. That
-  folder is already on the console and survives updates. The host's own zip unpacker
-  (`xbox/uwp-host/src/game_files.rs`) never runs as a result; it's harmless, and could be removed
-  or replaced by "adopt any LocalState folder holding `horizon-resources.json`".
+  folder is already on the console and survives updates. The host's own zip unpacker never ran
+  as a result, and was removed after build 15: the host now uses `LocalState\resources`, or else
+  the one other LocalState folder holding `horizon-resources.json` (so the rename is optional),
+  and logs `Game files: using …` or `Game files: none found`.
 - Logs: `LocalState\output.txt` (stdout/stderr of this start), `output-previous.txt` (the start
   before), and the game's log `LocalState\home\logs\latest.log`.
 - Test steps for the user: [PHASE3-TEST.md](PHASE3-TEST.md).
@@ -291,7 +316,10 @@ written (Access is denied).
 2. Shader compile time: ~25 s at start and 21–27 s at every renderer rebuild (HDR switch).
    DXC beside the exe and/or a pipeline cache.
 3. Sound: done.
-4. CPU sets not found (pools sized to 8). Parked. Mouse: not possible for this app.
+4. CPU sets not found (pools sized to 8). After build 15: the host logs each CPU set's id and
+   flags (`CPU sets (id: flags; …)`), then sizes the pools to the sets marked as the game's, else
+   those no other process holds, else 6 on an Xbox (`Processors: 8 visible, 6 for the game's
+   thread pools (…)`). No more one-second wait at start. Mouse: not possible for this app.
 5. CI cache: build 10 is a full build that fills the new cache. Note how long the next code
    change takes after it.
 6. Memory: with the cap, watch for out-of-memory at 32 on long sessions. Measure the limit on

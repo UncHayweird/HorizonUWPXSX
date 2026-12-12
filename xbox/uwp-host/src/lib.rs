@@ -15,8 +15,6 @@
 
 #![cfg(target_vendor = "uwp")]
 
-mod game_files;
-
 use std::ffi::OsString;
 use std::fs::File;
 use std::io::Write;
@@ -30,7 +28,7 @@ use windows::ApplicationModel::Core::{
     IFrameworkViewSource, IFrameworkViewSource_Impl,
 };
 use windows::Storage::ApplicationData;
-use windows::UI::Core::{CoreProcessEventsOption, CoreWindow};
+use windows::UI::Core::CoreWindow;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
 use windows::Win32::System::SystemInformation::{
@@ -42,6 +40,13 @@ use windows_core::{HSTRING, Ref, Result, implement};
 
 /// The exit code when the app can't start at all (EX_SOFTWARE).
 const CANNOT_START: i32 = 70;
+
+/// The file at the top of a prepared game data folder.
+const MANIFEST: &str = "horizon-resources.json";
+
+/// The logical processors an Xbox gives a Game: six CPU sets in the phase 0 test, of the eight
+/// it shows; the other two are the system's.
+const XBOX_GAME_PROCESSORS: usize = 6;
 
 /// The app's folders. Everything it keeps is under LocalState, the one folder a UWP app may write
 /// that also survives updates, and that Device Portal's file explorer shows.
@@ -63,9 +68,26 @@ impl Folders {
         self.local_state.join("home")
     }
 
-    /// The prepared game data, made on a PC and copied here (`--resources`).
+    /// The prepared game data, made on a PC and copied here (`--resources`):
+    /// `LocalState\resources`, or else the one other LocalState folder that holds the manifest,
+    /// such as the `26.3` folder Device Portal's file explorer makes of an uploaded `26.3.zip`.
+    /// Nothing is moved or renamed.
     pub fn resources(&self) -> PathBuf {
-        self.local_state.join("resources")
+        let named = self.local_state.join("resources");
+        if named.join(MANIFEST).is_file() {
+            return named;
+        }
+        let found: Vec<PathBuf> = std::fs::read_dir(&self.local_state)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.join(MANIFEST).is_file())
+            .collect();
+        match found.as_slice() {
+            [only] => only.clone(),
+            _ => named,
+        }
     }
 
     /// This run's standard output and standard error.
@@ -105,6 +127,7 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
         let _ = std::fs::create_dir_all(folder);
     }
     capture_output(&folders);
+    let resources = folders.resources();
     report_crashes();
     // SAFETY: no other thread exists yet, so nothing reads the environment while it changes.
     unsafe { redirect_data_folders(&folders) };
@@ -116,6 +139,14 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
         option_env!("XBOX_BUILD_ID").unwrap_or("local"),
     );
     println!("LocalState: {}", folders.local_state.display());
+    if !resources.join(MANIFEST).is_file() {
+        println!(
+            "Game files: none found ({MANIFEST} is not in LocalState\\resources, nor in exactly \
+             one other LocalState folder)."
+        );
+    } else if !resources.ends_with("resources") {
+        println!("Game files: using {} (it holds {MANIFEST}).", resources.display());
+    }
     let source: IFrameworkViewSource =
         ViewSource { game: Mutex::new(Some(Box::new(game))), folders }.into();
     if let Err(error) = CoreApplication::Run(&source) {
@@ -127,22 +158,28 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
     std::process::exit(0)
 }
 
-/// How many logical processors the system gives this process, from its CPU sets: an Xbox game
-/// sees 8 but 2 belong to the system (phase 0 test). None where no set is marked as this
-/// process's, as on a desktop PC.
 /// Logs the cores and memory the system gave the app, and sizes Horizon's thread pools to the
 /// cores. Called once the window is up: the phase 0 test found a Game's own cores from there,
 /// and a check before `CoreApplication::Run` found none on a Game (console test 1 of build 2).
 fn report_resources() {
-    let mut allotted = allotted_processors();
-    // In case the system hands them out a moment after the window comes up.
-    for _ in 0..10 {
-        if allotted.is_some() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(100));
-        allotted = allotted_processors();
+    let visible = std::thread::available_parallelism().map_or(0, |n| n.get());
+    let sets = cpu_sets();
+    if let Some(sets) = &sets {
+        println!("CPU sets (id: flags; 2 another process's, 4 this one's): {}", sets.flags);
     }
+    // The game's builds have found no set marked as this process's, even retrying for a second
+    // after the window was up. Then the sets another process holds are the system's; and if none
+    // is marked at all, an Xbox gives a Game six.
+    let (allotted, why) = match &sets {
+        Some(sets) if sets.mine > 0 => (Some(sets.mine), "marked as this game's"),
+        Some(sets) if sets.others > 0 && sets.others < sets.total => {
+            (Some(sets.total - sets.others), "not held by another process")
+        }
+        _ if on_xbox() => {
+            (Some(XBOX_GAME_PROCESSORS.min(visible.max(1))), "what an Xbox gives a game")
+        }
+        _ => (None, "none marked"),
+    };
     if let Some(count) = allotted
         && std::env::var_os("HORIZON_WORKER_THREADS").is_none()
     {
@@ -151,9 +188,8 @@ fn report_resources() {
         unsafe { std::env::set_var("HORIZON_WORKER_THREADS", count.to_string()) };
     }
     println!(
-        "Processors: {} visible, {} given to this game alone.",
-        std::thread::available_parallelism().map_or(0, |n| n.get()),
-        allotted.map_or_else(|| "none".to_string(), |count| count.to_string()),
+        "Processors: {visible} visible, {} for the game's thread pools ({why}).",
+        allotted.map_or_else(|| "all".to_string(), |count| count.to_string()),
     );
     // A Game gets about 5 GiB and cores of its own; an App gets about 1 GiB and shares the
     // system's cores. Dev Home's "App type" setting decides which.
@@ -164,14 +200,30 @@ fn report_resources() {
             "This looks like it runs as an App, not a Game (less memory, no cores of its own). In \
              Dev Home, highlight it, press View, then View details, and set App type to Game."
         );
-    } else if allotted.is_none() {
-        println!(
-            "No cores of its own found; Horizon sizes its thread pools to every processor it sees."
-        );
     }
 }
 
-fn allotted_processors() -> Option<usize> {
+/// Whether this is an Xbox (the device family `Windows.Xbox`).
+fn on_xbox() -> bool {
+    windows::System::Profile::AnalyticsInfo::VersionInfo()
+        .and_then(|info| info.DeviceFamily())
+        .is_ok_and(|family| family == "Windows.Xbox")
+}
+
+/// The system's CPU sets, by what it marks them.
+struct CpuSets {
+    total: usize,
+    /// Marked as allocated to this process.
+    mine: usize,
+    /// Marked as allocated, to another process.
+    others: usize,
+    /// Every set's id and flags, for the log.
+    flags: String,
+}
+
+fn cpu_sets() -> Option<CpuSets> {
+    /// `SYSTEM_CPU_SET_INFORMATION_ALLOCATED`.
+    const ALLOCATED: u8 = 2;
     /// `SYSTEM_CPU_SET_INFORMATION_ALLOCATED_TO_TARGET_PROCESS`.
     const TO_THIS_PROCESS: u8 = 4;
     // SAFETY: a pseudo-handle for this process; it needs no closing.
@@ -198,21 +250,30 @@ fn allotted_processors() -> Option<usize> {
         return None;
     }
     let base = buffer.as_ptr().cast::<u8>();
-    let (mut offset, mut count) = (0usize, 0usize);
+    let mut sets = CpuSets { total: 0, mine: 0, others: 0, flags: String::new() };
+    let mut offset = 0usize;
     while offset + size_of::<SYSTEM_CPU_SET_INFORMATION>() <= length as usize {
         // SAFETY: an entry the call wrote, inside the buffer (checked above), 8-byte aligned.
         let entry = unsafe { &*base.add(offset).cast::<SYSTEM_CPU_SET_INFORMATION>() };
         if entry.Size == 0 {
             break;
         }
-        // SAFETY: the only kind of entry is a CPU set, and its flags are plain bits.
-        let flags = unsafe { entry.Anonymous.CpuSet.Anonymous1.AllFlags };
+        // SAFETY: the only kind of entry is a CPU set; its id and flags are plain numbers.
+        let (id, flags) =
+            unsafe { (entry.Anonymous.CpuSet.Id, entry.Anonymous.CpuSet.Anonymous1.AllFlags) };
+        sets.total += 1;
         if flags & TO_THIS_PROCESS != 0 {
-            count += 1;
+            sets.mine += 1;
+        } else if flags & ALLOCATED != 0 {
+            sets.others += 1;
         }
+        if !sets.flags.is_empty() {
+            sets.flags.push_str(", ");
+        }
+        sets.flags.push_str(&format!("{id}: {flags:#x}"));
         offset += entry.Size as usize;
     }
-    (count > 0).then_some(count)
+    (sets.total > 0).then_some(sets)
 }
 
 fn local_state() -> Result<PathBuf> {
@@ -385,14 +446,6 @@ impl IFrameworkView_Impl for View_Impl {
             let _ = window.Activate();
         }
         report_resources();
-        // Unpack game files uploaded since the last start, keeping the window answering the
-        // system meanwhile.
-        let dispatcher = CoreWindow::GetForCurrentThread().and_then(|w| w.Dispatcher()).ok();
-        game_files::unpack_uploaded(&self.folders, || {
-            if let Some(dispatcher) = &dispatcher {
-                let _ = dispatcher.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
-            }
-        });
         let game = self.game.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
         if let Some(game) = game {
             let folders = self.folders.clone();
