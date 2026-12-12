@@ -35,10 +35,6 @@ impl Window {
         {
             let mut state = shared.state();
             state.title = attrs.title;
-            if !attrs.visible {
-                // The CoreWindow is always shown once activated; note what was asked.
-                state.visible = false;
-            }
             state.cursor_visible = true;
             state.cursor_grab = CursorGrabMode::None;
             state.cursor_dirty = true;
@@ -187,11 +183,10 @@ impl Window {
     #[inline]
     pub(crate) fn set_fullscreen(&self, _fullscreen: Option<Fullscreen>) {}
 
-    /// Reported as windowed: borderless fullscreen in name only, and claiming it would make the
-    /// app offer a way out that does nothing.
+    /// Borderless fullscreen, which the CoreWindow always is.
     #[inline]
     pub(crate) fn fullscreen(&self) -> Option<Fullscreen> {
-        None
+        Some(Fullscreen::Borderless(Some(self.shared.monitor.clone())))
     }
 
     #[inline]
