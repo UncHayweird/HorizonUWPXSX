@@ -14,8 +14,14 @@ works and VSync off gives over 140 fps ("Console test 5").
 - **The user's goal:** a faster alternative to the Bandit launcher: higher-fps "Java" Minecraft
   on console. Target is the **Xbox Series X** first; Xbox One and Series S later.
 - Repo `UncHayweird/SunsetUWP` (**public**; renamed by the user from `HorizonUWPXSX`; this
-  session attached it with `add_repo`). Work branch `claude/fervent-goldberg-057seu`; push
-  with `git push -u origin claude/fervent-goldberg-057seu`. No pull request unless the user asks.
+  session attached it with `add_repo`). **Work on `main`** (the user's decision, 2026-12-12:
+  no other branches); push with `git push origin main`. No pull request unless the user asks.
+  The old work branch `claude/fervent-goldberg-057seu` is merged into `main` (fast-forward).
+- The repo is public: the front page (README) names the console once, as the platform, and
+  Horizon only in "Credits and licence" (the LGPL needs that credit, its licence and notices, and
+  UPSTREAM-CHANGES.md to stay). Descriptive file and folder names (`xbox/`, `horizon/`) are fine
+  (user). The package identity `UnofficialHorizonXboxPort.Game` changes after the big bugs are
+  fixed, with a step that keeps LocalState (a new identity is a new app on the console).
 - Horizon is vendored as source under `horizon/` (base commit `0d80655`). Port code lives in
   `xbox/` (host, manifests, tools) and in patched crates under `horizon/third_party/`.
 
@@ -117,7 +123,7 @@ build 13.
 
 Committed with `[skip ci]` while build 10 ran (a push would have cancelled it); start it by hand
 once build 10 has finished and saved the cache:
-`gh api -X POST repos/UncHayweird/SunsetUWP/actions/workflows/xbox-horizon.yml/dispatches -f ref=claude/fervent-goldberg-057seu`.
+`gh api -X POST repos/UncHayweird/SunsetUWP/actions/workflows/xbox-horizon.yml/dispatches -f ref=main`.
 
 - `third_party/winit/src/platform_impl/uwp/display_mode.rs` (new): at start, and when the window
   shows again, asks for the supported HDMI mode with the highest refresh rate at the current
@@ -176,6 +182,9 @@ section: the repository rename broke the cache). Build 10 is the same code with 
   `D:\a\HorizonUWPXSX`). Build 10 starts a fresh cache (full build). If the repository is
   renamed again, the next build is a full one, by design. If the cache misbehaves otherwise
   (stale code: compare the build number at the top of `output.txt`), revert to rust-cache.
+- GitHub keeps a branch's caches to that branch, and lets every branch read the default
+  branch's (`main`). The old work branch's caches don't reach `main`: run 14 (`main`, started by
+  hand when the work moved there) is a full build that fills `main`'s cache.
 - Job logs: `gh api repos/UncHayweird/SunsetUWP/actions/jobs/<job id>/logs` works now (it was
   blocked before). Error annotations: `gh api repos/UncHayweird/SunsetUWP/check-runs/<job id>/annotations`.
   Run and job status with step times: `gh api repos/UncHayweird/SunsetUWP/actions/runs…`.

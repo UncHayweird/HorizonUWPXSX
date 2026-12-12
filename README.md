@@ -1,49 +1,53 @@
-# HorizonUWPXSX (Sunset)
+# Sunset
 
-**Sunset** is an unofficial, personal port of [Horizon](https://github.com/horizon-rust/horizon) (a Rust
-reimplementation of Minecraft Java Edition, LGPL-3.0-or-later) to an Xbox in Developer Mode, as a
-sideloaded UWP game drawing with DirectX 12.
+**Sunset** is an unofficial, personal game port that runs on an Xbox in Developer Mode, as a
+sideloaded UWP game drawing with DirectX 12. It is a test build for personal use.
 
-Not made by or affiliated with the Horizon project, Mojang or Microsoft. No Minecraft game files
-are in this repository or its packages: the game data comes from your own copy of Minecraft,
-prepared on your PC (docs/xbox/HANDOFF.md, section 2).
+This repository and its build packages hold no game files from the original game's makers. The
+game data comes from your own copy of the game, prepared on your own PC
+([docs/xbox/HANDOFF.md](docs/xbox/HANDOFF.md), section 2). Don't share prepared game files.
 
 ## Status
 
-**Phase 0: hardware spike.** A small UWP test app that reports what the console allows, and
-draws with wgpu on DirectX 12 through a CoreWindow surface. Test steps:
-[docs/xbox/PHASE0-TEST.md](docs/xbox/PHASE0-TEST.md). Progress and decisions:
+Worlds play at a steady 60 fps with VSync on, and well over 100 fps with it off; sound works.
+Being worked on: start-up time, saving when the console suspends the game. Waiting on approval:
+online sign-in. Details, decisions and every console test:
 [docs/xbox/STATUS.md](docs/xbox/STATUS.md).
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `docs/xbox/HANDOFF.md` | The full plan and the source map of Horizon. |
 | `docs/xbox/STATUS.md` | Where things stand, decisions made, what the console has answered. |
+| `docs/xbox/NEXT-SESSION.md` | The working notes: what each build changes and what to check. |
+| `docs/xbox/HANDOFF.md` | The original plan and source map. |
 | `docs/xbox/PHASE0-TEST.md`, `PHASE2-TEST.md`, `PHASE3-TEST.md` | Install-and-test steps for the console (short, phone-friendly). |
-| `horizon/` | Horizon's source (upstream `0d80655`, imported with `git subtree --squash`), with this port's changes. |
-| `docs/xbox/UPSTREAM-CHANGES.md` | Every file this port changes inside `horizon/`, with the date and the reason. |
-| `xbox/spike/` | The phase 0 test app (standalone crate, `x86_64-uwp-windows-msvc`). |
-| `xbox/uwp-host/` | Starts the game as a UWP app: one CoreApplication view, the game on its thread. Unpacks the game files the player uploads as a zip. |
-| `horizon/third_party/winit/` | winit with a UWP (CoreWindow) backend, so Horizon's window code runs unchanged. |
-| `xbox/patches/` | The wgpu-hal changes (a CoreWindow surface for DirectX 12) as a patch against upstream. |
-| `xbox/AppxManifest.xml`, `xbox/AppxManifest.game.xml`, `xbox/Assets/` | Package manifests (spike, game) and plain generated images. |
+| `docs/xbox/UPSTREAM-CHANGES.md` | Every file this project changes inside `horizon/`, with the date and the reason. |
+| `horizon/` | The game's source, with this project's changes (see Credits and licence). |
+| `horizon/third_party/winit/` | winit with a UWP (CoreWindow) backend, so the game's window code runs unchanged. |
+| `horizon/third_party/wgpu-hal/` | wgpu-hal with a CoreWindow surface for DirectX 12; also as a patch in `xbox/patches/`. |
+| `xbox/uwp-host/` | Starts the game as a UWP app: one CoreApplication view, the game on its thread. |
+| `xbox/spike/` | The first hardware test app (standalone crate, `x86_64-uwp-windows-msvc`). |
+| `xbox/AppxManifest.xml`, `xbox/AppxManifest.game.xml`, `xbox/Assets/` | Package manifests (test app, game) and generated images. |
 | `xbox/tools/` | Packing and signing, the import audit, the image generator. |
-| `.github/workflows/xbox.yml` | Builds, audits, packs and signs the spike on a Windows runner. |
-| `.github/workflows/xbox-horizon.yml` | The same for the game, plus a desktop `horizon-prepare.exe` from the same commit. |
+| `.github/workflows/xbox-horizon.yml` | Builds, audits, packs and signs the game, plus the desktop tool that prepares the game files. |
+| `.github/workflows/xbox.yml` | The same for the first test app. |
 
 ## Building
 
-Every build runs on GitHub Actions (`windows-latest`): open **Actions**, then **xbox**, and download
-the newest artifact. To check the code on Linux without linking:
+Every build runs on GitHub Actions (`windows-latest`). Open **Actions**, pick the newest green run
+of `xbox-horizon.yml`, and download the package artifact. Install it with Device Portal over the
+old one; never uninstall first, which deletes the uploaded game files and worlds.
 
-```sh
-cd xbox/spike
-RUSTC_BOOTSTRAP=1 cargo +1.99.1 check --target x86_64-uwp-windows-msvc -Zbuild-std=std,panic_unwind
-```
+## Credits and licence
 
-## Licence
+Sunset is built on [Horizon](https://github.com/horizon-rust/horizon), a Rust reimplementation of
+Minecraft: Java Edition, used under the GNU LGPL 3.0 or later. Horizon's source is in `horizon/`
+with its licence and notices; every change this project makes there is listed in
+[docs/xbox/UPSTREAM-CHANGES.md](docs/xbox/UPSTREAM-CHANGES.md). Sunset is not made or supported by
+the Horizon project. Horizon's code and this project's changes to it are LGPL-3.0-or-later
+([LICENSE](LICENSE), [LICENSES/GPL-3.0.txt](LICENSES/GPL-3.0.txt)). `horizon/third_party/wgpu-hal`
+is MIT OR Apache-2.0 (gfx-rs developers), with this project's changes under the same terms.
 
-Horizon's code and this port's changes to it are LGPL-3.0-or-later. `horizon/third_party/wgpu-hal`
-is MIT OR Apache-2.0 (gfx-rs developers), with this port's changes under the same terms.
+All trademarks mentioned here belong to their owners. This project isn't affiliated with or
+endorsed by them.
