@@ -2,15 +2,14 @@
 # (xbox/tools/build_dxc.ps1) for the Xbox port, instead of shipping Microsoft's release binary,
 # whose licence terms make a distributor indemnify Microsoft (docs/xbox/STATUS.md, "DXC without
 # Microsoft's indemnity"). The DLL is kept in the cache by DXC tag and script, so the build (an
-# LLVM-sized one) runs only when either changes. It also lists the DLL's imports against the
-# console's supported-API list.
+# LLVM-sized one) runs only when either changes. It also checks the DLL's imports against the
+# console's supported-API list, and fails if one is missing.
+#
+# xbox-horizon.yml runs it as its dxc job and packs the DLL; it runs alone only when started by hand.
+# The first build (run 1, 2026-12-13) took 27 minutes; its 141 imports were all on the list.
 name: xbox-dxc
 
 on:
-  push:
-    paths:
-      - 'xbox/tools/build_dxc.ps1'
-      - '.github/workflows/xbox-dxc.yml'
   workflow_dispatch:
   workflow_call:
 
@@ -52,7 +51,7 @@ jobs:
           path: dxc-dist
           key: dxc-${{ env.DXC_TAG }}-${{ hashFiles('xbox/tools/build_dxc.ps1') }}
 
-      - name: List the DLL's imports
+      - name: Check the DLL's imports
         run: |
           $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
           $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
@@ -61,7 +60,7 @@ jobs:
           $supported = "${env:ProgramFiles(x86)}\Windows Kits\10\App Certification Kit\SupportedAPIs-x64.xml"
           New-Item -ItemType Directory -Force dxc-check | Out-Null
           & $dumpbin /nologo /imports dxc-dist/dxcompiler.dll | Out-File -Encoding utf8 dxc-check/imports.txt
-          python xbox/tools/check_imports.py --imports dxc-check/imports.txt --supported "$supported" --out dxc-check/import-check.txt
+          python xbox/tools/check_imports.py --dll --strict --imports dxc-check/imports.txt --supported "$supported" --out dxc-check/import-check.txt
           $code = $LASTEXITCODE
           "## dxcompiler.dll imports`n``````text`n$(Get-Content -Raw dxc-check/import-check.txt)`n``````" >> $env:GITHUB_STEP_SUMMARY
           exit $code

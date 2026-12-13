@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-13 (build 16's console test: the loading screen at 4 s and the world renderer at 13 s; build 17 gives the pools the Xbox's six cores and the startup menu the controller; DXC and the Xbox Store looked into).
+Last updated: 2026-12-13 (build 16's console test: the loading screen at 4 s and the world renderer at 13 s; build 17 gives the pools the Xbox's six cores and the startup menu the controller; build 18 adds DXC built from its open-source code; the Xbox Store looked into).
 
 ## Where things stand
 
@@ -182,7 +182,19 @@ compiles on an Intel laptop GPU). The user asked for a way that holds nobody lia
   C runtime statically so it imports nothing outside the console's list (check with
   `check_imports.py`), and whether DXIL is faster on this driver at all.
 - **Off switch:** `WGPU_DX12_COMPILER=fxc` in `environment.txt` (Horizon's `with_env`).
-- Not started: waiting for the user's go-ahead (the plan is in NEXT-SESSION.md).
+- **Built (user's go-ahead, 2026-12-13):** `xbox-dxc.yml` runs `xbox/tools/build_dxc.ps1`:
+  tag v1.9.2609 (commit 01b62ad), CMake with `PredefinedParams.cmake` and Ninja, Release,
+  static C runtime, SPIR-V, DXIL conversion and tests off. Run 1 took 27 minutes on
+  `windows-latest`. The DLL is 17.6 MB. Its probe shader came out signed (DXBC header, a
+  non-zero hash). It has 141 imports from kernel32, ole32, oleaut32 (by ordinal) and advapi32
+  (ETW), all on the console's list, with no desktop C runtime and nothing delay-loaded. The
+  cache keeps the DLL by tag and script hash.
+- **Build 18 packs it:** the `dxc` job of `xbox-horizon.yml` (from the cache; it fails if an
+  import is missing: `check_imports.py --dll --strict`). `package.ps1 -Extra` puts
+  `dxcompiler.dll`, `DXC-LICENSE.txt`, `DXC-ThirdPartyNotices.txt` and `DXC-NOTICE.txt` (tag,
+  commit, SHA-256, off switch) beside `horizon-client.exe`; the README credits it. No change to
+  Horizon's code: the console reports an integrated GPU, so `open_backend` asks for a DXC
+  instance with the bundled DLL. The DLL is not a game file, so ground rule 2 doesn't cover it.
 
 ## The Xbox Store (the user's goal, 2026-12-13)
 

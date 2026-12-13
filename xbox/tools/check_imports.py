@@ -11,6 +11,10 @@ function that is loaded at start-up (a normal import, not a delay-load import) i
 those stop the exe from loading if the console lacks them. It also fails when it could not check:
 no supported-API list, an empty one, no header text, or no imports found in the dumpbin text.
 
+With --dll it checks a DLL the package carries (dxcompiler.dll) instead: the same import checks,
+without the header's (a DLL needs neither the AppContainer flag nor a stack reserve). A start-up
+import the console lacks stops that DLL from loading.
+
     python check_imports.py --imports imports.txt --headers headers.txt \
         --supported "C:/Program Files (x86)/Windows Kits/10/App Certification Kit/SupportedAPIs-x64.xml" \
         --out import-check.txt
@@ -114,6 +118,7 @@ def main():
     ap.add_argument("--supported")
     ap.add_argument("--out", required=True)
     ap.add_argument("--strict", action="store_true")
+    ap.add_argument("--dll", action="store_true", help="a DLL: no header checks")
     args = ap.parse_args()
 
     imports = parse_imports(open(args.imports, encoding="utf-8", errors="replace").read())
@@ -128,7 +133,10 @@ def main():
     problems = []  # start-up imports that are not listed
     notes = []
 
-    if not args.headers:
+    if args.dll:
+        out.append("A DLL: header not checked")
+        out.append("")
+    elif not args.headers:
         problems.append("no header text (--headers): the AppContainer flag was not checked")
     else:
         facts = header_facts(open(args.headers, encoding="utf-8", errors="replace").read())

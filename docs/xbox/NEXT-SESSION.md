@@ -1,4 +1,4 @@
-# Handoff to the next session (updated 2026-12-13: build 17 under test: the Xbox's six cores for the pools, the controller in the startup menu; DXC and the Xbox Store looked into; launcher designed)
+# Handoff to the next session (updated 2026-12-13: build 17 under test: the Xbox's six cores for the pools, the controller in the startup menu; build 18 adds DXC built from source; the Xbox Store looked into; launcher designed)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
@@ -7,10 +7,12 @@ its second test ran out of memory at render distance 80 ("Phase 3 console test 4
 works and VSync off gives over 140 fps ("Console test 5"). Build 16 brought the loading screen
 from 23 s to 4 s and the world renderer to 13 s ("Console test 9").
 
-## Start here (the session after build 17's console test)
+## Start here (the session after build 17's and 18's console tests)
 
 You get this file plus the user's `output.txt`, `output-previous.txt` and `latest.log` from
-build 17 (`horizon-port-17`).
+build 17 (`horizon-port-17`), and maybe from build 18 (`horizon-port-18`: build 17 plus
+`dxcompiler.dll`). The user was asked to test 17 first, then install 18 over it, so 17's logs
+are FXC's and 18's are DXC's. The build number is at the top of `output.txt`.
 
 1. **Read build 17's logs** for:
    - Cores: `CPU sets (id: flags; 2 set aside, 4 for this process, 8 real time): …`, then
@@ -34,17 +36,19 @@ build 17 (`horizon-port-17`).
 3. **If the game doesn't start or the start-up misbehaves:** the user can upload
    `environment.txt` to LocalState: `HORIZON_TERRAIN_LATER=0` (terrain pipelines first again) or
    `HORIZON_WORKER_THREADS=8` (the old pool size). The host logs each line it sets.
-4. **DXC, if the user says go** (STATUS.md, "DXC without Microsoft's indemnity"): build
-   `dxcompiler.dll` in CI from Microsoft's open-source code, not their release binary.
-   - A job on `windows-latest`: clone DirectXShaderCompiler at a release tag with its
-     submodules, configure with `cmake -C cmake/caches/PredefinedParams.cmake` and Ninja, Release,
-     SPIR-V and tests off, static C runtime; build the `dxcompiler` target; cache the DLL by tag
-     (the first build is LLVM-sized).
-   - Check its imports against the console's list (`check_imports.py`, add a DLL mode), package
-     it beside the game, ship the repo's `LICENSE.TXT` (NCSA) with it, and note it in
-     `THIRD_PARTY_NOTICES`/the package notices.
-   - On the console: `Horizon renderer: … compiles shaders with DXC`, the driver times, frame
-     rate. Off switch: `WGPU_DX12_COMPILER=fxc` in `environment.txt`.
+4. **Build 18's logs (DXC)** ("Build 18" below):
+   - `Horizon renderer: DirectX 12 compiles shaders with DXC (…dxcompiler.dll) on this
+     IntegratedGpu`. If it says `DXC from … didn't load (…)` instead, the reason is in the line
+     (the loader, or the adapter hidden on a DXC instance). Then the game ran on FXC as before.
+   - The first start recompiles every shader: the disk cache's key holds the compiler. Compare
+     the **second** start's `terrain pipelines built in the background: 8 vertex shaders in N ms`
+     (FXC in build 16: 6.7 s), `world renderer ready after N ms` (12.9 s) and the handoff with
+     build 17's, then the frame rate in a world.
+   - Shader errors (`naga`/`DXC` compile failures, a pipeline missing) or a crash in
+     `dxcompiler.dll`: have the user upload `environment.txt` with `WGPU_DX12_COMPILER=fxc`, and
+     look at the failing shader.
+   - If DXC is slower on this driver, keep the DLL out of the package (drop `-Extra` in
+     `xbox-horizon.yml`) or set the default in the host to `fxc`.
 5. **The Xbox Store** (STATUS.md, "The Xbox Store"): not possible with this UWP build; it needs
    Mojang/Microsoft's permission, ID@Xbox and a GDK port. Nothing to do unless the user gets
    permission.
@@ -163,6 +167,23 @@ The in-game **Mods** page and its **Browse Mods** (which downloads content mods 
 registry) are behind `horizon-extras`, which ground rule 4 leaves out (it also brings Play with
 Friends, cosmetics, presence and the official server). Turning on only the Mods page would be a
 port change and the user's decision on ground rule 4.
+
+## Build 18 (run 18: build 17 plus DXC built from source)
+
+- `dxcompiler.dll` from DirectXShaderCompiler's source, built by `xbox-dxc.yml`
+  (`xbox/tools/build_dxc.ps1`, tag v1.9.2609, commit 01b62ad). Static C runtime; SPIR-V, DXIL
+  conversion and tests off. A probe shader is compiled and must come out signed. The cache keeps
+  the DLL by tag and script hash. Run 1 took 27 minutes; from the cache it takes a minute or two.
+- `xbox-horizon.yml` runs it as its `dxc` job (`horizon` needs it), checks its imports
+  (`check_imports.py --dll --strict`: 141, all on the list), downloads its artifact, and
+  `package.ps1 -Extra` puts the DLL, `DXC-LICENSE.txt` (NCSA), `DXC-ThirdPartyNotices.txt` and
+  `DXC-NOTICE.txt` beside `horizon-client.exe`. `build-info/dxc-import-check.txt` has the
+  listing.
+- No change to Horizon's code: `gfx/dx12_compiler.rs` picks DXC on an integrated GPU when the
+  DLL is beside the exe, and the console reports one. wgpu-hal hides an adapter under Shader
+  Model 6.0 on a DXC instance: the Series X has 6.4. An Xbox One would likely keep FXC this way.
+- `xbox-dxc.yml` runs alone only by hand (`workflow_dispatch`). A push to it or to
+  `build_dxc.ps1` starts `xbox-horizon` instead, so the DLL isn't built twice.
 
 ## Build 17 (run 17, after build 16's test)
 
@@ -348,7 +369,9 @@ section: the repository rename broke the cache). Build 10 is the same code with 
   `SupportedAPIs-x64.xml`, with a CONFIRMED list of calls phase 0 found on the console), packs and
   signs the `.appx` (`xbox/tools/package.ps1`), and uploads `horizon-port-N` (`.appx`, `.cer`,
   `build-info/` with imports, audit, pdb). Job `horizon-prepare` builds a desktop
-  `horizon-prepare.exe`. `xbox.yml` builds the phase 0 spike.
+  `horizon-prepare.exe`. Job `dxc` (`xbox-dxc.yml`, called as a reusable workflow) gives
+  `horizon` the self-built `dxcompiler.dll` as artifact `dxcompiler`. `xbox.yml` builds the
+  phase 0 spike.
 - Docs-only pushes don't trigger the build. `[skip ci]` in a commit message skips it too.
 - Concurrency cancels a running build when the branch gets a new push.
 - **A full build takes ~42 minutes.** The cache holds the whole `horizon/target`;
@@ -377,7 +400,8 @@ section: the repository rename broke the cache). Build 10 is the same code with 
 ## Console facts (Series X, measured)
 
 - GPU "SraKmd_arden" reported as IntegratedGpu; DirectX 12; HDR10; 1920x1080; 60 fps with Fifo.
-- Shaders: FXC only (no `dxcompiler.dll` on the console). The driver spends 2 to 2.6 s on each
+- Shaders: FXC up to build 17 (no `dxcompiler.dll` on the console); build 18 packs a DXC built
+  from source. The driver spends 2 to 2.6 s on each
   terrain vertex shader, keeps compiled vertex shaders for the process, and builds pipelines
   started at once only partly in parallel (builds 15 and 16). DXC: only a copy CI builds from
   the open-source code (STATUS.md, "DXC without Microsoft's indemnity"); no `dxil.dll` needed.
