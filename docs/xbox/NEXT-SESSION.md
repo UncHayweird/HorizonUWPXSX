@@ -1,10 +1,57 @@
-# Handoff to the next session (updated 2026-12-12: run 15 under test; cores and cleanups queued for the next run)
+# Handoff to the next session (updated 2026-12-13: build 15 under test; cores and cleanups queued; launcher designed)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
 brief [HANDOFF.md](HANDOFF.md). Build 7 passed phase 3 (STATUS.md, "Phase 3 console test 3");
 its second test ran out of memory at render distance 80 ("Phase 3 console test 4"). Sound
 works and VSync off gives over 140 fps ("Console test 5").
+
+## Start here (the session after build 15's console test)
+
+You get this file plus the user's `output.txt` and `latest.log` from build 15 (`horizon-port-15`).
+
+1. **Read build 15's logs** for:
+   - `loading screen shown after N ms`: build 10 took 26.6 s; the goal is under 10 s.
+   - The `dx12: driver for … took` lines should now overlap.
+   - `winit (UWP): suspending: N ms left` and `Horizon: suspending: the world is saved (N ms)`:
+     the save must finish well inside the deadline.
+   - Whether the world draws correctly and whether anything crashed.
+2. **Fix what the test found**, then start the next build. It also carries the queued
+   cores and cleanups work (see "Queued for the run after 15").
+   - Push to `main` without `[skip ci]`, or dispatch the workflow.
+   - Remind the user: install over the old build, never uninstall first.
+3. **What to check in the next build's log:**
+   - `CPU sets (id: flags; …)`
+   - `Processors: 8 visible, 6 for the game's thread pools (…)`
+   - `Game files: using …`, if their files aren't in `resources`.
+4. **Then, in order:** small fixes → the launcher page and mods → online sign-in (once Mojang
+   approves) → Series S and Xbox One.
+5. **User to-dos still open on GitHub:**
+   - Set the repo description to `Sunset: an unofficial, personal UWP game port.`
+   - Delete the branch `claude/fervent-goldberg-057seu`.
+
+### Launcher design (approved by the user, 2026-12-13)
+
+- **Design file:** https://claude.ai/artifact/BVqicRRGnKfTfEq8nQdrVb (private to the user). Three
+  boards:
+  - Launcher home, 1280x720.
+  - Logo.
+  - Components: colours, type, buttons, mod rows with on/off switches.
+- **Look:** voxel synthwave, from the user's reference (a synthwave sunset with a grid floor):
+  - Starfield with a red glow.
+  - A square, striped sun.
+  - Hills made of blocks in rounded, one-block steps.
+  - A purple neon grid floor with the sun's reflection.
+  - Blocky palm trees, purple cubes with cyan outlines like the hills.
+- **Logo:** the square sun itself, which is solid on top with bands thinning downward on a
+  32-unit grid, plus the wordmark SUNSET.
+- **Colours:** night `#0a0216`, grid `#3b1477`, neon `#e06bff`, cyan `#4fd8ff`, sun `#ffe45c`,
+  dusk `#ff3d6e`.
+- **Fonts:** Silkscreen for headings, Space Grotesk for body text.
+- **Background:** `xbox/launcher-design/make_background.py` draws it; a render is in
+  `background.png`.
+- **Not built yet.** It is a mock-up only. Building it into the game (a launcher page and the
+  mods list) is its own phase. Mods notes: "Mods on the console" below.
 
 ## The project
 
