@@ -176,8 +176,9 @@ there is no build 20.
 
 - `third_party/wgpu-hal/src/dx12/shader_compilation.rs`: `CompilerDynamicDxc` keeps a compiler
   for each thread that compiles (made with `DxcCreateInstance` the first time the thread
-  compiles) instead of sharing one. DXC's wiki ("Using dxc.exe and dxcompiler.dll", Threading):
-  objects made by `DxcCreateInstance` aren't thread-safe; use them on the thread that made them.
+  compiles) instead of sharing one. DXC's wiki ("Using dxc.exe and dxcompiler.dll", under
+  "DXCompiler DLL interface"; checked 2026-12-13 in the wiki's git repository): objects made by
+  `DxcCreateInstance` aren't thread-safe; use them on the thread that made them.
   On UWP a lock also lets only one compile run at a time (`one_at_a_time`), in case the trouble
   is inside the DLL and not the shared object: the console can't be debugged, and a compile
   waits only once, as the disk cache keeps its result. So `dx12: … compile N in N ms` now counts

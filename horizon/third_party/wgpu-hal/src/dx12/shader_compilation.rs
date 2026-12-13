@@ -25,12 +25,12 @@ pub(super) struct CompilerFxc {
 pub(super) struct CompilerDynamicDxc {
     max_shader_model: wgt::DxcShaderModel,
     /// Unofficial Xbox port: a compiler for each thread that has compiled. DXC's wiki ("Using
-    /// dxc.exe and dxcompiler.dll", Threading): "objects created by DxcCreateInstance aren't
-    /// thread-safe. Compiler objects should be created and then used on the same thread." This
-    /// once shared one compiler between threads, and Horizon compiles on several at once (the
-    /// loading screen's terrain shaders on threads of their own, beside the window's thread).
-    /// Build 19's first start on the console ended, with no crash report, soon after its only
-    /// stretch of compiles on several threads at once.
+    /// dxc.exe and dxcompiler.dll", under "DXCompiler DLL interface"): "objects created by
+    /// DxcCreateInstance aren't thread-safe. Compiler objects should be created and then used on
+    /// the same thread." This once shared one compiler between threads, and Horizon compiles on
+    /// several at once (the loading screen's terrain shaders on threads of their own, beside the
+    /// window's thread). Build 19's first start on the console ended, with no crash report, soon
+    /// after its only stretch of compiles on several threads at once.
     compilers: Mutex<Vec<(ThreadId, Dxc::IDxcCompiler3)>>,
     /// Unofficial Xbox port: held for each compile on UWP, so one runs at a time there. The
     /// console can't be debugged, and a start that compiles everything is the one that ended;
