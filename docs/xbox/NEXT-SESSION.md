@@ -1,4 +1,4 @@
-# Handoff to the next session (updated 2026-12-13: build 19 tested: DXC works and the world renderer is ready at 6 s, but its first start ended by itself; build 20 (a DXC compiler per thread, a window that keeps answering) under test; launcher designed)
+# Handoff to the next session (updated 2026-12-13: build 19 tested: DXC works and the world renderer is ready at 6 s, but its first start ended by itself; build 21 (a DXC compiler per thread, a window that keeps answering) under test; launcher designed)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
@@ -11,15 +11,15 @@ Build 19 (DXC, and a frame as soon as the surface exists) got the cores at 2.3 s
 renderer at 6 s, but its first start, the one that compiled the shaders, ended by itself
 ("Console test 11").
 
-## Start here (the session after build 20's console test)
+## Start here (the session after build 21's console test)
 
 You get this file plus the user's `output.txt`, `output-previous.txt` and `latest.log` (maybe an
-older `*.log.gz` too) from build 20 (`horizon-port-20`). The build number is at the top of
+older `*.log.gz` too) from build 21 (`horizon-port-21`). The build number is at the top of
 `output.txt`. Build 19's results are in STATUS.md, "Console test 11".
 
-0. **Did build 20's first start reach the world?** It compiles every shader again (the disk
+0. **Did build 21's first start reach the world?** It compiles every shader again (the disk
    cache's key now holds DXC's version), the case that ended build 19's first start
-   ("Build 20" below).
+   ("Build 21" below).
    - `dx12: N pipelines so far; … compile N in N ms …`: the first start compiles about 250.
    - After the early frame: `Horizon renderer: the window handles its messages every 100 ms
      while its thread builds pipelines`.
@@ -39,7 +39,7 @@ older `*.log.gz` too) from build 20 (`horizon-port-20`). The build number is at 
    back to Dev Home, and did they start it again at once?
 2. **Build 19's numbers** (the baseline; STATUS.md, "Console test 11"), second start with a warm
    cache: UI bundle 1449 ms, CPU sets 0xe at 2.3 s, resources 2.5 s, loading screen 4085 ms,
-   background terrain 404 ms, world renderer 5983 ms, handoff 1762 ms. Build 20's second start
+   background terrain 404 ms, world renderer 5983 ms, handoff 1762 ms. Build 21's second start
    should match them; its first start adds the compiles (build 19's first: 96 compiles, 2.4 s).
 3. **Still open:** build 16's first start ended when the user switched to another app (not a
    freeze), with no suspend lines. Ask the user to try once: in a world, press the Xbox button,
@@ -169,15 +169,23 @@ registry) are behind `horizon-extras`, which ground rule 4 leaves out (it also b
 Friends, cosmetics, presence and the official server). Turning on only the Mods page would be a
 port change and the user's decision on ground rule 4.
 
-## Build 20 (run 20: build 19 plus a DXC compiler per thread and a window that keeps answering)
+## Build 21 (run 21: build 19 plus DXC made safe for threads and a window that keeps answering)
+
+Run 20 held the same changes without the lock on DXC's compiles; run 21's push cancelled it, so
+there is no build 20.
 
 - `third_party/wgpu-hal/src/dx12/shader_compilation.rs`: `CompilerDynamicDxc` keeps a compiler
   for each thread that compiles (made with `DxcCreateInstance` the first time the thread
   compiles) instead of sharing one. DXC's wiki ("Using dxc.exe and dxcompiler.dll", Threading):
   objects made by `DxcCreateInstance` aren't thread-safe; use them on the thread that made them.
-  Compiles on different threads still run at once. The disk cache's name for it is now
-  `dxc <major>.<minor>`, so a new DXC compiles afresh, and build 20's first start compiles
-  everything (the case that ended build 19's first start).
+  On UWP a lock also lets only one compile run at a time (`one_at_a_time`), in case the trouble
+  is inside the DLL and not the shared object: the console can't be debugged, and a compile
+  waits only once, as the disk cache keeps its result. So `dx12: … compile N in N ms` now counts
+  the wait too. Other targets compile on several threads at once, as before. The disk cache's
+  name for it is now `dxc <major>.<minor>`, so a new DXC compiles afresh, and build 21's first
+  start compiles everything (the case that ended build 19's first start).
+  If build 21's first start is fine, the lock can be tried without (it costs the first start
+  under a second).
 - `third_party/wgpu-hal/src/dx12/after_pipeline.rs` (new): `wgpu::hal::dx12::after_pipeline::set`
   takes a function wgpu-hal runs after each render and compute pipeline, on the thread that
   made it.
@@ -448,7 +456,7 @@ section: the repository rename broke the cache). Build 10 is the same code with 
   workspace member, so `-p` takes no features for it), use a scratch crate outside the repo:
   depend on `wgpu` (`dx12`, `std`, `parking_lot`, `wgsl`, `naga-ir`), `winit` and `log`,
   `[patch.crates-io]` `wgpu-hal`, `naga` and `winit` to `horizon/third_party/…`, copy
-  `horizon/Cargo.lock`, and pull the file in with `#[path = "…"] mod …;` (build 20 did this for
+  `horizon/Cargo.lock`, and pull the file in with `#[path = "…"] mod …;` (build 21 did this for
   `early_frame.rs`).
 - `xbox/uwp-host` is written in rustfmt's `use_small_heuristics=Max` style (no config file):
   `rustfmt --edition 2024 --config skip_children=true,use_small_heuristics=Max <file>`.

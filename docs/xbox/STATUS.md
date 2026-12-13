@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-13 (build 19's console test: DXC works, the six cores come at 2.3 s and the world renderer is ready at 6 s, but the first start ended by itself; build 20 gives each thread its own DXC compiler and keeps the window answering. Earlier: build 17's cores come only once the window shows, build 18 adds DXC built from its open-source code, the Xbox Store looked into).
+Last updated: 2026-12-13 (build 19's console test: DXC works, the six cores come at 2.3 s and the world renderer is ready at 6 s, but the first start ended by itself; build 21 gives each thread its own DXC compiler and keeps the window answering. Earlier: build 17's cores come only once the window shows, build 18 adds DXC built from its open-source code, the Xbox Store looked into).
 
 ## Where things stand
 
@@ -154,7 +154,7 @@ a few times, quit cleanly: `event loop exiting`). The user sent no notes.
   `startedCleanly`, set at the handoff). The first start's comes from build 17's second start,
   quit at the title at 10 s, before its handoff (its world renderer took 14 s); the second's from
   the first start.
-- **Two causes fit; build 20 removes both** (NEXT-SESSION.md, "Build 20"):
+- **Two causes fit; build 21 removes both** (NEXT-SESSION.md, "Build 21"):
   1. wgpu-hal 30 shared one DXC compiler between threads. DXC's wiki ("Using dxc.exe and
      dxcompiler.dll") says objects made by `DxcCreateInstance` aren't thread-safe and should be
      used on the thread that made them. The first start's only stretch of compiles on several
@@ -271,7 +271,8 @@ compiles on an Intel laptop GPU). The user asked for a way that holds nobody lia
   instance with the bundled DLL. The DLL is not a game file, so ground rule 2 doesn't cover it.
 - **On the console (build 19, "Console test 11"):** the driver takes its shaders, and builds the
   terrain vertex shaders from DXIL in a fraction of the time. wgpu-hal shared one compiler
-  between threads, against DXC's own rule; build 20 gives each thread its own.
+  between threads, against DXC's own rule; build 21 gives each thread its own, and on UWP lets
+  one compile run at a time.
 
 ## The Xbox Store (the user's goal, 2026-12-13)
 

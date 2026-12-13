@@ -32,6 +32,10 @@ pub(super) struct CompilerDynamicDxc {
     /// Build 19's first start on the console ended, with no crash report, soon after its only
     /// stretch of compiles on several threads at once.
     compilers: Mutex<Vec<(ThreadId, Dxc::IDxcCompiler3)>>,
+    /// Unofficial Xbox port: held for each compile on UWP, so one runs at a time there. The
+    /// console can't be debugged, and a start that compiles everything is the one that ended;
+    /// what a shader's compile waits is paid once, as the disk cache keeps the result.
+    one_at_a_time: Mutex<()>,
     /// The disk cache's name for this compiler, with its version.
     cache_name: String,
     // Has to be held onto for the lifetime of the device otherwise shaders will fail to compile.
@@ -74,6 +78,7 @@ impl CompilerContainer {
         Ok(Self::DynamicDxc(CompilerDynamicDxc {
             max_shader_model: wgt::DxcShaderModel::from_dxc_version(major, minor),
             compilers: Mutex::new(vec![(std::thread::current().id(), compiler)]),
+            one_at_a_time: Mutex::new(()),
             // Unofficial Xbox port: the version too, so another DXC compiles afresh.
             cache_name: format!("dxc {major}.{minor}"),
             dxc,
@@ -145,15 +150,19 @@ impl CompilerContainer {
                 full_stage,
                 fxc,
             ),
-            CompilerContainer::DynamicDxc(dxc) => compile_dxc(
-                device,
-                source,
-                source_name,
-                raw_ep,
-                stage_bit,
-                full_stage,
-                &dxc.compiler()?,
-            ),
+            CompilerContainer::DynamicDxc(dxc) => {
+                let compiler = dxc.compiler()?;
+                let _one_at_a_time = cfg!(target_vendor = "uwp").then(|| dxc.one_at_a_time.lock());
+                compile_dxc(
+                    device,
+                    source,
+                    source_name,
+                    raw_ep,
+                    stage_bit,
+                    full_stage,
+                    &compiler,
+                )
+            }
             CompilerContainer::StaticDxc(CompilerStaticDxc { compiler, .. }) => compile_dxc(
                 device,
                 source,
@@ -168,8 +177,7 @@ impl CompilerContainer {
 }
 
 impl CompilerDynamicDxc {
-    /// This thread's compiler, made the first time the thread compiles. Compiles on different
-    /// threads go on at once, each with its own.
+    /// This thread's compiler, made the first time the thread compiles.
     fn compiler(&self) -> Result<Dxc::IDxcCompiler3, crate::DeviceError> {
         let thread = std::thread::current().id();
         if let Some((_, compiler)) = self.compilers.lock().iter().find(|(t, _)| *t == thread) {
