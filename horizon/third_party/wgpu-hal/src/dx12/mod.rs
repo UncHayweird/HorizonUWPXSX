@@ -1771,7 +1771,13 @@ impl crate::Surface for Surface {
             wgt::Dx12UseFrameLatencyWaitableObject::None
             | wgt::Dx12UseFrameLatencyWaitableObject::DontWait => {}
             wgt::Dx12UseFrameLatencyWaitableObject::Wait => {
-                unsafe { sc.wait(timeout) }?;
+                // Unofficial Xbox port: a wait that timed out gives no image, as the caller's
+                // timeout asks. Going on to draw and present would wait inside `Present` for
+                // as long as the system shows none of the window's frames (a hidden UWP
+                // window: for good), on the thread that handles the window's messages.
+                if !unsafe { sc.wait(timeout) }? {
+                    return Err(crate::SurfaceError::Timeout);
+                }
             }
         }
 

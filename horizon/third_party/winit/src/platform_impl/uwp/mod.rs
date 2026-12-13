@@ -170,6 +170,22 @@ pub(crate) fn pump_window() -> Option<bool> {
     window.Visible().ok()
 }
 
+/// The system said the CoreWindow is hidden (`VisibilityChanged`), as of the handler itself, not
+/// of the loop's next round. False until it says so: the window starts hidden and the app draws
+/// its first frames to show it.
+pub(crate) static WINDOW_HIDDEN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// `winit::platform::windows::window_hidden`.
+pub(crate) fn window_hidden() -> bool {
+    WINDOW_HIDDEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `winit::platform::windows::stage`.
+pub(crate) fn stage(name: &'static str) {
+    diagnostics::stage(name);
+}
+
 pub(crate) fn scancode_to_physicalkey(scancode: u32) -> PhysicalKey {
     keyboard::scancode_to_physicalkey(scancode)
 }

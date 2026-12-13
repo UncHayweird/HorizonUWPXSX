@@ -61,3 +61,19 @@ pub fn set_controller_as_keys(on: bool) {
 pub fn pump_window() -> Option<bool> {
     crate::platform_impl::pump_window()
 }
+
+/// Unofficial Xbox port: whether the system has said the CoreWindow is hidden (another app or the
+/// Home screen covers it). The system stops showing a hidden window's frames, so one that keeps
+/// presenting them ends up waiting inside the swap chain, on the thread the suspend that follows
+/// needs. Known from the moment the window's messages are handled, before the loop hands on
+/// `WindowEvent::Occluded`. False at the start, until the system says otherwise.
+pub fn window_hidden() -> bool {
+    crate::platform_impl::window_hidden()
+}
+
+/// Unofficial Xbox port: names what the CoreWindow's thread is doing inside one of the app's
+/// handlers (`"presenting the frame"`), for the log's note about an event loop that stopped
+/// coming round. The loop names its own steps. Does nothing on another thread.
+pub fn stage(name: &'static str) {
+    crate::platform_impl::stage(name);
+}

@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-13 (build 21's console test: the first start, which compiles every shader with DXC, reaches the world; the six cores come at 1.0 to 1.5 s and the world renderer is ready at 5.3 s on a second start. Earlier: build 19's first start ended by itself and the console started it again; build 17's cores come only once the window shows; build 18 adds DXC built from its open-source code; the Xbox Store looked into).
+Last updated: 2026-12-13 (the suspend test on build 21: leaving the game for another app froze its window's thread, so the console could not suspend it and ended it; build 22 stops drawing while the window is hidden and no longer lets a frame wait inside the swap chain. Earlier: build 21's first start, which compiles every shader with DXC, reaches the world, with the six cores at 1.0 to 1.5 s; build 19's first start ended by itself and the console started it again; build 18 adds DXC built from its open-source code; the Xbox Store looked into).
 
 ## Where things stand
 
@@ -123,6 +123,58 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
+## Console test 13 (build 21, 2026-12-13): leaving the game ends it
+
+The suspend test: in a world, the Xbox button, another app, then back. Two runs:
+`output-previous.txt` and `2026-12-12-7.log` are the run the user left (started 23:32:47);
+`output.txt` and `latest.log` a fresh start at 23:34:35, quit from the title. The user sent no
+notes on what showed, or on how long they stayed away.
+
+- **The run that was left ends without a suspend.** In order: `window focused: false`, `pointer
+  shown as an arrow`, `Saving and pausing game...` (23:34:17; the game pauses half a second after
+  it loses the focus, and pausing saves), `pointer hidden`, `the window hasn't handled its
+  messages for 3 s`, `the event loop hasn't come round for 6 s`. Then nothing: no `window
+  visible: false`, no `suspending:` line, no `resuming`.
+- **The game started from scratch 18 s after the pause** (the banner again in `output.txt`), so
+  the process was gone by then. Microsoft's documentation says Windows ends an app that does not
+  answer its `Suspending` event by the deadline (about 5 s).
+- **What it means:** the window's thread stopped inside one of the game's handlers some time
+  after the pause, before the message that the window was hidden reached the loop. With that
+  thread stuck, the suspend had nobody to answer it. Build 16's first start ended the same way
+  ("Console test 9").
+- **Most likely where** (not proven: the log could not say which call): the frame. The paused
+  game keeps drawing. Once another app covers the window the system shows none of its frames.
+  wgpu waits up to 1 s for the swap chain's frame-latency handle, then (wgpu-hal 30.0.1,
+  `acquire_texture`) ignores that the wait timed out, draws, and calls `Present`, which waits
+  for a display that never takes the frame. `VisibilityChanged` comes too late to be seen.
+- **Both starts are otherwise normal.** The run that was left: six cores at 1.0 s, loading screen
+  after 2913 ms, world renderer ready after 4637 ms, handoff 1582 ms. The fresh start: cores at
+  0.5 s, loading screen 2792 ms, world renderer 4250 ms, handoff 1326 ms.
+- **The world was saved** by the pause, 18 s before the new start.
+
+### Build 22: what changes
+
+- **A frame no longer waits inside the swap chain.** wgpu-hal's `acquire_texture` returns
+  `Timeout` when the frame-latency wait times out (the game already skips such a frame:
+  `NotDrawn::AcquireTimeout`), so `Present` is only called when the system is taking frames.
+- **No frames while the window is hidden.** The UWP backend notes `VisibilityChanged` in the
+  handler itself (`winit::platform::windows::window_hidden`), and the renderer refuses a hidden
+  window's frame as an occluded one (`gfx/uwp_window.rs`). While hidden, the loop asks the
+  CoreWindow each round whether it is visible after all, in case the event never comes.
+- **A suspend the loop can't reach is let go, not missed.** The `Suspending` handler logs at once
+  (`the system is suspending the app: N ms before its deadline; told on …; the loop is in: …`).
+  If the loop has not saved and answered 1.5 s before the deadline (3.5 s at most), another
+  thread completes the deferral: the system then suspends the process as it stands instead of
+  ending it (`suspending: the loop didn't get to it in N ms`).
+- **The log says where a stuck loop is.** Both stall lines end with the step the window's thread
+  is in (`the app's RedrawRequested handler`, `acquiring the frame's swap chain image`,
+  `submitting the frame`, `presenting the frame`, `the loop's wait`, …), and a loop that stays
+  away is reported again every 5 s (`still hasn't come round after N s (in: …)`), 12 times at
+  most. `the app entered the background` and `is leaving the background` are logged too.
+- **Not known until tried:** whether the frame is where it stuck (the new lines will say),
+  whether the DirectX 12 device survives a suspend and resume on the console, and how long the
+  console's suspend deadline is.
+
 ## Console test 12 (build 21, 2026-12-13): the first start goes through
 
 Two starts (`output-previous.txt` and `2026-12-12-7.log` the first after installing, at 22:41;
@@ -162,7 +214,7 @@ no notes.
   cores points at the window. The user chose to look further only if it happens again; a
   multi-agent look into what restarts the game was stopped unfinished. Leads, if it does, are in
   "Console test 11" below.
-- Still open: the suspend test (asked of the user after this test; NEXT-SESSION.md).
+- The suspend test followed: "Console test 13" above.
 
 ## Console test 11 (build 19, 2026-12-13): DXC works; the first start ended by itself
 
@@ -237,7 +289,7 @@ a few times, quit cleanly: `event loop exiting`). The user sent no notes.
   2. The window had shown (the early frame) and then went 4.4 s without handling its messages
      while the renderers built. The system may close a window that stops answering. Earlier
      builds kept the splash screen up through that stretch.
-- Build 21 passed ("Console test 12" above). Still open: the suspend test (NEXT-SESSION.md).
+- Build 21 passed ("Console test 12" above). The suspend test failed ("Console test 13").
 
 ## Console test 10 (build 17, 2026-12-13): the cores come with the window
 

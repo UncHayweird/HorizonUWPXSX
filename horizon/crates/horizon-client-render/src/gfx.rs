@@ -742,6 +742,8 @@ mod screenshot;
 mod terrain_warm;
 // Unofficial Xbox port: a frame before the first renderer's pipelines (`early_frame`).
 mod early_frame;
+// Unofficial Xbox port: a hidden window's frames, and the frame's steps for the log.
+mod uwp_window;
 pub use screenshot::{PendingScreenshot, ScreenshotSave};
 mod screenshot_readback;
 #[doc(hidden)]
@@ -9341,8 +9343,14 @@ impl Renderer {
         let mut fg_made = false;
         let acquired = if fg {
             None
+        } else if uwp_window::hidden() {
+            // Unofficial Xbox port: the system shows none of a hidden window's frames.
+            Some(wgpu::CurrentSurfaceTexture::Occluded)
         } else {
-            self.surface.as_ref().map(|s| s.get_current_texture())
+            uwp_window::stage("acquiring the frame's swap chain image");
+            let acquired = self.surface.as_ref().map(|s| s.get_current_texture());
+            uwp_window::stage("drawing the frame");
+            acquired
         };
         self.last_wait = landed + queued + acquire.elapsed();
         // Inside the acquire's time already.
@@ -14471,9 +14479,11 @@ impl Renderer {
             startup_step(format_args!("submitting the first frame"));
             self.first_frame = FirstFrame::Drawn;
         }
+        uwp_window::stage("submitting the frame");
         let submission = crate::spans::time("submit", || {
             self.queue.submit(copies.into_iter().chain([commands]))
         });
+        uwp_window::stage("after submitting the frame");
         if exporting && export_result.is_ok() {
             export_result = self
                 .frame_export
@@ -14572,7 +14582,9 @@ impl Renderer {
             if first_frame {
                 startup_step(format_args!("presenting the first frame"));
             }
+            uwp_window::stage("presenting the frame");
             self.queue.present(surface_frame);
+            uwp_window::stage("after presenting the frame");
             if self.hdr.is_some()
                 && let Some(marker) = self.hdr_marker.take()
             {

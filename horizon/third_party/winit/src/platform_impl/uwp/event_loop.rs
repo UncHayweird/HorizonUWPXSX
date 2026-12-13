@@ -15,7 +15,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use smol_str::SmolStr;
 use windows::ApplicationModel::Core::CoreApplication;
-use windows::ApplicationModel::{SuspendingDeferral, SuspendingEventArgs};
+use windows::ApplicationModel::{
+    EnteredBackgroundEventArgs, LeavingBackgroundEventArgs, SuspendingDeferral, SuspendingEventArgs,
+};
 use windows::Devices::Input::{MouseDevice, MouseEventArgs};
 use windows::Foundation::{DateTime, EventHandler, TypedEventHandler};
 use windows::Graphics::Display::Core::HdmiDisplayInformation;
@@ -65,10 +67,17 @@ enum Raw {
     Pointer { kind: PointerKind, x: f32, y: f32, buttons: u8, device: i32 },
     Wheel { delta: i32, horizontal: bool },
     MouseMotion { x: i32, y: i32 },
-    /// `left` is the time the system gave before its deadline, as of `at`.
-    Suspending { deferral: SuspendingDeferral, left: Option<Duration>, at: Instant },
+    /// `left` is the time the system gave before its deadline, as of `at`. The deferral waits in
+    /// `Shared::suspend`.
+    Suspending { left: Option<Duration>, at: Instant },
     Resuming,
 }
+
+/// How long before the system's deadline a suspend the loop hasn't reached is let go, and the
+/// bounds on that wait (also the wait when the system names no deadline: the upper one).
+const SUSPEND_MARGIN: Duration = Duration::from_millis(1500);
+const SUSPEND_WAIT: (Duration, Duration) =
+    (Duration::from_millis(500), Duration::from_millis(3500));
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PointerKind {
@@ -119,6 +128,10 @@ pub(crate) struct Shared {
     /// `EventLoopProxy` sent something since the loop last looked.
     user_event_pending: AtomicBool,
     queue: Mutex<VecDeque<Raw>>,
+    /// The deferral of a suspend the app hasn't saved for yet. The loop takes it when it hands
+    /// the suspend to the app; a loop that doesn't get there in time loses it to the suspend's
+    /// own thread, which lets the system go on (`register`).
+    suspend: Mutex<Option<SuspendingDeferral>>,
     /// What reached the loop, for the port's log.
     pub(crate) diagnostics: Arc<Diagnostics>,
 }
@@ -146,6 +159,26 @@ impl Shared {
 
     fn queue_is_empty(&self) -> bool {
         self.queue.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_empty()
+    }
+
+    fn take_suspend(&self) -> Option<SuspendingDeferral> {
+        self.suspend.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take()
+    }
+
+    /// While the window is said to be hidden: asks the CoreWindow itself, and queues the change
+    /// if it is visible after all, so a `VisibilityChanged` that never came can't leave the app
+    /// without frames.
+    fn recheck_hidden(&self) {
+        if !super::WINDOW_HIDDEN.load(Ordering::Relaxed) {
+            return;
+        }
+        if self.core_window().and_then(|window| window.Visible().ok()) == Some(true) {
+            diagnostics::line(format_args!(
+                "the CoreWindow says it is visible, and no event said so"
+            ));
+            super::WINDOW_HIDDEN.store(false, Ordering::Relaxed);
+            self.push(Raw::Visible(true));
+        }
     }
 
     pub(crate) fn on_ui_thread(&self) -> bool {
@@ -221,6 +254,8 @@ struct Registrations {
     accelerator: Option<i64>,
     suspending: Option<i64>,
     resuming: Option<i64>,
+    /// `EnteredBackground` and `LeavingBackground`, which are only logged.
+    background: [Option<i64>; 2],
 }
 
 impl Drop for Registrations {
@@ -242,6 +277,12 @@ impl Drop for Registrations {
         }
         if let Some(token) = self.resuming {
             let _ = CoreApplication::RemoveResuming(token);
+        }
+        if let Some(token) = self.background[0] {
+            let _ = CoreApplication::RemoveEnteredBackground(token);
+        }
+        if let Some(token) = self.background[1] {
+            let _ = CoreApplication::RemoveLeavingBackground(token);
         }
     }
 }
@@ -406,6 +447,7 @@ impl<T: 'static> EventLoop<T> {
             window_created: AtomicBool::new(false),
             user_event_pending: AtomicBool::new(false),
             queue: Mutex::new(VecDeque::new()),
+            suspend: Mutex::new(None),
             diagnostics: Diagnostics::new(),
         });
 
@@ -475,10 +517,14 @@ impl<T: 'static> EventLoop<T> {
                 };
                 shared.diagnostics.beat(focused, visible);
             }
+            diagnostics::stage("the app's NewEvents handler");
             handler(Event::NewEvents(start_cause), target);
             if start_cause == StartCause::Init {
+                diagnostics::stage("the app's first Resumed handler");
                 handler(Event::Resumed, target);
             }
+            diagnostics::stage("the app's handlers for queued events");
+            shared.recheck_hidden();
 
             while let Ok(event) = self.user_events_receiver.try_recv() {
                 handler(Event::UserEvent(event), target);
@@ -498,10 +544,13 @@ impl<T: 'static> EventLoop<T> {
                 && shared.redraw_requested.swap(false, Ordering::AcqRel)
             {
                 shared.diagnostics.event(Kind::Frame, || "RedrawRequested sent".into());
+                diagnostics::stage("the app's RedrawRequested handler");
                 handler(window_event(WindowEvent::RedrawRequested), target);
             }
 
+            diagnostics::stage("the app's AboutToWait handler");
             handler(Event::AboutToWait, target);
+            diagnostics::stage("the loop, between the app's handlers");
             shared.apply_cursor();
 
             if target.p.exiting() {
@@ -763,27 +812,40 @@ impl<T: 'static> EventLoop<T> {
                         target,
                     );
                 },
-                Raw::Suspending { deferral, left, at } => {
+                Raw::Suspending { left, at } => {
+                    // Taken before the app saves, so a long save isn't cut short by the
+                    // suspend's own thread.
+                    let deferral = shared.take_suspend();
                     let left = left.map(|left| left.saturating_sub(at.elapsed()));
-                    match left {
-                        Some(left) => diagnostics::line(format_args!(
+                    match (&deferral, left) {
+                        (None, _) => diagnostics::line(format_args!(
+                            "suspending: reached the loop {} ms late; the system had gone on",
+                            at.elapsed().as_millis()
+                        )),
+                        (Some(_), Some(left)) => diagnostics::line(format_args!(
                             "suspending: {} ms left before the system's deadline",
                             left.as_millis()
                         )),
-                        None => diagnostics::line(format_args!("suspending")),
+                        (Some(_), None) => diagnostics::line(format_args!("suspending")),
                     }
                     // The app saves now; the system suspends the process once this returns.
                     let started = Instant::now();
+                    diagnostics::stage("the app's suspend handler (saving)");
                     handler(Event::Suspended, target);
                     diagnostics::line(format_args!(
                         "suspending: the app took {} ms",
                         started.elapsed().as_millis()
                     ));
-                    let _ = deferral.Complete();
+                    if let Some(deferral) = deferral {
+                        let _ = deferral.Complete();
+                    }
+                    diagnostics::stage("the app's handlers for queued events");
                 },
                 Raw::Resuming => {
                     diagnostics::line(format_args!("resuming"));
+                    diagnostics::stage("the app's resume handler");
                     handler(Event::Resumed, target);
+                    diagnostics::stage("the app's handlers for queued events");
                     shared.state().cursor_dirty = true;
                     shared.redraw_requested.store(true, Ordering::Release);
                 },
@@ -800,6 +862,7 @@ impl<T: 'static> EventLoop<T> {
                 || shared.window_created.load(Ordering::Acquire)
         };
         let dispatcher = &shared.dispatcher;
+        diagnostics::stage("the loop's wait (the window's messages)");
         match control_flow {
             ControlFlow::Poll => {
                 let _ = dispatcher.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
@@ -947,6 +1010,7 @@ fn register(
         accelerator: None,
         suspending: None,
         resuming: None,
+        background: [None; 2],
     };
 
     macro_rules! on_window {
@@ -970,7 +1034,11 @@ fn register(
         args.Size().ok().map(|size| Raw::Resized { width: size.Width, height: size.Height })
     });
     on_window!(VisibilityChanged, RemoveVisibilityChanged, VisibilityChangedEventArgs, |args| {
-        args.Visible().ok().map(Raw::Visible)
+        args.Visible().ok().map(|visible| {
+            // Known to the app's drawing at once (`window_hidden`), not a round of the loop later.
+            super::WINDOW_HIDDEN.store(!visible, Ordering::Relaxed);
+            Raw::Visible(visible)
+        })
     });
     on_window!(Activated, RemoveActivated, WindowActivatedEventArgs, |args| {
         args.WindowActivationState()
@@ -1073,8 +1141,40 @@ fn register(
                     let operation = args.SuspendingOperation()?;
                     let left = operation.Deadline().ok().and_then(time_until);
                     let deferral = operation.GetDeferral()?;
-                    shared.push(Raw::Suspending { deferral, left, at: Instant::now() });
+                    let thread = if shared.on_ui_thread() { "the window's" } else { "another" };
+                    diagnostics::line(format_args!(
+                        "the system is suspending the app: {}; told on {thread} thread; the loop \
+                         is in: {}",
+                        match left {
+                            Some(left) => format!("{} ms before its deadline", left.as_millis()),
+                            None => "no deadline read".to_string(),
+                        },
+                        diagnostics::current_stage()
+                    ));
+                    *shared.suspend.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
+                        Some(deferral);
+                    shared.push(Raw::Suspending { left, at: Instant::now() });
                     shared.wake();
+                    // The loop saves and completes the deferral when it next comes round. If it
+                    // can't (its thread is busy or stuck in the app), the system would end the
+                    // process at the deadline; letting it suspend the process as it stands keeps
+                    // the game, which goes on where it was on resume.
+                    let wait = left
+                        .map_or(SUSPEND_WAIT.1, |left| left.saturating_sub(SUSPEND_MARGIN))
+                        .clamp(SUSPEND_WAIT.0, SUSPEND_WAIT.1);
+                    let shared = shared.clone();
+                    let _ = thread::Builder::new().name("winit-uwp-suspend".into()).spawn(move || {
+                        thread::sleep(wait);
+                        if let Some(deferral) = shared.take_suspend() {
+                            diagnostics::line(format_args!(
+                                "suspending: the loop didn't get to it in {} ms (in: {}); the \
+                                 system goes on without the app's save",
+                                wait.as_millis(),
+                                diagnostics::current_stage()
+                            ));
+                            let _ = deferral.Complete();
+                        }
+                    });
                 }
                 Ok(())
             }),
@@ -1090,6 +1190,26 @@ fn register(
             }),
         )?);
     }
+
+    // Only logged: when the system takes the app off the screen and puts it back, which a
+    // tester's log otherwise shows only as a window that turned hidden.
+    registrations.background[0] = CoreApplication::EnteredBackground(&EventHandler::<
+        EnteredBackgroundEventArgs,
+    >::new(|_, _| {
+        diagnostics::line(format_args!(
+            "the app entered the background (the loop is in: {})",
+            diagnostics::current_stage()
+        ));
+        Ok(())
+    }))
+    .ok();
+    registrations.background[1] = CoreApplication::LeavingBackground(&EventHandler::<
+        LeavingBackgroundEventArgs,
+    >::new(|_, _| {
+        diagnostics::line(format_args!("the app is leaving the background"));
+        Ok(())
+    }))
+    .ok();
 
     Ok(registrations)
 }

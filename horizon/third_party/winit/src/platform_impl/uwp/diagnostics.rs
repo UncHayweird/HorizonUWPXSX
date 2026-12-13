@@ -2,14 +2,16 @@
 //! `LocalState\output.txt`): the first event of each kind, window changes, a summary every five
 //! seconds while events come in, a note when the loop stops coming round (the app busy or stuck
 //! inside one of its handlers), and one when the window goes two seconds without handling its
-//! messages (the loop's waits and `pump_window` handle them).
+//! messages (the loop's waits and `pump_window` handle them). Both name the step the window's
+//! thread is in (`stage`): the loop names its own, and the app may name what it does inside one
+//! of its handlers.
 //!
 //! On a console there is no debugger to hand, so this is how a tester's log shows whether input
 //! reached the game at all.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
-use std::thread;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
 /// How often a summary may be written, and how many at most (an hour of play at one every five
@@ -21,6 +23,27 @@ const STALL: Duration = Duration::from_secs(5);
 /// How long the window may go without handling its messages, outside a wait, before it's
 /// reported.
 const UNANSWERED: Duration = Duration::from_secs(2);
+
+/// How often a loop that stays away is reported again, and how many times at most.
+const STILL_EVERY: Duration = Duration::from_secs(5);
+const MAX_STILL: u32 = 12;
+
+/// What the CoreWindow's thread is doing, and the thread itself (set by `watch`).
+static STAGE: Mutex<&'static str> = Mutex::new("starting");
+static WINDOW_THREAD: OnceLock<ThreadId> = OnceLock::new();
+
+/// Names the step the CoreWindow's thread is in, for the notes about a loop that stopped. From
+/// another thread this does nothing.
+pub(crate) fn stage(name: &'static str) {
+    if WINDOW_THREAD.get().is_some_and(|id| *id == thread::current().id()) {
+        *STAGE.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = name;
+    }
+}
+
+/// The step the CoreWindow's thread was last said to be in.
+pub(crate) fn current_stage() -> &'static str {
+    *STAGE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
 
 /// When the CoreWindow last handled its messages, in ms since `EPOCH`.
 static HANDLED_MS: AtomicU64 = AtomicU64::new(0);
@@ -147,13 +170,15 @@ impl Diagnostics {
     }
 
     /// Starts a thread that reports when the loop stops coming round, and when it comes back, and
-    /// the same for the window's messages.
+    /// the same for the window's messages. Called on the CoreWindow's thread.
     pub(crate) fn watch(self: &Arc<Self>) {
         let this = self.clone();
+        let _ = WINDOW_THREAD.set(thread::current().id());
         handled();
         let _ = thread::Builder::new().name("winit-uwp-watch".into()).spawn(move || {
             let mut stalled_since: Option<u64> = None;
             let mut unanswered_since: Option<u64> = None;
+            let mut still = 0u32;
             while !this.stopped.load(Ordering::Relaxed) {
                 thread::sleep(Duration::from_secs(1));
                 let waiting = this.waiting.load(Ordering::Relaxed);
@@ -165,8 +190,10 @@ impl Diagnostics {
                     (true, None) => {
                         unanswered_since = Some(handled);
                         line(format_args!(
-                            "the window hasn't handled its messages for {:.0} s",
-                            now.saturating_sub(handled) as f32 / 1000.0
+                            "the window hasn't handled its messages for {:.0} s (its thread is \
+                             in: {})",
+                            now.saturating_sub(handled) as f32 / 1000.0,
+                            current_stage()
                         ));
                     },
                     (false, Some(since)) => {
@@ -187,11 +214,26 @@ impl Diagnostics {
                 match (stuck, stalled_since) {
                     (true, None) => {
                         stalled_since = Some(beat);
+                        still = 0;
                         line(format_args!(
                             "the event loop hasn't come round for {:.0} s: the game is busy or \
-                             stuck inside one of its handlers (drawing, most likely)",
-                            (now - beat) as f32 / 1000.0
+                             stuck inside one of its handlers (in: {})",
+                            (now - beat) as f32 / 1000.0,
+                            current_stage()
                         ));
+                    },
+                    (true, Some(since)) => {
+                        // How long it stays away, and whether it moves on meanwhile.
+                        let away = now.saturating_sub(since);
+                        let due = (u64::from(still) + 2) * STILL_EVERY.as_millis() as u64;
+                        if still < MAX_STILL && away >= due {
+                            still += 1;
+                            line(format_args!(
+                                "the event loop still hasn't come round after {:.0} s (in: {})",
+                                away as f32 / 1000.0,
+                                current_stage()
+                            ));
+                        }
                     },
                     (false, Some(since)) => {
                         stalled_since = None;

@@ -1,4 +1,4 @@
-# Handoff to the next session (updated 2026-12-13: build 21 passed its console test: the first start, which compiles every shader with DXC, reaches the world, and nothing closes by itself; the suspend test is asked of the user; launcher designed)
+# Handoff to the next session (updated 2026-12-13: build 21's suspend test failed: leaving the game froze its window's thread and the console ended it; build 22 has the fix and waits for the same test; launcher designed)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
@@ -12,30 +12,44 @@ renderer at 6 s, but its first start, the one that compiled the shaders, ended b
 ("Console test 11").
 Build 21 (a DXC compiler for each thread, one compile at a time, a window that answers every 100
 ms) went through on both starts, with the cores at 1.0 to 1.5 s ("Console test 12").
+Left for another app, build 21 froze and the console ended it ("Console test 13"); build 22
+stops drawing while the window is hidden.
 
-## Start here (the session after build 21's suspend test)
+## Start here (the session after build 22's suspend test)
 
 You get this file plus, most likely, the user's `output.txt`, `output-previous.txt` and
-`latest.log` from build 21 (`horizon-port-21`) after the suspend test. They were asked (after
-"Console test 12"): in a world, press the Xbox button, open another app, wait a minute, go back
-to Sunset, note what shows, quit, send the logs. No new build was needed for it.
+`latest.log` from build 22 (`horizon-port-22`) after the suspend test. They were asked: install
+over the old build, open a world, press the Xbox button, open another app, wait a full minute,
+go back to Sunset, note what shows, quit, send the logs.
 
-0. **Read the suspend test's logs.** What each outcome looks like:
-   - **Suspended and resumed:** `winit (UWP): suspending: N ms left before the system's
-     deadline`, `Horizon: suspending: the world is saved (N ms)`, `winit (UWP): suspending: the
-     app took N ms`, later `winit (UWP): resuming`, and play goes on in the same `output.txt`.
-   - **The window's thread stuck once the game was hidden:** `window focused: false` or `window
-     visible: false`, then `the window hasn't handled its messages for N s` (new in build 21) or
-     `the event loop hasn't come round for 5 s`, and no suspend lines. Build 16's first start
-     ended like this when the user switched away (STATUS.md, "Console test 9"). Find what the
-     loop waits in while hidden (acquiring or presenting a frame, most likely) and stop drawing
-     while the window is not visible.
-   - **Ended while away:** the run the user left is `output-previous.txt`, cut off, and
-     `output.txt` starts again from the banner when they came back. A console may end a
-     suspended game to start another; the world was saved if the suspend lines are there.
-   - Known weak spot: winit completes the `Suspending` deferral only when the loop next comes
-     round (`Raw::Suspending`, `event_loop.rs`), not from `pump_window`. A suspend that arrives
-     while the loop is stuck, or while a renderer builds, misses the system's deadline.
+0. **Read the suspend test's logs** ("Build 22" below has what changed). What each outcome
+   looks like:
+   - **Suspended and resumed (the pass):** `window visible: false`, `the app entered the
+     background`, `the system is suspending the app: N ms before its deadline; told on …`,
+     `suspending: N ms left before the system's deadline`, `Horizon: suspending: the world is
+     saved (N ms)`, `suspending: the app took N ms`; later `resuming`, `the app is leaving the
+     background`, `window visible: true`, and play goes on in the same `output.txt`. Note the
+     deadline and which thread the handler ran on.
+   - **Resumed, but the picture is gone or the game crashes:** the DirectX 12 device may not
+     survive a suspend on the console (console test 7's `The GPU device instance has been
+     suspended` was another cause, but the same error). Look for `DeviceLost`, `Parent device is
+     lost`, or frames refused for good (`NotDrawn`). The fix would be to make the surface, or the
+     renderer, again on `resuming`.
+   - **The loop still stuck:** `the window hasn't handled its messages for N s (its thread is
+     in: …)` and `the event loop hasn't come round … (in: …)` now name the step. `presenting the
+     frame` or `acquiring the frame's swap chain image` means the swap chain still waits while
+     hidden (then look at `Present`'s flags and the present mode); another step is a new lead.
+     With `suspending: the loop didn't get to it in N ms`, the process was suspended as it stood
+     and should go on after `resuming`.
+   - **No `the system is suspending the app` line at all, and a fresh start on return:** the
+     handler never ran, so `Suspending` is delivered on the window's thread and that thread was
+     stuck; the stall lines say where.
+   - **Hidden but never visible again:** `the CoreWindow says it is visible, and no event said
+     so` is the backstop for a lost `VisibilityChanged`. If frames stop for good after a resume
+     without it, read `CoreWindow.Visible` less trustingly.
+   - **Ended while away, after a clean suspend:** `output-previous.txt` ends after `suspending:
+     the app took N ms` and `output.txt` starts from the banner. A console may end a suspended
+     game to start another; the world was saved.
 1. **Build 21's numbers** (the baseline; STATUS.md, "Console test 12"). Second start, warm
    cache: UI bundle 1146 ms, CPU sets 0xe at 1.0 s, resources 2.4 s, loading screen 3083 ms,
    background terrain 398 ms, world renderer 5306 ms, handoff 2145 ms. First start, compiling
@@ -172,6 +186,37 @@ The in-game **Mods** page and its **Browse Mods** (which downloads content mods 
 registry) are behind `horizon-extras`, which ground rule 4 leaves out (it also brings Play with
 Friends, cosmetics, presence and the official server). Turning on only the Mods page would be a
 port change and the user's decision on ground rule 4.
+
+## Build 22 (run 22: build 21 plus a suspend that works when the game is left)
+
+Build 21's suspend test (STATUS.md, "Console test 13"): half a second after the window lost the
+focus the game paused and saved; some time later its window's thread stopped inside a handler,
+before `window visible: false` was logged; no suspend line; a fresh process 18 s after the pause.
+
+- **wgpu-hal** (`dx12/mod.rs`, `acquire_texture`): a frame-latency wait that times out (wgpu-core
+  gives it 1 s) now returns `SurfaceError::Timeout`. Before, the frame went on to `Present`.
+  The game refuses such a frame (`NotDrawn::AcquireTimeout`) and its `idle` tries again, so
+  while frames can't be had the loop comes round about once a second.
+- **winit (UWP)**: `WINDOW_HIDDEN` is set inside the `VisibilityChanged` handler (false at the
+  start, whatever the window says, so start-up draws as before); `Shared::recheck_hidden` asks
+  `CoreWindow.Visible` each round while hidden. The `Suspending` deferral sits in
+  `Shared::suspend`; the loop takes it before the app's `Suspended` handler and completes it
+  after; the `winit-uwp-suspend` thread takes it instead if the loop is late (deadline minus
+  1.5 s, between 0.5 and 3.5 s). A suspend that reaches the loop late still runs the app's
+  handler (a save) and logs `suspending: reached the loop N ms late`.
+- **Renderer** (`gfx/uwp_window.rs`, `gfx.rs`): `hidden()` makes the frame's acquire answer
+  `Occluded` without touching the swap chain; `stage(…)` names acquire, submit and present.
+  The paused game then runs its loop at 60 rounds a second without drawing
+  (`event_loop::redraw_flow`), which is what a minimised desktop window does.
+- **Diagnostics** (`diagnostics.rs`): `stage` (the window's thread only), the stage in both
+  stall lines, `still hasn't come round after N s` every 5 s (12 at most).
+- **Checked here:** UWP-target clippy of winit, the host, wgpu-hal and `gfx/uwp_window.rs`
+  (the scratch crate way, as before); `cargo check -p horizon-client-render` on Linux. The UWP
+  lines in `gfx.rs` itself only compile in CI.
+- **Leads kept:** if a stall's step is not enough, the watch thread could print the stuck
+  thread's stack (`SuspendThread`, `GetThreadContext`, `RtlVirtualUnwind`, looked up at run
+  time as the host's crash filter is; nothing may allocate while the thread is suspended), to
+  be matched against the build's PDB.
 
 ## Build 21 (run 21: build 19 plus DXC made safe for threads and a window that keeps answering)
 
