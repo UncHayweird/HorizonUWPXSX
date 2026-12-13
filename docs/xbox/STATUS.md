@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-13 (build 19's console test: DXC works, the six cores come at 2.3 s and the world renderer is ready at 6 s, but the first start ended by itself; build 21 gives each thread its own DXC compiler and keeps the window answering. Earlier: build 17's cores come only once the window shows, build 18 adds DXC built from its open-source code, the Xbox Store looked into).
+Last updated: 2026-12-13 (build 21's console test: the first start, which compiles every shader with DXC, reaches the world; the six cores come at 1.0 to 1.5 s and the world renderer is ready at 5.3 s on a second start. Earlier: build 19's first start ended by itself and the console started it again; build 17's cores come only once the window shows; build 18 adds DXC built from its open-source code; the Xbox Store looked into).
 
 ## Where things stand
 
@@ -123,6 +123,47 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
+## Console test 12 (build 21, 2026-12-13): the first start goes through
+
+Two starts (`output-previous.txt` and `2026-12-12-7.log` the first after installing, at 22:41;
+`output.txt` and `latest.log` the second, at 22:42). Both reached the title, opened a world and
+quit cleanly (`event loop exiting`). Neither logged `Detected unexpected shutdown`. The user sent
+no notes.
+
+- **The first start, which ended by itself in build 19, goes through.** Its shader cache was cold
+  (`from disk 0`): DXC compiled 98 shaders before the loading screen, 101 by the title and 113 in
+  all, 4.2 s of compiling (build 19's first start: 96 in 2.4 s; the compiles now wait for each
+  other). Nothing closed or reopened.
+- **The window kept answering:** `the window handles its messages every 100 ms while its thread
+  builds pipelines`, and no `the window hasn't handled its messages for N s` line on either
+  start, so no stretch reached 2 s. The loop itself still stays away while the renderers build
+  (`the event loop hasn't come round for 5 s`, then `running again after 5.4 s`, first start
+  only); that is expected.
+- **The six cores come sooner than ever:** `258: 0xe …` at **1.5 s** on the first start and **1.0
+  s** on the second (build 19: 2.3 s; build 17: 7.9 and 9.1 s). The line comes before the tenth
+  pipeline on both starts, so the console handed them over well under a second after the early
+  frame's window turned visible. In build 19 that took over a second, with the window's thread
+  busy; so the handover follows the window handling its messages.
+- **First start** (cold): UI bundle ready after 1563 ms, resources loaded in 2.7 s, **loading
+  screen shown after 5278 ms** (build 19's first: 5683), terrain pipelines in the background 884
+  ms (8 vertex shaders, compiled one at a time with the window thread's), **world renderer ready
+  after 8289 ms**, startup handoff 2909 ms (renderer 2744 ms).
+- **Second start** (warm: 0 compiles, 112 shaders from disk): UI bundle ready after 1146 ms
+  (build 19: 1449), resources loaded in 2.4 s (2.5), first frame at 2.9 s and **loading screen
+  shown after 3083 ms** (4085), terrain pipelines in the background 398 ms (404), **world
+  renderer ready after 5306 ms** (5983), startup handoff 2145 ms (1762; renderer 1989 ms).
+- `Horizon renderer: creating the pipelines` now comes in the same second as the early frame on
+  both starts (build 19: 1 to 2 s later, on the log's whole seconds).
+- `baked far terrain is out of date; baking it again` came on the first start's world opening
+  only, not the second's. Build 19's last session had changed the render distance from 12 to 32,
+  so the bake follows a changed setting, not every opening. Closed.
+- **Which fix did it is not known:** build 21 changed both the DXC use (a compiler per thread,
+  one compile at a time) and the window (answering every 100 ms). The sooner handover of the
+  cores points at the window. The user chose to look further only if it happens again; a
+  multi-agent look into what restarts the game was stopped unfinished. Leads, if it does, are in
+  "Console test 11" below.
+- Still open: the suspend test (asked of the user after this test; NEXT-SESSION.md).
+
 ## Console test 11 (build 19, 2026-12-13): DXC works; the first start ended by itself
 
 Two starts a second apart: `output-previous.txt` and its log `2026-12-12-7.log` the first,
@@ -150,6 +191,38 @@ a few times, quit cleanly: `event loop exiting`). The user sent no notes.
   crash report from the host's exception filter, no panic and no `event loop exiting`. At 2.2 s
   the system had taken 256 and 257 (0xa) but the six stayed 0xa (not the game's), and no later
   change was logged.
+- **The user (asked):** the first start "closed itself then immediately reopened BY ITSELF".
+  They did not start it again: the console did, a second after the first start's last line.
+  Nothing in the client restarts itself here (exit code 75 is a dedicated server's `/restart`;
+  `graphics_tuning` needs `horizon-extras`, which this build leaves out, and its
+  `exit_if_supervisor_is_gone` acts only in a tuning worker; the GPU search's watchdog covers
+  only the device search), and the loop's own ways out (`event_loop.exit()` on an error or a stop
+  request) log `event loop exiting`, which is missing.
+- **Where it ended, more exactly.** On a healthy start the line after `150 pipelines so far` is
+  the world renderer's `Horizon renderer: SraKmd_arden`, in the same second: `finish` (the
+  handoff, `loading_screen.rs`) releases the title renderer's surface and atlas and calls
+  `build_renderer`. The first start never logged it. The four background threads had logged the
+  end of their DXC compiles in that same second, 30 pipelines earlier (109 ms of driver time).
+  Other threads keep running for a moment after one thread's fatal error, so the end may have
+  begun on one of those four.
+- **The console treated that start differently 4 s before it ended:** the cores' flags are polled
+  every 500 ms for a minute, so "the six stayed 0xa" covers about eight polls. On the second
+  start both changes came in one poll, at 2.3 s, while the window's thread was just as busy
+  (no messages handled from 1.2 to 4.0 s). That was before any thread but the window's had
+  compiled a shader.
+- **Leads if a start ever ends this way again** (none followed up; build 21 has not shown it):
+  - Log, in the host, the activation's kind and `PreviousExecutionState` (`CoreApplicationView.
+    Activated`, which `Initialize` could subscribe to), and `CoreApplication`'s `Suspending`,
+    `Resuming`, `EnteredBackground`, `LeavingBackground` and `Exiting` when their handlers run,
+    with the thread and the time since the start. The restarted run would then say how the
+    system saw the first one end.
+  - Stamp the time into a small file a few times a second and print, at the next start, how long
+    the last run lived and whether it ended cleanly.
+  - Ask the user whether Device Portal lists a crash dump for the app: a fail-fast (heap damage,
+    `abort` in DXC's own C runtime, a stack overflow) leaves one; the system closing the app
+    does not. None of those reach `SetUnhandledExceptionFilter`.
+  - winit completes the `Suspending` deferral only when the loop next comes round. A suspend
+    that arrives while a renderer builds would miss the system's deadline.
 - Both starts logged `Detected unexpected shutdown during last game startup` (vanilla's
   `startedCleanly`, set at the handoff). The first start's comes from build 17's second start,
   quit at the title at 10 s, before its handoff (its world renderer took 14 s); the second's from
@@ -164,8 +237,7 @@ a few times, quit cleanly: `event loop exiting`). The user sent no notes.
   2. The window had shown (the early frame) and then went 4.4 s without handling its messages
      while the renderers built. The system may close a window that stops answering. Earlier
      builds kept the splash screen up through that stretch.
-- Still open: the suspend test (NEXT-SESSION.md); `baked far terrain is out of date` on each world
-  opening.
+- Build 21 passed ("Console test 12" above). Still open: the suspend test (NEXT-SESSION.md).
 
 ## Console test 10 (build 17, 2026-12-13): the cores come with the window
 

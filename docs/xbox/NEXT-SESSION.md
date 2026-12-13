@@ -1,4 +1,4 @@
-# Handoff to the next session (updated 2026-12-13: build 19 tested: DXC works and the world renderer is ready at 6 s, but its first start ended by itself; build 21 (a DXC compiler per thread, a window that keeps answering) under test; launcher designed)
+# Handoff to the next session (updated 2026-12-13: build 21 passed its console test: the first start, which compiles every shader with DXC, reaches the world, and nothing closes by itself; the suspend test is asked of the user; launcher designed)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
@@ -10,52 +10,56 @@ gives the game its six cores only once its window shows, about 8 s in ("Console 
 Build 19 (DXC, and a frame as soon as the surface exists) got the cores at 2.3 s and the world
 renderer at 6 s, but its first start, the one that compiled the shaders, ended by itself
 ("Console test 11").
+Build 21 (a DXC compiler for each thread, one compile at a time, a window that answers every 100
+ms) went through on both starts, with the cores at 1.0 to 1.5 s ("Console test 12").
 
-## Start here (the session after build 21's console test)
+## Start here (the session after build 21's suspend test)
 
-You get this file plus the user's `output.txt`, `output-previous.txt` and `latest.log` (maybe an
-older `*.log.gz` too) from build 21 (`horizon-port-21`). The build number is at the top of
-`output.txt`. Build 19's results are in STATUS.md, "Console test 11".
+You get this file plus, most likely, the user's `output.txt`, `output-previous.txt` and
+`latest.log` from build 21 (`horizon-port-21`) after the suspend test. They were asked (after
+"Console test 12"): in a world, press the Xbox button, open another app, wait a minute, go back
+to Sunset, note what shows, quit, send the logs. No new build was needed for it.
 
-0. **Did build 21's first start reach the world?** It compiles every shader again (the disk
-   cache's key now holds DXC's version), the case that ended build 19's first start
-   ("Build 21" below).
-   - `dx12: N pipelines so far; … compile N in N ms …`: the first start compiles about 250.
-   - After the early frame: `Horizon renderer: the window handles its messages every 100 ms
-     while its thread builds pipelines`.
-   - `winit (UWP): the window hasn't handled its messages for N s`, then `… again after N s`:
-     each pair is a stretch over 2 s where the window's thread did something else. Read the
-     lines between them to find what, and let the window answer there too
-     (`early_frame::answer_window`).
-   - A second start that logs `Detected unexpected shutdown during last game startup` means the
-     start before it ended before its handoff (or the user quit before the title finished).
-   - If a start ends by itself again: the last lines; whether a `the window hasn't handled its
-     messages` line was open; the host's `The game crashed:` line, if any. To tell the two
-     causes apart, have the user upload `environment.txt` with `HORIZON_EARLY_FRAME=0` (no early
-     frame and no answering, as in build 18), then `WGPU_DX12_COMPILER=fxc` (no DXC). Clear the
-     shader cache between tries so DXC compiles again: delete
-     `LocalState\home\cache\dx12-shaders.bin` in Device Portal's file explorer.
-1. **The user's answer** (asked after build 19): did build 19's first start close by itself,
-   back to Dev Home, and did they start it again at once?
-2. **Build 19's numbers** (the baseline; STATUS.md, "Console test 11"), second start with a warm
-   cache: UI bundle 1449 ms, CPU sets 0xe at 2.3 s, resources 2.5 s, loading screen 4085 ms,
-   background terrain 404 ms, world renderer 5983 ms, handoff 1762 ms. Build 21's second start
-   should match them; its first start adds the compiles (build 19's first: 96 compiles, 2.4 s).
-3. **Still open:** build 16's first start ended when the user switched to another app (not a
-   freeze), with no suspend lines. Ask the user to try once: in a world, press the Xbox button,
-   open another app, wait a minute, come back. Then look for `winit (UWP): suspending: N ms
-   left` and `Horizon: suspending: the world is saved (N ms)`.
-4. **If the game doesn't start or the start-up misbehaves:** the user can upload
+0. **Read the suspend test's logs.** What each outcome looks like:
+   - **Suspended and resumed:** `winit (UWP): suspending: N ms left before the system's
+     deadline`, `Horizon: suspending: the world is saved (N ms)`, `winit (UWP): suspending: the
+     app took N ms`, later `winit (UWP): resuming`, and play goes on in the same `output.txt`.
+   - **The window's thread stuck once the game was hidden:** `window focused: false` or `window
+     visible: false`, then `the window hasn't handled its messages for N s` (new in build 21) or
+     `the event loop hasn't come round for 5 s`, and no suspend lines. Build 16's first start
+     ended like this when the user switched away (STATUS.md, "Console test 9"). Find what the
+     loop waits in while hidden (acquiring or presenting a frame, most likely) and stop drawing
+     while the window is not visible.
+   - **Ended while away:** the run the user left is `output-previous.txt`, cut off, and
+     `output.txt` starts again from the banner when they came back. A console may end a
+     suspended game to start another; the world was saved if the suspend lines are there.
+   - Known weak spot: winit completes the `Suspending` deferral only when the loop next comes
+     round (`Raw::Suspending`, `event_loop.rs`), not from `pump_window`. A suspend that arrives
+     while the loop is stuck, or while a renderer builds, misses the system's deadline.
+1. **Build 21's numbers** (the baseline; STATUS.md, "Console test 12"). Second start, warm
+   cache: UI bundle 1146 ms, CPU sets 0xe at 1.0 s, resources 2.4 s, loading screen 3083 ms,
+   background terrain 398 ms, world renderer 5306 ms, handoff 2145 ms. First start, compiling
+   113 shaders: CPU sets at 1.5 s, loading screen 5278 ms, world renderer 8289 ms.
+2. **If a start ever ends by itself again** (build 19's first start did, and the console started
+   the game again by itself; build 21 has not): STATUS.md, "Console test 11", has what is known
+   and the leads. To tell the two candidate causes apart, have the user upload `environment.txt`
+   with `HORIZON_EARLY_FRAME=0` (no early frame and no answering, as in build 18), then
+   `WGPU_DX12_COMPILER=fxc` (no DXC). Clear the shader cache between tries so DXC compiles again:
+   delete `LocalState\home\cache\dx12-shaders.bin` in Device Portal's file explorer. The user's
+   decision (2026-12-13): look further only if it happens again.
+3. **If the game doesn't start or the start-up misbehaves:** the user can upload
    `environment.txt` to LocalState: `HORIZON_TERRAIN_LATER=0` (terrain pipelines first again) or
    `HORIZON_WORKER_THREADS=8` (the old pool size), `HORIZON_EARLY_FRAME=0` (no early frame, no
    answering), `WGPU_DX12_COMPILER=fxc` (no DXC). The host logs each line it sets.
-5. **The Xbox Store** (STATUS.md, "The Xbox Store"): not possible with this UWP build; it needs
+4. **The Xbox Store** (STATUS.md, "The Xbox Store"): not possible with this UWP build; it needs
    Mojang/Microsoft's permission, ID@Xbox and a GDK port. Nothing to do unless the user gets
    permission.
-6. **Then, in order:** small fixes (1 to 2 s between the early frame and `creating the
-   pipelines`; `baked far terrain is out of date` on each world opening) → the launcher page and
-   mods → online sign-in (once Mojang approves) → Series S and Xbox One.
-7. **User to-dos still open on GitHub:**
+5. **Then, in order:** the launcher page and mods → online sign-in (once Mojang approves) →
+   Series S and Xbox One. The two small fixes listed here before are closed: `creating the
+   pipelines` now follows the early frame at once, and the far terrain is baked again only after
+   a setting changes (STATUS.md, "Console test 12"). Optional: try DXC without the one-at-a-time
+   lock ("Build 21" below); it costs a first start under a second, so there is little to gain.
+6. **User to-dos still open on GitHub:**
    - Set the repo description to `Sunset: an unofficial, personal UWP game port.`
    - Delete the branch `claude/fervent-goldberg-057seu`.
 
@@ -185,8 +189,8 @@ there is no build 20.
   the wait too. Other targets compile on several threads at once, as before. The disk cache's
   name for it is now `dxc <major>.<minor>`, so a new DXC compiles afresh, and build 21's first
   start compiles everything (the case that ended build 19's first start).
-  If build 21's first start is fine, the lock can be tried without (it costs the first start
-  under a second).
+  Build 21's first start was fine (STATUS.md, "Console test 12"), so the lock can be tried
+  without; it costs the first start under a second, and nothing after it.
 - `third_party/wgpu-hal/src/dx12/after_pipeline.rs` (new): `wgpu::hal::dx12::after_pipeline::set`
   takes a function wgpu-hal runs after each render and compute pipeline, on the thread that
   made it.
@@ -474,9 +478,13 @@ section: the repository rename broke the cache). Build 10 is the same code with 
 - Memory limit 5 GiB as a Game. At start CPU sets 256 and 257 are free (0x0) and 258 to 263 are
   set aside (0xa: allocated, real time). Once the window shows, 258 to 263 become the game's (0xe)
   and the system takes 256 and 257 (0xa) (build 17, at 7.9 and 9.1 s; build 19 with its early
-  frame, at 2.3 s). Until then the game runs on 256 and 257, shared with the system. Phase 0's
+  frame, at 2.3 s; build 21, whose window also answers every 100 ms while the renderers build,
+  at 1.0 and 1.5 s). Until then the game runs on 256 and 257, shared with the system. Phase 0's
   spike drew at once and saw them as its own. Build 19's first start saw 256 and 257 taken at
-  2.2 s while the six stayed 0xa until it ended.
+  2.2 s while the six stayed 0xa until it ended, 4 s later, and the console started the game
+  again by itself (the user saw it); build 21's starts have not shown that.
+- A first start with a cold shader cache compiles 113 shaders with DXC, 4.2 s one at a time
+  (build 21); later starts read them from `home\cache\dx12-shaders.bin`.
 - Controller works through gilrs (Windows.Gaming.Input). Keyboard works. **Mouse: no events at
   all**, even with the arrow cursor set; Microsoft says a UWP app can't enable hardware mouse
   support itself (parked for good).
