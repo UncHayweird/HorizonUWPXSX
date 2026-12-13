@@ -79,6 +79,49 @@ const SUSPEND_MARGIN: Duration = Duration::from_millis(1500);
 const SUSPEND_WAIT: (Duration, Duration) =
     (Duration::from_millis(500), Duration::from_millis(3500));
 
+thread_local! {
+    /// While the loop waits in `ProcessEvents`: the app's `Suspended` handler, for a `Suspending`
+    /// event the dispatcher raises inside that wait. Build 22 showed the console raises it on the
+    /// window's thread from inside `ProcessEvents`, which doesn't return while the suspend's
+    /// deferral is outstanding, so the loop could never hand the queued suspend to the app. The
+    /// app is in none of its handlers during the wait, so calling this one there is safe.
+    static SAVE_IN_WAIT: Cell<Option<*mut (dyn FnMut() + 'static)>> = const { Cell::new(None) };
+}
+
+/// Sets `SAVE_IN_WAIT` for the life of a wait, and clears it however the wait ends.
+struct SaveInWait;
+
+impl SaveInWait {
+    fn set(save: &mut dyn FnMut()) -> Self {
+        let save: *mut (dyn FnMut() + '_) = save;
+        // SAFETY: only the lifetime is erased. The guard clears the pointer before `save`'s
+        // borrow ends, and only this thread can read it.
+        let save: *mut (dyn FnMut() + 'static) = unsafe { std::mem::transmute(save) };
+        SAVE_IN_WAIT.with(|cell| cell.set(Some(save)));
+        SaveInWait
+    }
+}
+
+impl Drop for SaveInWait {
+    fn drop(&mut self) {
+        SAVE_IN_WAIT.with(|cell| cell.set(None));
+    }
+}
+
+/// Runs the app's `Suspended` handler now if the loop is waiting on this thread; false if it
+/// isn't (another thread, or inside one of the app's handlers, as during `pump_window`).
+fn save_in_wait() -> bool {
+    let Some(save) = SAVE_IN_WAIT.with(|cell| cell.take()) else { return false };
+    let previous = diagnostics::current_stage();
+    diagnostics::stage("the app's suspend handler (saving, inside the system's event)");
+    // SAFETY: set by `SaveInWait` for the wait this runs inside, on this thread; taken out of the
+    // cell while it runs, so it can't be entered twice.
+    unsafe { (*save)() };
+    SAVE_IN_WAIT.with(|cell| cell.set(Some(save)));
+    diagnostics::stage(previous);
+    true
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum PointerKind {
     Moved,
@@ -557,7 +600,12 @@ impl<T: 'static> EventLoop<T> {
                 break 'main;
             }
 
-            start_cause = self.wait(&shared, target.p.control_flow());
+            let control_flow = target.p.control_flow();
+            let mut save = || handler(Event::Suspended, target);
+            start_cause = {
+                let _save = SaveInWait::set(&mut save);
+                self.wait(&shared, control_flow)
+            };
             if target.p.exiting() {
                 break 'main;
             }
@@ -1140,7 +1188,6 @@ fn register(
                 if let Some(args) = args.as_ref() {
                     let operation = args.SuspendingOperation()?;
                     let left = operation.Deadline().ok().and_then(time_until);
-                    let deferral = operation.GetDeferral()?;
                     let thread = if shared.on_ui_thread() { "the window's" } else { "another" };
                     diagnostics::line(format_args!(
                         "the system is suspending the app: {}; told on {thread} thread; the loop \
@@ -1151,6 +1198,17 @@ fn register(
                         },
                         diagnostics::current_stage()
                     ));
+                    // Raised inside the loop's wait: the app saves here, and the system suspends
+                    // the process once this returns (still inside `ProcessEvents`).
+                    let started = Instant::now();
+                    if save_in_wait() {
+                        diagnostics::line(format_args!(
+                            "suspending: saved inside the system's event; the app took {} ms",
+                            started.elapsed().as_millis()
+                        ));
+                        return Ok(());
+                    }
+                    let deferral = operation.GetDeferral()?;
                     *shared.suspend.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
                         Some(deferral);
                     shared.push(Raw::Suspending { left, at: Instant::now() });

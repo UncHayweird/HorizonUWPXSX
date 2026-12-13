@@ -1,4 +1,4 @@
-# Handoff to the next session (updated 2026-12-13: build 21's suspend test failed: leaving the game froze its window's thread and the console ended it; build 22 has the fix and waits for the same test; launcher designed)
+# Handoff to the next session (updated 2026-12-13: build 22 showed the suspend arrives inside the window's message wait and deadlocks with the loop; build 23 saves inside the system's event and waits for the suspend test, going to Home only; launcher designed)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
@@ -15,19 +15,21 @@ ms) went through on both starts, with the cores at 1.0 to 1.5 s ("Console test 1
 Left for another app, build 21 froze and the console ended it ("Console test 13"); build 22
 stops drawing while the window is hidden.
 
-## Start here (the session after build 22's suspend test)
+## Start here (the session after build 23's suspend test)
 
 You get this file plus, most likely, the user's `output.txt`, `output-previous.txt` and
-`latest.log` from build 22 (`horizon-port-22`) after the suspend test. They were asked: install
-over the old build, open a world, press the Xbox button, open another app, wait a full minute,
-go back to Sunset, note what shows, quit, send the logs.
+`latest.log` from build 23 (`horizon-port-23`) after the suspend test. They were asked: install
+over the old build, open a world, press the Xbox button, go to Home only (no other game or app),
+wait a full minute, go back to Sunset, note what shows, quit, send the logs. Build 22's result is
+STATUS.md, "Console test 14": the suspend comes on the window's thread inside the loop's
+`ProcessEvents`; build 23 saves right there.
 
 0. **Read the suspend test's logs** ("Build 22" below has what changed). What each outcome
    looks like:
-   - **Suspended and resumed (the pass):** `window visible: false`, `the app entered the
-     background`, `the system is suspending the app: N ms before its deadline; told on …`,
-     `suspending: N ms left before the system's deadline`, `Horizon: suspending: the world is
-     saved (N ms)`, `suspending: the app took N ms`; later `resuming`, `the app is leaving the
+   - **Suspended and resumed (the pass):** `the system is suspending the app: N ms before its
+     deadline; told on the window's thread; the loop is in: the loop's wait …`, `Horizon:
+     suspending: the world is saved (N ms)`, `suspending: saved inside the system's event; the
+     app took N ms`; later `the process was frozen for N s`, `resuming`, `the app is leaving the
      background`, `window visible: true`, and play goes on in the same `output.txt`. Note the
      deadline and which thread the handler ran on.
    - **Resumed, but the picture is gone or the game crashes:** the DirectX 12 device may not
@@ -186,6 +188,17 @@ The in-game **Mods** page and its **Browse Mods** (which downloads content mods 
 registry) are behind `horizon-extras`, which ground rule 4 leaves out (it also brings Play with
 Friends, cosmetics, presence and the official server). Turning on only the Mods page would be a
 port change and the user's decision on ground rule 4.
+
+## Build 23 (run 23: build 22 plus the save inside the system's suspend event)
+
+STATUS.md, "Console test 14" and "Build 23". `event_loop.rs`: `SaveInWait` lends the app's
+`Suspended` handler to the wait through a thread-local raw pointer (lifetime erased, cleared by
+the guard's `Drop`); the `Suspending` callback calls `save_in_wait()` first and takes a deferral
+only when that returns false. `diagnostics.rs`: `FROZEN` (4 s). If a resumed game shows a black
+or frozen picture, the device or swap chain may need making again on `resuming`.
+If the console still ends the game while it is suspended at Home, ask the user how much time
+passed, and consider `IDXGIDevice3::Trim` on suspend (Microsoft asks it of DirectX apps) to
+leave the console more memory.
 
 ## Build 22 (run 22: build 21 plus a suspend that works when the game is left)
 

@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-13 (the suspend test on build 21: leaving the game for another app froze its window's thread, so the console could not suspend it and ended it; build 22 stops drawing while the window is hidden and no longer lets a frame wait inside the swap chain. Earlier: build 21's first start, which compiles every shader with DXC, reaches the world, with the six cores at 1.0 to 1.5 s; build 19's first start ended by itself and the console started it again; build 18 adds DXC built from its open-source code; the Xbox Store looked into).
+Last updated: 2026-12-13 (build 22's suspend test: the console raises the suspend inside the window's message wait, which doesn't return until the suspend is answered, so the game could only be suspended without its save, and was then ended while away; build 23 saves inside the system's event. Earlier: build 21 froze when left; build 21's first start reaches the world with the six cores at 1.0 to 1.5 s; build 18 adds DXC built from its open-source code; the Xbox Store looked into).
 
 ## Where things stand
 
@@ -122,6 +122,49 @@ through Device Portal's REST API instead.
 - **Package identity** `UnofficialHorizonXboxPort.Spike`, display name "Horizon port spike
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
+
+## Console test 14 (build 22, 2026-12-13): the suspend arrives inside the wait
+
+The suspend test again. `output-previous.txt` is the run that was left; `output.txt` and
+`latest.log` a fresh start (15:40), played and quit. The user: "it restarted, saw the horizon
+boot screen". The app they opened isn't known.
+
+- **Nothing froze this time.** The window turned hidden, no frame waited, and the loop sat in its
+  wait. Build 22's new lines say exactly what happened, in order:
+  - `CPU sets 21.1 s after the window was activated: … 258: 0xa … 263: 0xa`: the six cores were
+    taken back when the guide opened, before the focus went.
+  - `window focused: false`, then `Saving and pausing game...` (pausing saves the world).
+  - `the system is suspending the app: 4171 ms before its deadline; told on the window's thread;
+    the loop is in: the loop's wait (the window's messages)`.
+  - `the app entered the background`.
+  - `the window hasn't handled its messages for 3 s (its thread is in: the loop's wait …)`.
+  - `suspending: the loop didn't get to it in 2671 ms …; the system goes on without the app's
+    save`, then nothing.
+- **What it means:** the console raises `Suspending` on the window's thread, from inside the
+  loop's `ProcessEvents`, and `ProcessEvents` doesn't return while the suspend's deferral is
+  outstanding. The loop waited to hand the suspend to the game, and the suspend waited for the
+  loop: a deadlock that build 22's fallback broke at 2.7 s. The process was then suspended (the
+  log stops there, as a frozen process's does).
+- **Then it was ended while suspended**, and returning started it from scratch. Why isn't in the
+  log (a suspended process writes nothing). A console keeps one game in memory, so opening another
+  game ends the suspended one; opening Home or a small app shouldn't. Build 23's test goes to Home
+  only, to tell these apart.
+- The deadline: 4.2 s from when the handler ran.
+- The fresh start: cores at 1.0 s, loading screen 3210 ms, world renderer 4614 ms, handoff
+  1281 ms; 300 frames per 5 s (60 fps) while played.
+
+### Build 23: what changes
+
+- **The save runs inside the system's event.** While the loop waits, it lends the app's
+  `Suspended` handler to the `Suspending` callback (a thread-local pointer, set only for the
+  wait). A suspend raised there saves at once, takes no deferral, and returns; the system then
+  suspends the process inside `ProcessEvents`, and the loop goes on from there on resume. The log
+  says `suspending: saved inside the system's event; the app took N ms`. A suspend raised
+  anywhere else (inside one of the app's handlers, where calling the app again would re-enter it)
+  goes the build 22 way: queued, with the fallback thread.
+- **A frozen process is told apart from a stuck loop.** A watch tick that took 4 s or more logs
+  `the process was frozen for N s (suspended, most likely)` and starts its counts afresh, so a
+  resume doesn't read as a stall.
 
 ## Console test 13 (build 21, 2026-12-13): leaving the game ends it
 

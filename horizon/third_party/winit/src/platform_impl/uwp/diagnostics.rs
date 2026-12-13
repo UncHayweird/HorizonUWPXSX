@@ -24,6 +24,8 @@ const STALL: Duration = Duration::from_secs(5);
 /// reported.
 const UNANSWERED: Duration = Duration::from_secs(2);
 
+/// A watch tick this late means the process itself was frozen.
+const FROZEN: Duration = Duration::from_secs(4);
 /// How often a loop that stays away is reported again, and how many times at most.
 const STILL_EVERY: Duration = Duration::from_secs(5);
 const MAX_STILL: u32 = 12;
@@ -179,8 +181,24 @@ impl Diagnostics {
             let mut stalled_since: Option<u64> = None;
             let mut unanswered_since: Option<u64> = None;
             let mut still = 0u32;
+            let mut tick = Instant::now();
             while !this.stopped.load(Ordering::Relaxed) {
                 thread::sleep(Duration::from_secs(1));
+                // A sleep of a second that took much longer: the whole process was frozen (a
+                // suspend). The time away is no thread's fault, so start counting afresh.
+                let slept = tick.elapsed();
+                tick = Instant::now();
+                if slept >= FROZEN {
+                    line(format_args!(
+                        "the process was frozen for {:.0} s (suspended, most likely)",
+                        slept.as_secs_f32()
+                    ));
+                    handled();
+                    this.heartbeat_ms.store(this.now_ms(), Ordering::Relaxed);
+                    stalled_since = None;
+                    unanswered_since = None;
+                    continue;
+                }
                 let waiting = this.waiting.load(Ordering::Relaxed);
                 let handled = HANDLED_MS.load(Ordering::Relaxed);
                 let now = epoch_ms();
