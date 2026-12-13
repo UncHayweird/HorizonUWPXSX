@@ -330,17 +330,22 @@ impl WarmUp {
             .is_some()
     }
 
-    /// Waits until it has finished; how long this call waited.
+    /// Waits until it has finished; how long this call waited. On the window's thread the window
+    /// handles its messages meanwhile, every 100 ms (`early_frame::answer_window`).
     pub(crate) fn wait(&self) -> Duration {
         let asked = Instant::now();
-        let mut took = self.took.lock().unwrap_or_else(PoisonError::into_inner);
-        while took.is_none() {
-            took = self
+        loop {
+            let took = self.took.lock().unwrap_or_else(PoisonError::into_inner);
+            let (took, _) = self
                 .finished
-                .wait(took)
+                .wait_timeout_while(took, Duration::from_millis(100), |took| took.is_none())
                 .unwrap_or_else(PoisonError::into_inner);
+            if took.is_some() {
+                return asked.elapsed();
+            }
+            drop(took);
+            super::early_frame::answer_window();
         }
-        asked.elapsed()
     }
 
     /// Lets go of what it built, once a world renderer has its own.

@@ -2276,6 +2276,7 @@ impl crate::Device for super::Device {
             }
         }
         super::timing::pipeline_made();
+        super::after_pipeline::call();
 
         if let Some(label) = desc.label {
             raw.set_name(label)?;
@@ -2364,6 +2365,7 @@ impl crate::Device for super::Device {
             }
         }
         super::timing::pipeline_made();
+        super::after_pipeline::call();
 
         if let Some(label) = desc.label {
             raw.set_name(label)?;

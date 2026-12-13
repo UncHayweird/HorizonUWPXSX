@@ -1,4 +1,4 @@
-# Handoff to the next session (updated 2026-12-13: build 17 tested: the cores come only once the window shows; builds 18 (DXC built from source) and 19 (an early frame so the window shows at once) under test; launcher designed)
+# Handoff to the next session (updated 2026-12-13: build 19 tested: DXC works and the world renderer is ready at 6 s, but its first start ended by itself; build 20 (a DXC compiler per thread, a window that keeps answering) under test; launcher designed)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
@@ -7,61 +7,54 @@ its second test ran out of memory at render distance 80 ("Phase 3 console test 4
 works and VSync off gives over 140 fps ("Console test 5"). Build 16 brought the loading screen
 from 23 s to 4 s and the world renderer to 13 s ("Console test 9"). Build 17 showed the console
 gives the game its six cores only once its window shows, about 8 s in ("Console test 10").
+Build 19 (DXC, and a frame as soon as the surface exists) got the cores at 2.3 s and the world
+renderer at 6 s, but its first start, the one that compiled the shaders, ended by itself
+("Console test 11").
 
-## Start here (the session after build 18's and 19's console tests)
+## Start here (the session after build 20's console test)
 
-You get this file plus the user's `output.txt`, `output-previous.txt` and `latest.log` from
-build 18 (`horizon-port-18`: build 17 plus `dxcompiler.dll`) and maybe build 19
-(`horizon-port-19`: build 18 plus the early frame). The user was asked to test 18, then install
-19 over it. The build number is at the top of `output.txt`. Build 17's results are in STATUS.md,
-"Console test 10"; its timings are the baseline (item 1).
+You get this file plus the user's `output.txt`, `output-previous.txt` and `latest.log` (maybe an
+older `*.log.gz` too) from build 20 (`horizon-port-20`). The build number is at the top of
+`output.txt`. Build 19's results are in STATUS.md, "Console test 11".
 
-0. **Build 19's early frame** ("Build 19" below):
-   - `Horizon renderer: early frame in the splash screen's colour presented in N ms, before the
-     pipelines`, then `Horizon renderer: the window handled its messages for N ms after the
-     early frame; visible: yes` (or `not yet` after 500 ms).
-   - Then the host's `CPU sets N s after the window was activated: … 258: 0xe …`. Build 17: 7.9
-     and 9.1 s. If it now comes at 1 to 3 s, the early frame worked: compare `UI bundle ready`
-     (build 17: 3.7 s; build 16: 1.4 s), `loading screen shown after` (6.4 s; 4.0 s),
-     `resources loaded in` (9.0 s), `terrain pipelines built in the background` (7.9 s) and
-     `world renderer ready after` (14.2 s).
-   - If `visible: not yet` and the CPU sets still change only after the first real frame,
-     the console waits for something else (the event loop proper, or a later frame): then try
-     returning from `resumed` before building the pipelines, so the loop runs.
-   - The user sees the splash screen give way to its plain colour for a few seconds before the
-     loading screen. If they mind, draw the splash image in the early frame.
-   - Off switch if it misbehaves: `HORIZON_EARLY_FRAME=0` in `environment.txt`.
-1. **Build 17's numbers** (the baseline for 18 and 19; STATUS.md, "Console test 10"): loading
-   screen 6.4 s, UI bundle 3.7 s, resources 9.0 s with 5 workers, background terrain 7.9 s,
-   world renderer 14.2 s, handoff 2.5 s; CPU sets turned 0xe at 7.9 s. The controller works on
-   the title (`passed on as ArrowDown`); watch for double presses after the handoff.
-   Suspend, if the user did that step: `winit (UWP): suspending: N ms left` and
-   `Horizon: suspending: the world is saved (N ms)`.
-2. **Still open:** build 16's first start ended when the user switched to another app (not a
+0. **Did build 20's first start reach the world?** It compiles every shader again (the disk
+   cache's key now holds DXC's version), the case that ended build 19's first start
+   ("Build 20" below).
+   - `dx12: N pipelines so far; … compile N in N ms …`: the first start compiles about 250.
+   - After the early frame: `Horizon renderer: the window handles its messages every 100 ms
+     while its thread builds pipelines`.
+   - `winit (UWP): the window hasn't handled its messages for N s`, then `… again after N s`:
+     each pair is a stretch over 2 s where the window's thread did something else. Read the
+     lines between them to find what, and let the window answer there too
+     (`early_frame::answer_window`).
+   - A second start that logs `Detected unexpected shutdown during last game startup` means the
+     start before it ended before its handoff (or the user quit before the title finished).
+   - If a start ends by itself again: the last lines; whether a `the window hasn't handled its
+     messages` line was open; the host's `The game crashed:` line, if any. To tell the two
+     causes apart, have the user upload `environment.txt` with `HORIZON_EARLY_FRAME=0` (no early
+     frame and no answering, as in build 18), then `WGPU_DX12_COMPILER=fxc` (no DXC). Clear the
+     shader cache between tries so DXC compiles again: delete
+     `LocalState\home\cache\dx12-shaders.bin` in Device Portal's file explorer.
+1. **The user's answer** (asked after build 19): did build 19's first start close by itself,
+   back to Dev Home, and did they start it again at once?
+2. **Build 19's numbers** (the baseline; STATUS.md, "Console test 11"), second start with a warm
+   cache: UI bundle 1449 ms, CPU sets 0xe at 2.3 s, resources 2.5 s, loading screen 4085 ms,
+   background terrain 404 ms, world renderer 5983 ms, handoff 1762 ms. Build 20's second start
+   should match them; its first start adds the compiles (build 19's first: 96 compiles, 2.4 s).
+3. **Still open:** build 16's first start ended when the user switched to another app (not a
    freeze), with no suspend lines. Ask the user to try once: in a world, press the Xbox button,
-   open another app, wait a minute, come back. Then look for the suspend lines.
-3. **If the game doesn't start or the start-up misbehaves:** the user can upload
+   open another app, wait a minute, come back. Then look for `winit (UWP): suspending: N ms
+   left` and `Horizon: suspending: the world is saved (N ms)`.
+4. **If the game doesn't start or the start-up misbehaves:** the user can upload
    `environment.txt` to LocalState: `HORIZON_TERRAIN_LATER=0` (terrain pipelines first again) or
-   `HORIZON_WORKER_THREADS=8` (the old pool size), `HORIZON_EARLY_FRAME=0` (no early frame),
-   `WGPU_DX12_COMPILER=fxc` (no DXC). The host logs each line it sets.
-4. **Build 18's logs (DXC)** ("Build 18" below):
-   - `Horizon renderer: DirectX 12 compiles shaders with DXC (…dxcompiler.dll) on this
-     IntegratedGpu`. If it says `DXC from … didn't load (…)` instead, the reason is in the line
-     (the loader, or the adapter hidden on a DXC instance). Then the game ran on FXC as before.
-   - The first start recompiles every shader: the disk cache's key holds the compiler. Compare
-     the **second** start's `terrain pipelines built in the background: 8 vertex shaders in N ms`
-     (FXC in build 16: 6.7 s), `world renderer ready after N ms` (12.9 s) and the handoff with
-     build 17's, then the frame rate in a world.
-   - Shader errors (`naga`/`DXC` compile failures, a pipeline missing) or a crash in
-     `dxcompiler.dll`: have the user upload `environment.txt` with `WGPU_DX12_COMPILER=fxc`, and
-     look at the failing shader.
-   - If DXC is slower on this driver, keep the DLL out of the package (drop `-Extra` in
-     `xbox-horizon.yml`) or set the default in the host to `fxc`.
+   `HORIZON_WORKER_THREADS=8` (the old pool size), `HORIZON_EARLY_FRAME=0` (no early frame, no
+   answering), `WGPU_DX12_COMPILER=fxc` (no DXC). The host logs each line it sets.
 5. **The Xbox Store** (STATUS.md, "The Xbox Store"): not possible with this UWP build; it needs
    Mojang/Microsoft's permission, ID@Xbox and a GDK port. Nothing to do unless the user gets
    permission.
-6. **Then, in order:** small fixes → the launcher page and mods → online sign-in (once Mojang
-   approves) → Series S and Xbox One.
+6. **Then, in order:** small fixes (1 to 2 s between the early frame and `creating the
+   pipelines`; `baked far terrain is out of date` on each world opening) → the launcher page and
+   mods → online sign-in (once Mojang approves) → Series S and Xbox One.
 7. **User to-dos still open on GitHub:**
    - Set the repo description to `Sunset: an unofficial, personal UWP game port.`
    - Delete the branch `claude/fervent-goldberg-057seu`.
@@ -175,6 +168,37 @@ The in-game **Mods** page and its **Browse Mods** (which downloads content mods 
 registry) are behind `horizon-extras`, which ground rule 4 leaves out (it also brings Play with
 Friends, cosmetics, presence and the official server). Turning on only the Mods page would be a
 port change and the user's decision on ground rule 4.
+
+## Build 20 (run 20: build 19 plus a DXC compiler per thread and a window that keeps answering)
+
+- `third_party/wgpu-hal/src/dx12/shader_compilation.rs`: `CompilerDynamicDxc` keeps a compiler
+  for each thread that compiles (made with `DxcCreateInstance` the first time the thread
+  compiles) instead of sharing one. DXC's wiki ("Using dxc.exe and dxcompiler.dll", Threading):
+  objects made by `DxcCreateInstance` aren't thread-safe; use them on the thread that made them.
+  Compiles on different threads still run at once. The disk cache's name for it is now
+  `dxc <major>.<minor>`, so a new DXC compiles afresh, and build 20's first start compiles
+  everything (the case that ended build 19's first start).
+- `third_party/wgpu-hal/src/dx12/after_pipeline.rs` (new): `wgpu::hal::dx12::after_pipeline::set`
+  takes a function wgpu-hal runs after each render and compute pipeline, on the thread that
+  made it.
+- `crates/horizon-client-render/src/gfx/early_frame.rs`: after the early frame shows the window,
+  `answer_window` is that function. On the window's thread it runs `pump_window` at most every
+  100 ms; elsewhere it does nothing. `terrain_warm.rs`'s `WarmUp::wait` wakes every 100 ms to
+  call it. `HORIZON_EARLY_FRAME=0` turns it off with the early frame.
+- `third_party/winit/src/platform_impl/uwp/diagnostics.rs`: the loop's `ProcessEvents` and
+  `pump_window` note when the window last handled its messages; the watch thread logs `the
+  window hasn't handled its messages for N s` past 2 s (not while the loop waits), and `the
+  window handled its messages again after N s`.
+- The host already had a crash report (`report_crashes`, an unhandled-exception filter); build
+  19's first start ended without one.
+- Checked here: wgpu-hal (`dx12`) and `early_frame.rs` built alone for the UWP target with clippy
+  (a scratch crate that depends on the patched wgpu, wgpu-hal and winit), winit's and the host's
+  clippy for the UWP target, `rustfmt`, the renderer crate's library under clippy on Linux (no
+  warnings in the changed files) and its colour test.
+- Found on the way: `cargo clippy -p horizon-client-render --tests` doesn't compile
+  (`fixtures/standard_pack_gpu_entities.rs` calls `Renderer::new` without the `terrain` argument
+  build 16 added). The game's build doesn't use it. Not fixed here; the user has a task card
+  for it.
 
 ## Build 19 (run 19: build 18 plus an early frame)
 
@@ -420,6 +444,12 @@ section: the repository rename broke the cache). Build 10 is the same code with 
   `RUSTC_BOOTSTRAP=1 cargo +1.99.1 check -p <crate> --target x86_64-uwp-windows-msvc
   -Zbuild-std=std,panic_unwind` works only for pure-Rust crates (C build scripts need MSVC).
   `cargo check -p horizon-client` on Linux needs `--no-default-features` (no ALSA headers).
+  The renderer crate pulls in mimalloc (C), so for UWP-only code in it, or in wgpu-hal (not a
+  workspace member, so `-p` takes no features for it), use a scratch crate outside the repo:
+  depend on `wgpu` (`dx12`, `std`, `parking_lot`, `wgsl`, `naga-ir`), `winit` and `log`,
+  `[patch.crates-io]` `wgpu-hal`, `naga` and `winit` to `horizon/third_party/…`, copy
+  `horizon/Cargo.lock`, and pull the file in with `#[path = "…"] mod …;` (build 20 did this for
+  `early_frame.rs`).
 - `xbox/uwp-host` is written in rustfmt's `use_small_heuristics=Max` style (no config file):
   `rustfmt --edition 2024 --config skip_children=true,use_small_heuristics=Max <file>`.
   Horizon's own files use the default style.
@@ -427,15 +457,17 @@ section: the repository rename broke the cache). Build 10 is the same code with 
 ## Console facts (Series X, measured)
 
 - GPU "SraKmd_arden" reported as IntegratedGpu; DirectX 12; HDR10; 1920x1080; 60 fps with Fifo.
-- Shaders: FXC up to build 17 (no `dxcompiler.dll` on the console); build 18 packs a DXC built
-  from source. The driver spends 2 to 2.6 s on each
-  terrain vertex shader, keeps compiled vertex shaders for the process, and builds pipelines
-  started at once only partly in parallel (builds 15 and 16). DXC: only a copy CI builds from
-  the open-source code (STATUS.md, "DXC without Microsoft's indemnity"); no `dxil.dll` needed.
+- Shaders: FXC up to build 17 (no `dxcompiler.dll` on the console); from build 18 a DXC built
+  from source (STATUS.md, "DXC without Microsoft's indemnity"; no `dxil.dll` needed), working
+  since build 19. From FXC's DXBC the driver spent 2 to 2.6 s on each terrain vertex shader;
+  from DXIL the 8 take 0.4 s together (build 19). It keeps compiled vertex shaders for the
+  process, and builds pipelines started at once only partly in parallel (builds 15 and 16).
 - Memory limit 5 GiB as a Game. At start CPU sets 256 and 257 are free (0x0) and 258 to 263 are
   set aside (0xa: allocated, real time). Once the window shows, 258 to 263 become the game's (0xe)
-  and the system takes 256 and 257 (0xa) (build 17, at 7.9 and 9.1 s). Until then the game runs
-  on 256 and 257, shared with the system. Phase 0's spike drew at once and saw them as its own.
+  and the system takes 256 and 257 (0xa) (build 17, at 7.9 and 9.1 s; build 19 with its early
+  frame, at 2.3 s). Until then the game runs on 256 and 257, shared with the system. Phase 0's
+  spike drew at once and saw them as its own. Build 19's first start saw 256 and 257 taken at
+  2.2 s while the six stayed 0xa until it ended.
 - Controller works through gilrs (Windows.Gaming.Input). Keyboard works. **Mouse: no events at
   all**, even with the arrow cursor set; Microsoft says a UWP app can't enable hardware mouse
   support itself (parked for good).

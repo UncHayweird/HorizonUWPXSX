@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-13 (build 16's console test: the loading screen at 4 s and the world renderer at 13 s; build 17 gives the pools the Xbox's six cores and the startup menu the controller; build 18 adds DXC built from its open-source code; build 17's test shows the cores come only once the window shows, so build 19 shows it at once; the Xbox Store looked into).
+Last updated: 2026-12-13 (build 19's console test: DXC works, the six cores come at 2.3 s and the world renderer is ready at 6 s, but the first start ended by itself; build 20 gives each thread its own DXC compiler and keeps the window answering. Earlier: build 17's cores come only once the window shows, build 18 adds DXC built from its open-source code, the Xbox Store looked into).
 
 ## Where things stand
 
@@ -123,6 +123,50 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
+## Console test 11 (build 19, 2026-12-13): DXC works; the first start ended by itself
+
+Two starts a second apart: `output-previous.txt` and its log `2026-12-12-7.log` the first,
+`output.txt` and `latest.log` the second (a world played, the render distance set to 32, paused
+a few times, quit cleanly: `event loop exiting`). The user sent no notes.
+
+- **DXC works on the console.** `DirectX 12 compiles shaders with DXC (…\dxcompiler.dll) on this
+  IntegratedGpu`, and the driver took the shaders the self-built DLL signed. The device now
+  offers `SUBGROUP` too.
+- **DXIL costs the driver far less than DXBC:** the 8 terrain vertex shaders built in the
+  background in **404 ms** from the disk cache (FXC's: 6731 ms in build 16, 7882 ms in build 17).
+- **The early frame works:** presented 1 ms after the surface was configured; the window handled
+  its messages for 11 and 14 ms and showed (`visible: yes`). On the second start the six cores
+  were the game's **at 2.3 s** (`258: 0xe …`; build 17: 7.9 and 9.1 s).
+- **Second start** (warm shader cache; 3 shaders compiled): UI bundle ready after 1449 ms (build
+  17: 3.7 s), resources loaded in 2.5 s (9.0 s), **loading screen shown after 4085 ms** (6378),
+  **world renderer ready after 5983 ms** (14233), startup handoff 1762 ms (2.5 s). 1 to 2 s
+  passed between the early frame and `creating the pipelines` (the log's times are whole
+  seconds); what the renderer waits for there is not looked into yet.
+- **First start** (DXC compiled 96 shaders, 2.4 s in all): loading screen shown after 5683 ms.
+  The window's thread built the first renderer from 0.3 to 5.6 s, handling the window's messages
+  once, at 1.2 s (the early frame's). Then it built the title's renderer from 5.7 s, while the
+  four background threads compiled the 8 terrain vertex shaders with DXC (704 ms). The log stops
+  about a second later, at `rebuilt on the same device (55 …)` and `150 pipelines`. There was no
+  crash report from the host's exception filter, no panic and no `event loop exiting`. At 2.2 s
+  the system had taken 256 and 257 (0xa) but the six stayed 0xa (not the game's), and no later
+  change was logged.
+- Both starts logged `Detected unexpected shutdown during last game startup` (vanilla's
+  `startedCleanly`, set at the handoff). The first start's comes from build 17's second start,
+  quit at the title at 10 s, before its handoff (its world renderer took 14 s); the second's from
+  the first start.
+- **Two causes fit; build 20 removes both** (NEXT-SESSION.md, "Build 20"):
+  1. wgpu-hal 30 shared one DXC compiler between threads. DXC's wiki ("Using dxc.exe and
+     dxcompiler.dll") says objects made by `DxcCreateInstance` aren't thread-safe and should be
+     used on the thread that made them. The first start's only stretch of compiles on several
+     threads came just before it ended; the second start compiled 3 shaders, after the
+     background threads had finished. Damaged heap memory usually ends a Windows process at
+     once, without the exception filter, which fits the missing crash report.
+  2. The window had shown (the early frame) and then went 4.4 s without handling its messages
+     while the renderers built. The system may close a window that stops answering. Earlier
+     builds kept the splash screen up through that stretch.
+- Still open: the suspend test (NEXT-SESSION.md); `baked far terrain is out of date` on each world
+  opening.
+
 ## Console test 10 (build 17, 2026-12-13): the cores come with the window
 
 Two starts (`output-previous.txt` the first after installing, with a world played and quit;
@@ -225,6 +269,9 @@ compiles on an Intel laptop GPU). The user asked for a way that holds nobody lia
   commit, SHA-256, off switch) beside `horizon-client.exe`; the README credits it. No change to
   Horizon's code: the console reports an integrated GPU, so `open_backend` asks for a DXC
   instance with the bundled DLL. The DLL is not a game file, so ground rule 2 doesn't cover it.
+- **On the console (build 19, "Console test 11"):** the driver takes its shaders, and builds the
+  terrain vertex shaders from DXIL in a fraction of the time. wgpu-hal shared one compiler
+  between threads, against DXC's own rule; build 20 gives each thread its own.
 
 ## The Xbox Store (the user's goal, 2026-12-13)
 

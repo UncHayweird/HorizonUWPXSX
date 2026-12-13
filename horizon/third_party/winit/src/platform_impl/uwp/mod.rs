@@ -166,6 +166,7 @@ pub(crate) fn pump_window() -> Option<bool> {
 
     let window = CoreWindow::GetForCurrentThread().ok()?;
     window.Dispatcher().ok()?.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent).ok()?;
+    diagnostics::handled();
     window.Visible().ok()
 }
 

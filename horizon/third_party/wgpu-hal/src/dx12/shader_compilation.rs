@@ -1,6 +1,8 @@
 use alloc::{string::String, vec::Vec};
 use core::ffi::CStr;
-use std::path::PathBuf;
+use std::{path::PathBuf, thread::ThreadId};
+
+use parking_lot::Mutex;
 
 use crate::auxil::dxgi::result::HResult;
 use thiserror::Error;
@@ -22,10 +24,19 @@ pub(super) struct CompilerFxc {
 
 pub(super) struct CompilerDynamicDxc {
     max_shader_model: wgt::DxcShaderModel,
-    compiler: Dxc::IDxcCompiler3,
+    /// Unofficial Xbox port: a compiler for each thread that has compiled. DXC's wiki ("Using
+    /// dxc.exe and dxcompiler.dll", Threading): "objects created by DxcCreateInstance aren't
+    /// thread-safe. Compiler objects should be created and then used on the same thread." This
+    /// once shared one compiler between threads, and Horizon compiles on several at once (the
+    /// loading screen's terrain shaders on threads of their own, beside the window's thread).
+    /// Build 19's first start on the console ended, with no crash report, soon after its only
+    /// stretch of compiles on several threads at once.
+    compilers: Mutex<Vec<(ThreadId, Dxc::IDxcCompiler3)>>,
+    /// The disk cache's name for this compiler, with its version.
+    cache_name: String,
     // Has to be held onto for the lifetime of the device otherwise shaders will fail to compile.
     // Only needed when using dynamic linking.
-    _dxc: DxcLib,
+    dxc: DxcLib,
 }
 
 pub(super) struct CompilerStaticDxc {
@@ -62,8 +73,10 @@ impl CompilerContainer {
 
         Ok(Self::DynamicDxc(CompilerDynamicDxc {
             max_shader_model: wgt::DxcShaderModel::from_dxc_version(major, minor),
-            compiler,
-            _dxc: dxc,
+            compilers: Mutex::new(vec![(std::thread::current().id(), compiler)]),
+            // Unofficial Xbox port: the version too, so another DXC compiles afresh.
+            cache_name: format!("dxc {major}.{minor}"),
+            dxc,
         }))
     }
 
@@ -105,10 +118,10 @@ impl CompilerContainer {
     }
 
     /// Which compiler made a shader, for [`super::disk_cache`]'s keys.
-    pub(super) fn cache_name(&self) -> &'static str {
+    pub(super) fn cache_name(&self) -> &str {
         match self {
             CompilerContainer::Fxc(_) => "fxc",
-            CompilerContainer::DynamicDxc(_) => "dxc",
+            CompilerContainer::DynamicDxc(dxc) => &dxc.cache_name,
             CompilerContainer::StaticDxc(_) => "static-dxc",
         }
     }
@@ -132,8 +145,16 @@ impl CompilerContainer {
                 full_stage,
                 fxc,
             ),
-            CompilerContainer::DynamicDxc(CompilerDynamicDxc { compiler, .. })
-            | CompilerContainer::StaticDxc(CompilerStaticDxc { compiler, .. }) => compile_dxc(
+            CompilerContainer::DynamicDxc(dxc) => compile_dxc(
+                device,
+                source,
+                source_name,
+                raw_ep,
+                stage_bit,
+                full_stage,
+                &dxc.compiler()?,
+            ),
+            CompilerContainer::StaticDxc(CompilerStaticDxc { compiler, .. }) => compile_dxc(
                 device,
                 source,
                 source_name,
@@ -143,6 +164,20 @@ impl CompilerContainer {
                 compiler,
             ),
         }
+    }
+}
+
+impl CompilerDynamicDxc {
+    /// This thread's compiler, made the first time the thread compiles. Compiles on different
+    /// threads go on at once, each with its own.
+    fn compiler(&self) -> Result<Dxc::IDxcCompiler3, crate::DeviceError> {
+        let thread = std::thread::current().id();
+        if let Some((_, compiler)) = self.compilers.lock().iter().find(|(t, _)| *t == thread) {
+            return Ok(compiler.clone());
+        }
+        let compiler = self.dxc.create_instance::<Dxc::IDxcCompiler3>()?;
+        self.compilers.lock().push((thread, compiler.clone()));
+        Ok(compiler)
     }
 }
 

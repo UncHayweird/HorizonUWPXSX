@@ -803,16 +803,19 @@ impl<T: 'static> EventLoop<T> {
         match control_flow {
             ControlFlow::Poll => {
                 let _ = dispatcher.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
+                diagnostics::handled();
                 StartCause::Poll
             },
             ControlFlow::Wait => {
                 let start = Instant::now();
                 let _ = dispatcher.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
+                diagnostics::handled();
                 // `ProcessOneAndAllPending` blocks until something arrives: input, a window
                 // change, or a callback `EventLoopProxy` or another thread queued to wake us.
                 if !ready(shared) && !self.has_user_events() {
                     shared.diagnostics.set_waiting(true);
                     let _ = dispatcher.ProcessEvents(CoreProcessEventsOption::ProcessOneAndAllPending);
+                    diagnostics::handled();
                     shared.diagnostics.set_waiting(false);
                 }
                 StartCause::WaitCancelled { start, requested_resume: None }
@@ -822,6 +825,7 @@ impl<T: 'static> EventLoop<T> {
                 shared.diagnostics.set_waiting(true);
                 let cause = loop {
                     let _ = dispatcher.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
+                    diagnostics::handled();
                     if ready(shared) || self.has_user_events() {
                         break StartCause::WaitCancelled {
                             start,

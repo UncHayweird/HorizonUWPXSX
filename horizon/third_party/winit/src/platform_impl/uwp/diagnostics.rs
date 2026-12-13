@@ -1,13 +1,14 @@
 //! What reached the event loop, written to stderr for the port's log (the UWP host sends stderr to
 //! `LocalState\output.txt`): the first event of each kind, window changes, a summary every five
-//! seconds while events come in, and a note when the loop stops coming round (the app busy or
-//! stuck inside one of its handlers).
+//! seconds while events come in, a note when the loop stops coming round (the app busy or stuck
+//! inside one of its handlers), and one when the window goes two seconds without handling its
+//! messages (the loop's waits and `pump_window` handle them).
 //!
 //! On a console there is no debugger to hand, so this is how a tester's log shows whether input
 //! reached the game at all.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,6 +18,23 @@ const SUMMARY_EVERY: Duration = Duration::from_secs(5);
 const MAX_SUMMARIES: u32 = 120;
 /// How long the loop may go without coming round, outside a wait, before it's reported.
 const STALL: Duration = Duration::from_secs(5);
+/// How long the window may go without handling its messages, outside a wait, before it's
+/// reported.
+const UNANSWERED: Duration = Duration::from_secs(2);
+
+/// When the CoreWindow last handled its messages, in ms since `EPOCH`.
+static HANDLED_MS: AtomicU64 = AtomicU64::new(0);
+static EPOCH: OnceLock<Instant> = OnceLock::new();
+
+fn epoch_ms() -> u64 {
+    EPOCH.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// Notes that the CoreWindow has just handled its messages: after the loop's `ProcessEvents` and
+/// `pump_window`'s.
+pub(crate) fn handled() {
+    HANDLED_MS.store(epoch_ms(), Ordering::Relaxed);
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
@@ -128,13 +146,40 @@ impl Diagnostics {
         self.stopped.store(true, Ordering::Relaxed);
     }
 
-    /// Starts a thread that reports when the loop stops coming round, and when it comes back.
+    /// Starts a thread that reports when the loop stops coming round, and when it comes back, and
+    /// the same for the window's messages.
     pub(crate) fn watch(self: &Arc<Self>) {
         let this = self.clone();
+        handled();
         let _ = thread::Builder::new().name("winit-uwp-watch".into()).spawn(move || {
             let mut stalled_since: Option<u64> = None;
+            let mut unanswered_since: Option<u64> = None;
             while !this.stopped.load(Ordering::Relaxed) {
                 thread::sleep(Duration::from_secs(1));
+                let waiting = this.waiting.load(Ordering::Relaxed);
+                let handled = HANDLED_MS.load(Ordering::Relaxed);
+                let now = epoch_ms();
+                let unanswered =
+                    !waiting && now.saturating_sub(handled) >= UNANSWERED.as_millis() as u64;
+                match (unanswered, unanswered_since) {
+                    (true, None) => {
+                        unanswered_since = Some(handled);
+                        line(format_args!(
+                            "the window hasn't handled its messages for {:.0} s",
+                            now.saturating_sub(handled) as f32 / 1000.0
+                        ));
+                    },
+                    (false, Some(since)) => {
+                        unanswered_since = None;
+                        // A wait handles the messages as they come.
+                        let again = if waiting { now } else { handled };
+                        line(format_args!(
+                            "the window handled its messages again after {:.1} s",
+                            again.saturating_sub(since) as f32 / 1000.0
+                        ));
+                    },
+                    _ => {},
+                }
                 let beat = this.heartbeat_ms.load(Ordering::Relaxed);
                 let now = this.now_ms();
                 let stuck = !this.waiting.load(Ordering::Relaxed)

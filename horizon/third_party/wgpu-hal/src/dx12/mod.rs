@@ -78,6 +78,7 @@ Otherwise, we pass a range corresponding only to the current bind group.
 )]
 
 mod adapter;
+pub mod after_pipeline;
 mod command;
 mod conv;
 mod dcomp;

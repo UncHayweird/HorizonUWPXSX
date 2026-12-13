@@ -10,8 +10,21 @@
 //! whole build. So the first renderer presents a plain frame before its pipelines, then lets the
 //! window handle its messages (`winit::platform::windows::pump_window`) until it shows, for up to
 //! half a second.
-//! `HORIZON_EARLY_FRAME=0` (in LocalState's `environment.txt`) turns this off. Elsewhere nothing
+//!
+//! Once it shows, the window goes on handling its messages while the game is busy on its thread
+//! ([`answer_window`]): after each pipeline, at most every 100 ms, and while the world renderer
+//! waits for the terrain's. Build 19's renderers kept the window's thread for up to 4.4 s at a
+//! time, and its first start ended soon after, with no crash report (console test 11).
+//!
+//! `HORIZON_EARLY_FRAME=0` (in LocalState's `environment.txt`) turns both off. Elsewhere nothing
 //! changes.
+#[cfg(target_vendor = "uwp")]
+use std::{
+    cell::Cell,
+    sync::OnceLock,
+    thread::{self, ThreadId},
+    time::Duration,
+};
 use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::Instant,
@@ -106,7 +119,10 @@ pub(super) fn present(
     );
     log::logger().flush();
     #[cfg(target_vendor = "uwp")]
-    show_window();
+    {
+        show_window();
+        keep_answering();
+    }
 }
 
 /// The longest the window's messages are handled for, waiting for it to show; the game's other
@@ -135,6 +151,50 @@ fn show_window() {
             None => "unknown (no CoreWindow on this thread)",
         }
     );
+}
+
+/// How often the window handles its messages while the game is busy on its thread.
+#[cfg(target_vendor = "uwp")]
+const ANSWER_EVERY: Duration = Duration::from_millis(100);
+
+/// The window's thread, once the early frame has shown the window.
+#[cfg(target_vendor = "uwp")]
+static WINDOW_THREAD: OnceLock<ThreadId> = OnceLock::new();
+
+/// From now on, lets the window handle its messages after each pipeline made on this thread.
+#[cfg(target_vendor = "uwp")]
+fn keep_answering() {
+    if WINDOW_THREAD.set(thread::current().id()).is_ok() {
+        wgpu::hal::dx12::after_pipeline::set(answer_window);
+        log::info!(
+            "Horizon renderer: the window handles its messages every {} ms while its thread builds pipelines",
+            ANSWER_EVERY.as_millis()
+        );
+    }
+}
+
+/// Lets the window handle its messages, if this is the window's thread, the early frame showed the
+/// window and `ANSWER_EVERY` has passed since this last did; otherwise does nothing. Cheap enough
+/// to call after each pipeline.
+pub(super) fn answer_window() {
+    #[cfg(target_vendor = "uwp")]
+    {
+        thread_local! {
+            static LAST: Cell<Option<Instant>> = const { Cell::new(None) };
+        }
+        if WINDOW_THREAD.get() != Some(&thread::current().id()) {
+            return;
+        }
+        let now = Instant::now();
+        if LAST
+            .get()
+            .is_some_and(|last| now.duration_since(last) < ANSWER_EVERY)
+        {
+            return;
+        }
+        LAST.set(Some(now));
+        let _ = winit::platform::windows::pump_window();
+    }
 }
 
 #[cfg(test)]
