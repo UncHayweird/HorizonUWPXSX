@@ -4,6 +4,8 @@
 //! numbers as Win32's VK_ codes) and the key's scan code (PC set 1; extended keys carry the 0xE0
 //! prefix, written here as 0xE0xx).
 
+use std::sync::atomic::AtomicBool;
+
 use smol_str::SmolStr;
 
 use crate::keyboard::{Key, KeyCode, KeyLocation, NamedKey, NativeKey, NativeKeyCode, PhysicalKey};
@@ -172,9 +174,29 @@ pub(crate) fn scancode(raw: u32, extended: bool) -> u32 {
 }
 
 /// Virtual keys that a gamepad or remote sends for UI navigation (VK_NAVIGATION_*, VK_GAMEPAD_*).
-/// The game reads the controller itself (Windows.Gaming.Input), so these aren't keyboard input.
+/// The game reads the controller itself (Windows.Gaming.Input), so these aren't keyboard input,
+/// unless [`CONTROLLER_AS_KEYS`] is on.
 pub(crate) fn is_navigation_key(vk: i32) -> bool {
     (136..=143).contains(&vk) || (195..=218).contains(&vk)
+}
+
+/// Whether the controller's navigation keys reach the app as keyboard keys
+/// ([`controller_key`]); `winit::platform::windows::set_controller_as_keys`.
+pub(crate) static CONTROLLER_AS_KEYS: AtomicBool = AtomicBool::new(false);
+
+/// The keyboard key a controller's key stands for while [`CONTROLLER_AS_KEYS`] is on: A is
+/// Enter, B is Escape, the D-pad and the left stick are the arrow keys (VK_GAMEPAD_*). The
+/// system repeats the stick's and the D-pad's keys while they are held.
+pub(crate) fn controller_key(vk: i32) -> Option<(KeyCode, NamedKey)> {
+    Some(match vk {
+        195 => (KeyCode::Enter, NamedKey::Enter),
+        196 => (KeyCode::Escape, NamedKey::Escape),
+        203 | 211 => (KeyCode::ArrowUp, NamedKey::ArrowUp),
+        204 | 212 => (KeyCode::ArrowDown, NamedKey::ArrowDown),
+        205 | 214 => (KeyCode::ArrowLeft, NamedKey::ArrowLeft),
+        206 | 213 => (KeyCode::ArrowRight, NamedKey::ArrowRight),
+        _ => return None,
+    })
 }
 
 /// The logical key for keys that don't type text, and where the key is.

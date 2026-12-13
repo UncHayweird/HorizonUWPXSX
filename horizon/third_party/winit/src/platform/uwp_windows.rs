@@ -44,3 +44,11 @@ impl<T> EventLoopBuilderExtWindows for EventLoopBuilder<T> {
         self
     }
 }
+
+/// Unofficial Xbox port: whether the controller's A and B buttons, D-pad and left stick, which the
+/// CoreWindow also reports as keys, reach the app as Enter, Escape and the arrow keys. Off at
+/// first: the game reads controllers through Windows.Gaming.Input. A screen shown before it does
+/// turns this on, and back off when the game takes the controllers.
+pub fn set_controller_as_keys(on: bool) {
+    crate::platform_impl::set_controller_as_keys(on);
+}

@@ -143,6 +143,10 @@ impl Loading {
             horizon_threads::system_menu::suppress(hwnd);
         }
         drop(window_step);
+        // Unofficial Xbox port: the controller moves and presses the startup menu's focus, as
+        // the arrow keys, Enter and Escape, until the game reads it itself from the handoff.
+        #[cfg(target_vendor = "uwp")]
+        winit::platform::windows::set_controller_as_keys(true);
         // The renderer takes seconds to build and winit's window sits white
         // until the first frame presents, so paint the boot screen on it and
         // keep repainting it as the console's lines arrive; the wgpu frames
@@ -346,6 +350,9 @@ impl Loading {
         mut loaded: Loaded,
     ) -> Result<Option<Box<dyn GameApp<'static>>>> {
         let handoff_at = Instant::now();
+        // Unofficial Xbox port: from here the game reads the controller (see `resumed`).
+        #[cfg(target_vendor = "uwp")]
+        winit::platform::windows::set_controller_as_keys(false);
         let mut options = self.options.take().ok_or("loading already finished")?;
         options.resources = loaded.root.clone();
         // StartupMenu owns world selection until it can hand it to Game.

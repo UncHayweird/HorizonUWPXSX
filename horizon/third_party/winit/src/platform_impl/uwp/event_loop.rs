@@ -36,7 +36,7 @@ use crate::event::{
     StartCause, TouchPhase, WindowEvent,
 };
 use crate::event_loop::{self, ControlFlow, DeviceEvents};
-use crate::keyboard::{Key, KeyCode, ModifiersState, PhysicalKey};
+use crate::keyboard::{Key, KeyCode, KeyLocation, ModifiersState, PhysicalKey};
 use crate::window::{
     CursorGrabMode, CustomCursor as RootCustomCursor, CustomCursorSource, Theme,
     WindowId as RootWindowId,
@@ -640,13 +640,48 @@ impl<T: 'static> EventLoop<T> {
                     );
                 },
                 Raw::ControllerKey { vk, pressed } => {
+                    let key = keyboard::CONTROLLER_AS_KEYS
+                        .load(Ordering::Relaxed)
+                        .then(|| keyboard::controller_key(vk))
+                        .flatten();
                     shared.diagnostics.event(Kind::ControllerKey, || {
                         format!(
-                            "virtual key {vk}, {} (not passed on: the game reads controllers \
-                             through Windows.Gaming.Input)",
-                            if pressed { "pressed" } else { "released" }
+                            "virtual key {vk}, {} ({})",
+                            if pressed { "pressed" } else { "released" },
+                            match key {
+                                Some((code, _)) => format!("passed on as {code:?}"),
+                                None => "not passed on: the game reads controllers through \
+                                         Windows.Gaming.Input"
+                                    .to_string(),
+                            }
                         )
                     });
+                    if let Some((code, named)) = key {
+                        let event = KeyEvent {
+                            physical_key: PhysicalKey::Code(code),
+                            logical_key: Key::Named(named),
+                            text: None,
+                            location: KeyLocation::Standard,
+                            state: if pressed {
+                                ElementState::Pressed
+                            } else {
+                                ElementState::Released
+                            },
+                            repeat: false,
+                            platform_specific: KeyEventExtra {
+                                key_without_modifiers: Key::Named(named),
+                                text_with_all_modifiers: None,
+                            },
+                        };
+                        send(
+                            WindowEvent::KeyboardInput {
+                                device_id: device_id(),
+                                event,
+                                is_synthetic: false,
+                            },
+                            handler,
+                        );
+                    }
                 },
                 Raw::Char(unit) => {
                     shared.diagnostics.event(Kind::Text, || format!("U+{unit:04X}"));

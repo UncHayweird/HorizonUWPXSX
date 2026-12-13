@@ -172,19 +172,27 @@ fn report_resources() {
     let visible = std::thread::available_parallelism().map_or(0, |n| n.get());
     let sets = cpu_sets();
     if let Some(sets) = &sets {
-        println!("CPU sets (id: flags; 2 another process's, 4 this one's): {}", sets.flags);
+        println!(
+            "CPU sets (id: flags; 2 set aside, 4 for this process, 8 real time): {}",
+            sets.flags
+        );
+        watch_cpu_sets(sets.flags.clone());
     }
-    // The game's builds have found no set marked as this process's, even retrying for a second
-    // after the window was up. Then the sets another process holds are the system's; and if none
-    // is marked at all, an Xbox gives a Game six.
+    // No game build has found a set marked as this process's; phase 0's spike, which drew at
+    // once, found 258 to 263 marked so. Build 16 found those six marked 0xa (set aside, real
+    // time, not this process's) and the system's two unmarked, and its first terrain shaders
+    // built at about half speed until its window turned visible, so the console may hand a Game
+    // its six only then. On an Xbox, size the pools to the sets set aside, which the game has
+    // for most of its run; elsewhere they belong to another process. If an Xbox marks none, it
+    // gives a Game six.
+    let xbox = on_xbox();
     let (allotted, why) = match &sets {
         Some(sets) if sets.mine > 0 => (Some(sets.mine), "marked as this game's"),
-        Some(sets) if sets.others > 0 && sets.others < sets.total => {
+        Some(sets) if xbox && sets.others > 0 => (Some(sets.others), "set aside for the game"),
+        Some(sets) if !xbox && sets.others > 0 && sets.others < sets.total => {
             (Some(sets.total - sets.others), "not held by another process")
         }
-        _ if on_xbox() => {
-            (Some(XBOX_GAME_PROCESSORS.min(visible.max(1))), "what an Xbox gives a game")
-        }
+        _ if xbox => (Some(XBOX_GAME_PROCESSORS.min(visible.max(1))), "what an Xbox gives a game"),
         _ => (None, "none marked"),
     };
     if let Some(count) = allotted
@@ -210,6 +218,26 @@ fn report_resources() {
     }
 }
 
+/// Logs the CPU sets' flags each time they change in the game's first minute, to find out when
+/// the console hands a Game its cores (see `report_resources`).
+fn watch_cpu_sets(mut last: String) {
+    let start = std::time::Instant::now();
+    let _ = std::thread::Builder::new().name("cpu-set-watch".into()).spawn(move || {
+        while start.elapsed() < std::time::Duration::from_secs(60) {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            let Some(sets) = cpu_sets() else { return };
+            if sets.flags != last {
+                println!(
+                    "CPU sets {:.1} s after the window was activated: {}",
+                    start.elapsed().as_secs_f32(),
+                    sets.flags
+                );
+                last = sets.flags;
+            }
+        }
+    });
+}
+
 /// Whether this is an Xbox (the device family `Windows.Xbox`).
 fn on_xbox() -> bool {
     windows::System::Profile::AnalyticsInfo::VersionInfo()
@@ -222,7 +250,8 @@ struct CpuSets {
     total: usize,
     /// Marked as allocated to this process.
     mine: usize,
-    /// Marked as allocated, to another process.
+    /// Marked as allocated, but not to this process: another process's, or on an Xbox the
+    /// game's.
     others: usize,
     /// Every set's id and flags, for the log.
     flags: String,

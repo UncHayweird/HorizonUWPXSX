@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-13 (build 15's console test: start-up still 23 s; build 16 builds the loading screen's terrain pipelines in the background).
+Last updated: 2026-12-13 (build 16's console test: the loading screen at 4 s and the world renderer at 13 s; build 17 gives the pools the Xbox's six cores and the startup menu the controller; DXC and the Xbox Store looked into).
 
 ## Where things stand
 
@@ -123,6 +123,92 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
+## Console test 9 (build 16, 2026-12-13): the loading screen at 4 s
+
+Two starts (`output-previous.txt` the first after installing, `output.txt` the second) and the
+first one's `latest.log`.
+
+- **Loading screen shown after 4435 and 4024 ms** (build 15: 23.3 s). The loading renderer left
+  out its terrain pipelines (`the loading screen leaves its terrain pipelines out; 8 vertex
+  shaders are built in the background`), and the title artwork followed at once.
+- **Terrain pipelines built in the background: 8 vertex shaders in 15053 and 6731 ms.** The first
+  start loaded its core tables at the same time (15.5 s, against 6.2 s on the second). On the
+  second start the first four, started together, took 3.8 to 4.2 s each (one alone takes 2 to
+  2.6 s); the last four took 1.9 to 2.5 s each, after the window had turned visible (about 5 s).
+- **World renderer ready after 20812 and 12933 ms** (build 15: 24.6 to 26.1 s); startup handoff
+  2.3 and 2.9 s (renderer 2.1 and 2.7 s). Its 70 pipelines cost the driver about 130 ms: no
+  `driver for Terrain … took` line after the background build, and no `waited N ms` line.
+- **Cores, wrong:** `CPU sets …: 256: 0x0, 257: 0x0, 258: 0xa, … 263: 0xa`. 0xa is "allocated"
+  (2) and "real time" (8), not "allocated to this process" (4). The host read the six as another
+  process's and gave the pools 2 (`Processors: 8 visible, 2 for the game's thread pools`;
+  `1 worker threads`). Resources still loaded in 17.2 s and 7.9 s (build 15, with 8: 25.0, 10.5
+  and 7.3 s). Phase 0's spike, which drew at once, found the same six marked as its own; the
+  speed of the first four shaders against the last four suggests the console hands a Game its
+  cores only once its window is visible. Build 17 counts the six as the game's on an Xbox and
+  logs when the flags change.
+- **Controller on the title:** the presses at 6.0 s and 14.2 s (virtual key 212, the left stick
+  down) arrived as keys and were dropped; the controller worked only from the handoff. Build 17
+  passes them to the startup menu.
+- **First start's end:** 4 s after a world opened the window lost focus (`Saving and pausing
+  game...`), then `the event loop hasn't come round for 5 s`, and the log ends, with no suspend
+  lines. Asked the user what happened there. The second start closed cleanly from the title.
+- Unchanged warnings: the wasm cache's `Access is denied`, the narrator's `Class not registered`,
+  and wgpu's note that `vs_stars` writes its position without `@invariant` (upstream).
+
+## DXC without Microsoft's indemnity (2026-12-13)
+
+Horizon compiles DirectX 12 shaders with DXC on integrated GPUs (the console reports one) when
+`dxcompiler.dll` is beside the game; its Windows zip ships Microsoft's release v1.9.2609
+(`tools/ci/fetch_dxc.py`). That DLL imports only kernel32, ole32, oleaut32 and advapi32, and DXIL
+might cost the console's driver less than FXC's DXBC (Horizon measured about 50 % faster
+compiles on an Intel laptop GPU). The user asked for a way that holds nobody liable.
+
+- **Microsoft's binaries** (`LICENSE-MS.txt` of the release zip): use "solely for use on
+  Windows"; a distributor must make end users agree to terms that protect the code and Microsoft
+  at least as much, and must "indemnify, defend, and hold harmless Microsoft from any claims …
+  related to the distribution or use of your applications", except claims based solely on the
+  unmodified DLL. The Windows SDK's list of distributable files names classic Windows apps.
+- **The source** (github.com/microsoft/DirectXShaderCompiler, `LICENSE.TXT`) is under the
+  University of Illinois/NCSA licence: keep the copyright notice and disclaimer with the
+  binaries. No indemnity, no limit on the kind of app.
+- **Signing is in the source:** since DXC 1.8.2505 the compiler always validates with its
+  internal validator, and the source holds the retail hash the D3D12 runtime checks
+  (`lib/DxilHash/DxilHash.cpp`, `ComputeHashRetail`, used by `HashAndUpdate` in
+  `tools/clang/tools/dxcvalidator/dxcvalidator.cpp`, NCSA, checked 2026-12-13). So a
+  `dxcompiler.dll` that CI builds from the source signs shaders as Microsoft's does, without
+  Microsoft's terms.
+- **Not known until tried:** whether the console's D3D12 takes those shaders (the same hash, so it
+  should), the build's time on a 4-core runner (an LLVM-sized build: cache it by tag), linking the
+  C runtime statically so it imports nothing outside the console's list (check with
+  `check_imports.py`), and whether DXIL is faster on this driver at all.
+- **Off switch:** `WGPU_DX12_COMPILER=fxc` in `environment.txt` (Horizon's `with_env`).
+- Not started: waiting for the user's go-ahead (the plan is in NEXT-SESSION.md).
+
+## The Xbox Store (the user's goal, 2026-12-13)
+
+The user would like to publish Sunset on the Xbox Store for free one day. Found on 2026-12-13
+(not legal advice):
+
+1. **UWP games aren't accepted in the Xbox Store** any more (Microsoft's Xbox UWP FAQ, updated
+   2026-01-14; see HANDOFF.md). Console games go through ID@Xbox: approval of the game concept,
+   then the GDK with Xbox extensions, which only licensed partners get. The UWP host would be
+   replaced by a GDK one; Dev Mode stays the way to run this build.
+2. **Minecraft is Microsoft's.** Store policy 11.2 (Store Policies 7.20, effective 2026-10-22):
+   content must be "originally created by the application provider, appropriately licensed from
+   the third-party rights holder, used as permitted by the rights holder, or used as otherwise
+   permitted by law". The Minecraft EULA: don't distribute or make commercial use of anything
+   Mojang made without permission, and tools must not seem official. A Store version needs
+   written permission from Mojang/Microsoft first; being free doesn't change that.
+3. **Every Store publisher takes on liability.** The App Developer Agreement (version 8.11,
+   effective 2026-04-17), "Duty to defend": the publisher defends and indemnifies Microsoft
+   against third-party claims that the app infringes someone's rights, about its use or
+   failure, product liability, and more. That can't be avoided, only made small: permission from
+   the rights holders, and a company rather than a person as the publisher.
+4. **Licences:** the agreement lets a publisher give customers its own licence terms (no more
+   restrictive than Microsoft's usage rules) and leaves open-source compliance, source code
+   included, to the publisher. Whether Horizon's LGPL-3.0 fits a console store needs someone
+   qualified.
+
 ## Console test 8 (build 15, 2026-12-12): building the terrain pipelines at once barely helps
 
 Three starts: two game logs (`latest.log` rotated as `2026-12-12-6` and `-7`, local times 17:12
@@ -157,18 +243,6 @@ and 17:14) and the third start's `output.txt`. (`2026-12-12-5`, 12:09, is consol
   they are built, so the world renderer's come from the driver's cache. Building at once
   (`par::PIPELINES_AT_ONCE`) is off again. `environment.txt` in LocalState with the line
   `HORIZON_TERRAIN_LATER=0` turns the background build off.
-
-## DXC (open question for the user, 2026-12-13)
-
-Horizon compiles DirectX 12 shaders with DXC on integrated GPUs (the console reports one) when
-`dxcompiler.dll` is beside the game, and its Windows zip ships it (`tools/ci/fetch_dxc.py`,
-Microsoft's release v1.9.2609, checksums checked). The DLL imports only kernel32, ole32,
-oleaut32 and advapi32, so it would probably load on the console, and DXIL might cost the
-driver less than FXC's DXBC; Horizon measured faster frames with it on integrated GPUs.
-Not added: Horizon's notes (`horizon/THIRD_PARTY_NOTICES.md`, "DirectX Shader Compiler") read
-Microsoft's Distributable Code terms as covering classic Windows applications, which a UWP
-package is not, and redistributing it makes the distributor indemnify Microsoft. Whether to ship
-it in the package is the user's call.
 
 ## Console test 7 (run 12 = builds 12 and 13, 2026-12-12): the pipeline blob removes the device
 
@@ -377,11 +451,11 @@ the first line of `output.txt` still say it is an unofficial port of Horizon. Th
   would use DXC on an integrated GPU like the Xbox's, but its DLL isn't there, so it falls back to
   FXC by design. DXC was about 50 % faster on an Intel laptop GPU, so a DXC that loads under UWP
   is a phase 3 performance item.
-- **Thread pools get the 6 cores the game is given.** The host counts the CPU sets marked as
-  the process's and sets `HORIZON_WORKER_THREADS` (Horizon's own override) to that number, since
-  `available_parallelism` says 8. No build has found a set marked so, so after build 15 the host
-  logs every set's id and flags once, and otherwise uses the sets no other process holds, or 6 on
-  an Xbox (device family `Windows.Xbox`). The one-second retry is gone.
+- **Thread pools get the 6 cores the game is given.** The host sets `HORIZON_WORKER_THREADS`
+  (Horizon's own override), since `available_parallelism` says 8. No game build has found a CPU
+  set marked as the process's; build 16 found the game's six marked "allocated, real time"
+  instead, so from build 17 the host counts those on an Xbox (6), else 6 when none is marked
+  (device family `Windows.Xbox`), and logs when the flags change in the first minute.
 - **Still to do for a playable build (phase 3):** save the world when the console suspends the
   game (build 13 adds a `suspended` handler: `Game::save_for_suspend`; to test on the console); check that Horizon's server-thread core pinning
   (`horizon-threads/src/server_core.rs`) picks one of the game's cores; get the prepared game

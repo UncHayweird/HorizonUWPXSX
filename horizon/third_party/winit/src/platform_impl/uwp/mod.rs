@@ -153,6 +153,11 @@ pub struct KeyEventExtra {
     pub text_with_all_modifiers: Option<SmolStr>,
 }
 
+/// `winit::platform::windows::set_controller_as_keys`.
+pub(crate) fn set_controller_as_keys(on: bool) {
+    keyboard::CONTROLLER_AS_KEYS.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub(crate) fn scancode_to_physicalkey(scancode: u32) -> PhysicalKey {
     keyboard::scancode_to_physicalkey(scancode)
 }

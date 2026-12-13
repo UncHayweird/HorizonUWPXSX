@@ -1,45 +1,56 @@
-# Handoff to the next session (updated 2026-12-13: build 16 under test: the loading screen's terrain pipelines built in the background, plus the cores and cleanups; launcher designed)
+# Handoff to the next session (updated 2026-12-13: build 17 under test: the Xbox's six cores for the pools, the controller in the startup menu; DXC and the Xbox Store looked into; launcher designed)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
 brief [HANDOFF.md](HANDOFF.md). Build 7 passed phase 3 (STATUS.md, "Phase 3 console test 3");
 its second test ran out of memory at render distance 80 ("Phase 3 console test 4"). Sound
-works and VSync off gives over 140 fps ("Console test 5"). Build 15's test: start-up still
-23 s, the driver builds terrain vertex shaders about one at a time and keeps them ("Console
-test 8").
+works and VSync off gives over 140 fps ("Console test 5"). Build 16 brought the loading screen
+from 23 s to 4 s and the world renderer to 13 s ("Console test 9").
 
-## Start here (the session after build 16's console test)
+## Start here (the session after build 17's console test)
 
-You get this file plus the user's `output.txt`, `output-previous.txt` (two starts) and
-`latest.log` from build 16 (`horizon-port-16`).
+You get this file plus the user's `output.txt`, `output-previous.txt` and `latest.log` from
+build 17 (`horizon-port-17`).
 
-1. **Read build 16's logs** for:
-   - `Horizon renderer: the loading screen leaves its terrain pipelines out; 8 vertex shaders
-     are built in the background`, then `terrain pipelines built in the background: 8 vertex
-     shaders in N ms` (expected ~13 s: 8 at ~2 to 2.6 s, 4 at once, ~1.4 times as fast).
-   - `loading screen shown after N ms`: build 15 took 23.3 s; expected ~4 s (goal under 10 s).
-   - `world renderer ready after N ms`: build 15 took 25.8 s; the handoff now waits for the
-     background build, so expect ~13 to 16 s, with no `dx12: driver for Terrain … took` line
-     after it. `waited N ms for the terrain pipelines` shows only if a world was picked first.
-   - Whether the loading screen, the title and the world draw correctly (the stand-ins are never
-     drawn with), and whether anything crashed.
-   - Cores: `CPU sets (id: flags; …)` and `Processors: 8 visible, 6 for the game's thread pools
-     (…)`. `Game files: using …` only if the files aren't in `resources`.
+1. **Read build 17's logs** for:
+   - Cores: `CPU sets (id: flags; 2 set aside, 4 for this process, 8 real time): …`, then
+     `Processors: 8 visible, 6 for the game's thread pools (set aside for the game)`. Then any
+     `CPU sets N s after the window was activated: …` lines: if 258 to 263 turn 0xe (or lose
+     0x2) when `window visible: true` shows, the console hands a Game its cores only once its
+     window is visible, and making the window visible sooner speeds the whole start.
+   - `resources loaded in N s; … 5 worker threads` (build 16: 17.2 s and 7.9 s with 1).
+   - `loading screen shown after N ms` (build 16: 4.0 to 4.4 s), `terrain pipelines built in the
+     background: 8 vertex shaders in N ms` (6.7 s), `world renderer ready after N ms` (12.9 s).
+   - Controller on the title: `first of the controller buttons as keys at N s: virtual key …,
+     pressed (passed on as …)`. The user should be able to move and press the title's buttons
+     before the handoff; after it, `Controller connected` and the game reads it as before. Watch
+     for double presses after the handoff (the keys are switched off in `Loading::finish`).
    - Suspend, if the user did that step: `winit (UWP): suspending: N ms left` and
      `Horizon: suspending: the world is saved (N ms)`.
-2. **If the game didn't start, or the loading screen misbehaves:** the user can upload
-   `environment.txt` to LocalState with the line `HORIZON_TERRAIN_LATER=0`; the loading screen
-   then builds its terrain pipelines first again, one after another (build 15 without the
-   threads). The host logs each line it sets (`environment.txt: NAME=value`).
-3. **Then:** fix what the test found. Start-up ideas left, by size of the gain:
-   - The title shows before the handoff, but the controller works only after it (gilrs starts
-     with the game; keyboard works). If the user minds the wait, read controllers in the startup
-     menu (as `no_resources.rs` does), or hand off at once and build the world renderer's
-     terrain pipelines when the first world frame needs them.
-   - DXC: the user's decision (STATUS.md, "DXC"). Ask before adding it.
-4. **Then, in order:** small fixes → the launcher page and mods → online sign-in (once Mojang
+2. **Ask the user** what happened at the end of build 16's first start (in a world, then the
+   window lost focus, `Saving and pausing game...`, a 5 s stall, and the log ends): Xbox button
+   and Quit, or another app, or a freeze? If it froze or came back restarted, look at the
+   pause-save and drawing while unfocused (STATUS.md, "Console test 9").
+3. **If the game doesn't start or the start-up misbehaves:** the user can upload
+   `environment.txt` to LocalState: `HORIZON_TERRAIN_LATER=0` (terrain pipelines first again) or
+   `HORIZON_WORKER_THREADS=8` (the old pool size). The host logs each line it sets.
+4. **DXC, if the user says go** (STATUS.md, "DXC without Microsoft's indemnity"): build
+   `dxcompiler.dll` in CI from Microsoft's open-source code, not their release binary.
+   - A job on `windows-latest`: clone DirectXShaderCompiler at a release tag with its
+     submodules, configure with `cmake -C cmake/caches/PredefinedParams.cmake` and Ninja, Release,
+     SPIR-V and tests off, static C runtime; build the `dxcompiler` target; cache the DLL by tag
+     (the first build is LLVM-sized).
+   - Check its imports against the console's list (`check_imports.py`, add a DLL mode), package
+     it beside the game, ship the repo's `LICENSE.TXT` (NCSA) with it, and note it in
+     `THIRD_PARTY_NOTICES`/the package notices.
+   - On the console: `Horizon renderer: … compiles shaders with DXC`, the driver times, frame
+     rate. Off switch: `WGPU_DX12_COMPILER=fxc` in `environment.txt`.
+5. **The Xbox Store** (STATUS.md, "The Xbox Store"): not possible with this UWP build; it needs
+   Mojang/Microsoft's permission, ID@Xbox and a GDK port. Nothing to do unless the user gets
+   permission.
+6. **Then, in order:** small fixes → the launcher page and mods → online sign-in (once Mojang
    approves) → Series S and Xbox One.
-5. **User to-dos still open on GitHub:**
+7. **User to-dos still open on GitHub:**
    - Set the repo description to `Sunset: an unofficial, personal UWP game port.`
    - Delete the branch `claude/fervent-goldberg-057seu`.
 
@@ -153,9 +164,31 @@ registry) are behind `horizon-extras`, which ground rule 4 leaves out (it also b
 Friends, cosmetics, presence and the official server). Turning on only the Mods page would be a
 port change and the user's decision on ground rule 4.
 
+## Build 17 (run 17, after build 16's test)
+
+Pushed to `main` without `[skip ci]`.
+
+- **Cores** (`xbox/uwp-host/src/lib.rs`, `report_resources`): on an Xbox, the CPU sets marked
+  "allocated" but not this process's (0xa in build 16: 258 to 263) are counted as the game's, so
+  `HORIZON_WORKER_THREADS` is 6 (build 16 set 2). `watch_cpu_sets` logs the flags each time they
+  change in the first minute.
+- **Controller in the startup menu** (`third_party/winit` UWP backend,
+  `set_controller_as_keys`; `loading_screen.rs`): while the startup menu shows, the
+  CoreWindow's controller keys reach it as Enter (A), Escape (B) and the arrows (D-pad, left
+  stick), which move and press its keyboard focus. Off from `Loading::finish`, when the game
+  reads the controller through gilrs.
+- Checked here: `clippy` of `winit` and `xbox-uwp-host` for `x86_64-uwp-windows-msvc`,
+  `rustfmt` of the changed Horizon file. The `horizon-client` lines are UWP-only and compile only
+  in CI.
+
 ## Build 16 (run 16, after build 15's test)
 
 Pushed to `main` without `[skip ci]`.
+
+**Result (STATUS.md, "Console test 9"):** loading screen at 4.0 to 4.4 s, background build 6.7 s
+(15 s on the first start after installing), world renderer at 12.9 s (20.8 s). The pools got 2
+threads: the host misread the six CPU sets marked 0xa. The controller did nothing until the
+handoff.
 
 - **Terrain pipelines in the background** (`horizon-client-render/src/gfx/terrain_warm.rs`):
   `Renderer::new` takes `terrain` (false from `loading_renderer`). On UWP such a renderer
@@ -344,11 +377,13 @@ section: the repository rename broke the cache). Build 10 is the same code with 
 ## Console facts (Series X, measured)
 
 - GPU "SraKmd_arden" reported as IntegratedGpu; DirectX 12; HDR10; 1920x1080; 60 fps with Fifo.
-- Shaders: FXC only (no `dxcompiler.dll` on the console). Build 4/5's first frame took ~20–24 s,
-  nearly all of it FXC creating pipelines. Fix later: ship `dxcompiler.dll` + `dxil.dll` beside
-  the exe (Horizon uses DXC on integrated GPUs when the DLL is there) and/or a pipeline cache.
-- Memory limit 5 GiB as a Game. No CPU set is marked "allocated to this process", even after
-  the window is up, so pools use all 8 processors (an Xbox game is meant to get 6).
+- Shaders: FXC only (no `dxcompiler.dll` on the console). The driver spends 2 to 2.6 s on each
+  terrain vertex shader, keeps compiled vertex shaders for the process, and builds pipelines
+  started at once only partly in parallel (builds 15 and 16). DXC: only a copy CI builds from
+  the open-source code (STATUS.md, "DXC without Microsoft's indemnity"); no `dxil.dll` needed.
+- Memory limit 5 GiB as a Game. CPU sets 256 and 257 are the system's (0x0); 258 to 263 are
+  marked 0xa (allocated, real time), never "allocated to this process" in a game build (phase
+  0's spike saw them as its own). They may only become the game's once its window is visible.
 - Controller works through gilrs (Windows.Gaming.Input). Keyboard works. **Mouse: no events at
   all**, even with the arrow cursor set; Microsoft says a UWP app can't enable hardware mouse
   support itself (parked for good).
