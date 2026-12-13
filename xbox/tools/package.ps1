@@ -4,8 +4,8 @@
   UWP C runtime package.
 
 .DESCRIPTION
-  Makes a package layout (exe, the manifest as AppxManifest.xml, Assets), packs it with MakeAppx, signs it with
-  SignTool, and puts next to it:
+  Makes a package layout (exe, the manifest as AppxManifest.xml, Assets, and any -Extra files beside the
+  exe), packs it with MakeAppx, signs it with SignTool, and puts next to it:
     - the .cer of the signing certificate,
     - Dependencies\x64\Microsoft.VCLibs.x64.14.00.appx (the UWP C runtime the exe needs).
 
@@ -18,7 +18,7 @@
   ./xbox/tools/package.ps1 -Exe xbox/spike/target/x86_64-uwp-windows-msvc/release/xbox-spike.exe -Version 0.1.7.0 -OutDir dist
 
 .EXAMPLE
-  ./xbox/tools/package.ps1 -Exe horizon/target/x86_64-uwp-windows-msvc/fast/horizon-client.exe -Manifest AppxManifest.game.xml -ExeName horizon-client.exe -Name HorizonPort -Version 0.2.5.0 -OutDir dist
+  ./xbox/tools/package.ps1 -Exe horizon/target/x86_64-uwp-windows-msvc/fast/horizon-client.exe -Manifest AppxManifest.game.xml -ExeName horizon-client.exe -Name HorizonPort -Version 0.2.5.0 -OutDir dist -Extra (Get-ChildItem dxc/dxc-dist).FullName
 #>
 param(
   [Parameter(Mandatory)] [string] $Exe,
@@ -28,7 +28,9 @@ param(
   [string] $Name = 'HorizonPortSpike',
   # The manifest template in xbox/, and the exe's name in the package (as the manifest says).
   [string] $Manifest = 'AppxManifest.xml',
-  [string] $ExeName = 'xbox-spike.exe'
+  [string] $ExeName = 'xbox-spike.exe',
+  # Files that go beside the exe, such as dxcompiler.dll and its licence and notices.
+  [string[]] $Extra = @()
 )
 
 $ErrorActionPreference = 'Stop'
@@ -63,6 +65,11 @@ Remove-Item -Recurse -Force $layout -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force (Join-Path $layout 'Assets') | Out-Null
 Copy-Item $Exe (Join-Path $layout $ExeName)
 Copy-Item (Join-Path $xbox 'Assets\*.png') (Join-Path $layout 'Assets')
+foreach ($file in $Extra) {
+  if (-not (Test-Path -PathType Leaf $file)) { throw "extra file not found: $file" }
+  Copy-Item $file $layout
+  Write-Output "Beside the exe: $(Split-Path -Leaf $file)"
+}
 $manifest = Get-Content -Raw (Join-Path $xbox $Manifest)
 $manifest = $manifest.Replace('@PUBLISHER@', $Publisher).Replace('@VERSION@', $Version).Replace('@VCLIBS_VERSION@', $vclibsVersion)
 Set-Content -Path (Join-Path $layout 'AppxManifest.xml') -Value $manifest -Encoding utf8

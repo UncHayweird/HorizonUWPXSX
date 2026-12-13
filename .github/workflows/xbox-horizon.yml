@@ -8,6 +8,9 @@
 #
 # A second job builds horizon-prepare.exe for desktop Windows from the same commit. It makes the
 # game's resources on a PC, from the player's own copy of the game.
+#
+# A third (xbox-dxc.yml) builds dxcompiler.dll from Microsoft's open-source code, or takes it from
+# the cache; the package carries it beside the exe, with its licence and notices.
 name: xbox-horizon
 
 on:
@@ -20,7 +23,9 @@ on:
       - 'xbox/tools/check_imports.py'
       - 'xbox/tools/ci_mtimes.py'
       - 'xbox/tools/package.ps1'
+      - 'xbox/tools/build_dxc.ps1'
       - '.github/workflows/xbox-horizon.yml'
+      - '.github/workflows/xbox-dxc.yml'
   pull_request:
     paths:
       - 'horizon/**'
@@ -30,7 +35,9 @@ on:
       - 'xbox/tools/check_imports.py'
       - 'xbox/tools/ci_mtimes.py'
       - 'xbox/tools/package.ps1'
+      - 'xbox/tools/build_dxc.ps1'
       - '.github/workflows/xbox-horizon.yml'
+      - '.github/workflows/xbox-dxc.yml'
   workflow_dispatch:
 
 permissions:
@@ -51,8 +58,15 @@ env:
   CARGO_PROFILE_FAST_INCREMENTAL: 'false'
 
 jobs:
+  # A minute or two from the cache; the whole LLVM-sized build only when the DXC tag or
+  # build_dxc.ps1 changes.
+  dxc:
+    name: DirectX Shader Compiler
+    uses: ./.github/workflows/xbox-dxc.yml
+
   horizon:
     name: horizon-client (x86_64-uwp-windows-msvc)
+    needs: dxc
     runs-on: windows-latest
     timeout-minutes: 340
     defaults:
@@ -128,12 +142,23 @@ jobs:
           }
           exit $code
 
+      # dxcompiler.dll and its licence, notices and note (DXC-*.txt) from the dxc job, with its
+      # import listing.
+      - name: Fetch the shader compiler
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dxcompiler
+          path: dxc
+
       - name: Pack and sign
         env:
           SIGNING_PFX_BASE64: ${{ secrets.XBOX_SIGNING_PFX_BASE64 }}
           SIGNING_PFX_PASSWORD: ${{ secrets.XBOX_SIGNING_PFX_PASSWORD }}
         run: |
-          ./xbox/tools/package.ps1 -Exe "horizon/target/$env:TARGET/fast/horizon-client.exe" -Manifest AppxManifest.game.xml -ExeName horizon-client.exe -Name HorizonPort -Version "0.2.${{ github.run_number }}.0" -OutDir dist
+          if (-not (Test-Path dxc/dxc-dist/dxcompiler.dll)) { throw "dxcompiler.dll is missing from the dxc job's artifact" }
+          $extra = (Get-ChildItem -File dxc/dxc-dist).FullName
+          ./xbox/tools/package.ps1 -Exe "horizon/target/$env:TARGET/fast/horizon-client.exe" -Manifest AppxManifest.game.xml -ExeName horizon-client.exe -Name HorizonPort -Version "0.2.${{ github.run_number }}.0" -OutDir dist -Extra $extra
+          Copy-Item dxc/dxc-check/import-check.txt dist/build-info/dxc-import-check.txt -ErrorAction SilentlyContinue
 
       - name: Keep the debug symbols
         if: ${{ !cancelled() }}

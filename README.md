@@ -31,6 +31,7 @@ online sign-in. Details, decisions and every console test:
 | `xbox/AppxManifest.xml`, `xbox/AppxManifest.game.xml`, `xbox/Assets/` | Package manifests (test app, game) and generated images. |
 | `xbox/tools/` | Packing and signing, the import audit, the image generator. |
 | `.github/workflows/xbox-horizon.yml` | Builds, audits, packs and signs the game, plus the desktop tool that prepares the game files. |
+| `.github/workflows/xbox-dxc.yml` | Builds the DirectX Shader Compiler (`dxcompiler.dll`) from its open-source code for the game package. |
 | `.github/workflows/xbox.yml` | The same for the first test app. |
 
 ## Building
@@ -48,6 +49,12 @@ with its licence and notices; every change this project makes there is listed in
 the Horizon project. Horizon's code and this project's changes to it are LGPL-3.0-or-later
 ([LICENSE](LICENSE), [LICENSES/GPL-3.0.txt](LICENSES/GPL-3.0.txt)). `horizon/third_party/wgpu-hal`
 is MIT OR Apache-2.0 (gfx-rs developers), with this project's changes under the same terms.
+
+The game package also carries `dxcompiler.dll`, which GitHub Actions builds from the source of the
+[DirectX Shader Compiler](https://github.com/microsoft/DirectXShaderCompiler) (University of
+Illinois/NCSA Open Source License). It is not Microsoft's release binary. Its licence
+(`DXC-LICENSE.txt`), third-party notices (`DXC-ThirdPartyNotices.txt`) and a note of the release
+tag and commit it was built from (`DXC-NOTICE.txt`) sit beside it in the package.
 
 All trademarks mentioned here belong to their owners. This project isn't affiliated with or
 endorsed by them.
