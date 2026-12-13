@@ -739,6 +739,7 @@ mod resident;
 mod reuse;
 mod rt;
 mod screenshot;
+mod terrain_warm;
 pub use screenshot::{PendingScreenshot, ScreenshotSave};
 mod screenshot_readback;
 #[doc(hidden)]
@@ -2976,6 +2977,8 @@ impl Renderer {
         settings: &crate::graphics::Graphics,
         request: output::FrameRequest,
         display: output::DisplayReading,
+        // Whether it draws terrain: not the loading screen's (`terrain_warm`).
+        terrain: bool,
     ) -> Result<Self> {
         shader_loop_proofs();
         let Opened {
@@ -3146,6 +3149,20 @@ impl Renderer {
         let reuse = previous.map_or_else(Default::default, |r| r.reuse.clone());
         let generation = reuse.begin();
         let kept = reuse.on(&device);
+        // Unofficial Xbox port (`terrain_warm`): a renderer that draws no terrain leaves the
+        // terrain's pipelines to be built in the background, and one that does waits for them,
+        // so the driver has compiled their vertex shaders when it asks for its own.
+        let terrain_later = !terrain && terrain_warm::later();
+        let warm_orders = std::sync::Mutex::new(Vec::new());
+        if !terrain_later && let Some(warm_up) = reuse.warm_up() {
+            let waited = warm_up.wait();
+            if waited >= Duration::from_millis(10) {
+                log::info!(
+                    "Horizon renderer: waited {} ms for the terrain pipelines built in the background",
+                    waited.as_millis()
+                );
+            }
+        }
         let msaa = msaa::Msaa::new(
             &kept,
             &device,
@@ -3306,6 +3323,12 @@ impl Renderer {
                     wgpu::ShaderSource::Wgsl(terrain_shader().into()),
                 )
                 .expect("the debug crosshair's coverage")
+            } else if terrain_later && terrain_warm::is_terrain_vertex(vertex) {
+                warm_orders
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(terrain_warm::Order::new(&desc));
+                terrain_warm::stand_in(&kept, &desc)
             } else {
                 kept.create_render_pipeline(&desc)
             }
@@ -5260,6 +5283,16 @@ impl Renderer {
         let panorama = panorama::Panorama::new(&device, frame_format, panorama_faces);
         drop(pipelines_step);
         reuse.finish(generation);
+        if terrain_later {
+            let orders = std::mem::take(
+                &mut *warm_orders
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
+            reuse.warm_up_later(&device, orders);
+        } else {
+            reuse.end_warm_up();
+        }
         if previous.is_some() {
             log::info!(
                 "Horizon renderer: rebuilt on the same device ({} shader modules, layouts and pipelines kept)",
@@ -7458,6 +7491,12 @@ impl Renderer {
     /// starts from it (`Renderer::new`'s `display`).
     pub fn display_reading(&self) -> output::DisplayReading {
         self.reading
+    }
+    /// Unofficial Xbox port: whether the terrain pipelines a loading renderer left out have
+    /// been built in the background (`terrain_warm`), so a world renderer built now won't wait
+    /// for them.
+    pub fn terrain_warmed(&self) -> bool {
+        self.reuse.warm_up().is_none_or(|w| w.is_done())
     }
     /// Whether HDR output is on: the setting, where the display offers it.
     pub fn hdr_on(&self) -> bool {

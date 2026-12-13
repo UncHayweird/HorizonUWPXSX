@@ -41,11 +41,13 @@ pub fn par_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec
     out.into_iter().map(|(_, r)| r).collect()
 }
 
-/// Unofficial Xbox port: the console's driver spends some 2 s of one core on each terrain
-/// pipeline (build 10's timing: 24 s before the first frame), and the renderer asks for them one
-/// after another. UWP builds start the slow ones each on a thread of its own; elsewhere each is
-/// built where it is asked for, in the same order, as before.
-pub(crate) const PIPELINES_AT_ONCE: bool = cfg!(target_vendor = "uwp");
+/// Unofficial Xbox port: whether the slow terrain pipelines start each on a thread of its own.
+/// Off everywhere since build 15's timing: the console's driver built 5 or 7 at once only about
+/// 1.4 times as fast as one after another, and pipelines sharing a vertex shader, which it
+/// compiles once when they come one after another, each compiled it again. The loading
+/// screen's terrain pipelines are built in the background instead (`gfx/terrain_warm.rs`), one
+/// per vertex shader. Each is built where it is asked for, in the same order, as before.
+pub(crate) const PIPELINES_AT_ONCE: bool = false;
 
 /// Something [`start`]ed: being built on a thread of its own, or built.
 pub(crate) enum Started<'scope, T> {

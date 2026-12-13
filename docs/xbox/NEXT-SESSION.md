@@ -1,29 +1,42 @@
-# Handoff to the next session (updated 2026-12-13: build 15 under test; cores and cleanups queued; launcher designed)
+# Handoff to the next session (updated 2026-12-13: build 16 under test: the loading screen's terrain pipelines built in the background, plus the cores and cleanups; launcher designed)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
 brief [HANDOFF.md](HANDOFF.md). Build 7 passed phase 3 (STATUS.md, "Phase 3 console test 3");
 its second test ran out of memory at render distance 80 ("Phase 3 console test 4"). Sound
-works and VSync off gives over 140 fps ("Console test 5").
+works and VSync off gives over 140 fps ("Console test 5"). Build 15's test: start-up still
+23 s, the driver builds terrain vertex shaders about one at a time and keeps them ("Console
+test 8").
 
-## Start here (the session after build 15's console test)
+## Start here (the session after build 16's console test)
 
-You get this file plus the user's `output.txt` and `latest.log` from build 15 (`horizon-port-15`).
+You get this file plus the user's `output.txt`, `output-previous.txt` (two starts) and
+`latest.log` from build 16 (`horizon-port-16`).
 
-1. **Read build 15's logs** for:
-   - `loading screen shown after N ms`: build 10 took 26.6 s; the goal is under 10 s.
-   - The `dx12: driver for … took` lines should now overlap.
-   - `winit (UWP): suspending: N ms left` and `Horizon: suspending: the world is saved (N ms)`:
-     the save must finish well inside the deadline.
-   - Whether the world draws correctly and whether anything crashed.
-2. **Fix what the test found**, then start the next build. It also carries the queued
-   cores and cleanups work (see "Queued for the run after 15").
-   - Push to `main` without `[skip ci]`, or dispatch the workflow.
-   - Remind the user: install over the old build, never uninstall first.
-3. **What to check in the next build's log:**
-   - `CPU sets (id: flags; …)`
-   - `Processors: 8 visible, 6 for the game's thread pools (…)`
-   - `Game files: using …`, if their files aren't in `resources`.
+1. **Read build 16's logs** for:
+   - `Horizon renderer: the loading screen leaves its terrain pipelines out; 8 vertex shaders
+     are built in the background`, then `terrain pipelines built in the background: 8 vertex
+     shaders in N ms` (expected ~13 s: 8 at ~2 to 2.6 s, 4 at once, ~1.4 times as fast).
+   - `loading screen shown after N ms`: build 15 took 23.3 s; expected ~4 s (goal under 10 s).
+   - `world renderer ready after N ms`: build 15 took 25.8 s; the handoff now waits for the
+     background build, so expect ~13 to 16 s, with no `dx12: driver for Terrain … took` line
+     after it. `waited N ms for the terrain pipelines` shows only if a world was picked first.
+   - Whether the loading screen, the title and the world draw correctly (the stand-ins are never
+     drawn with), and whether anything crashed.
+   - Cores: `CPU sets (id: flags; …)` and `Processors: 8 visible, 6 for the game's thread pools
+     (…)`. `Game files: using …` only if the files aren't in `resources`.
+   - Suspend, if the user did that step: `winit (UWP): suspending: N ms left` and
+     `Horizon: suspending: the world is saved (N ms)`.
+2. **If the game didn't start, or the loading screen misbehaves:** the user can upload
+   `environment.txt` to LocalState with the line `HORIZON_TERRAIN_LATER=0`; the loading screen
+   then builds its terrain pipelines first again, one after another (build 15 without the
+   threads). The host logs each line it sets (`environment.txt: NAME=value`).
+3. **Then:** fix what the test found. Start-up ideas left, by size of the gain:
+   - The title shows before the handoff, but the controller works only after it (gilrs starts
+     with the game; keyboard works). If the user minds the wait, read controllers in the startup
+     menu (as `no_resources.rs` does), or hand off at once and build the world renderer's
+     terrain pipelines when the first world frame needs them.
+   - DXC: the user's decision (STATUS.md, "DXC"). Ask before adding it.
 4. **Then, in order:** small fixes → the launcher page and mods → online sign-in (once Mojang
    approves) → Series S and Xbox One.
 5. **User to-dos still open on GitHub:**
@@ -140,31 +153,47 @@ registry) are behind `horizon-extras`, which ground rule 4 leaves out (it also b
 Friends, cosmetics, presence and the official server). Turning on only the Mods page would be a
 port change and the user's decision on ground rule 4.
 
-## Queued for the run after 15 (pushed with `[skip ci]`, so build 15 stays the test build)
+## Build 16 (run 16, after build 15's test)
 
-Build it together with whatever build 15's test needs (dispatch, or push without `[skip ci]`).
+Pushed to `main` without `[skip ci]`.
 
+- **Terrain pipelines in the background** (`horizon-client-render/src/gfx/terrain_warm.rs`):
+  `Renderer::new` takes `terrain` (false from `loading_renderer`). On UWP such a renderer
+  records each `vs_terrain*`/`vs_section*` pipeline (`pipeline_with`) as an owned `Order` and
+  gets a kept stand-in (same targets, depth, samples; a shader that draws nothing). At the end
+  of its pipelines, `Reuse::warm_up_later` starts a `WarmUp`: one order per vertex shader
+  (module, entry, constants, layout), 4 threads at once, pipelines held until a world renderer
+  is built (`end_warm_up`), in case the driver keeps a compiled shader only while a pipeline
+  uses it. A renderer that draws terrain waits for it first (logs `waited N ms` if it did).
+  `Loading::ready_for_handoff` returns false while it runs (`Renderer::terrain_warmed`), unless
+  a world is waiting to open. `par::PIPELINES_AT_ONCE` is false again.
+- **Switch:** the host sets every `NAME=value` line of LocalState's `environment.txt` before the
+  game starts; `HORIZON_TERRAIN_LATER=0` (or `off`, `false`) turns the background build off.
 - **Cores** (`xbox/uwp-host/src/lib.rs`, `report_resources`, `cpu_sets`, `on_xbox`): no build
   has found a CPU set marked as the game's, so pools ran 8 threads on the 6 cores a Game gets.
-  The host now logs every set once (`CPU sets (id: flags; 2 another process's, 4 this one's)`),
+  The host logs every set once (`CPU sets (id: flags; 2 another process's, 4 this one's)`),
   then sets `HORIZON_WORKER_THREADS` to the sets marked as the game's, else those no other
   process holds, else 6 when the device family is `Windows.Xbox` (windows feature
-  `System_Profile`). The one-second retry loop at every start is gone. Check:
-  `Processors: 8 visible, 6 for the game's thread pools (…)` and the CPU set line.
-- **Game files** (`Folders::resources`): the zip unpacker (`game_files.rs`, which never ran and
-  renamed and deleted folders) and the `zip` dependency are removed. The host uses
-  `LocalState\resources` if it holds `horizon-resources.json`, else the one other LocalState
-  folder that does (Device Portal's `26.3`), moving nothing; it logs `Game files: using …` or
-  `Game files: none found …`.
-- **Import audit** (`xbox/tools/check_imports.py --strict`) now fails when it could not check
-  anything: no supported-API list, an empty one, no header text, or no imports parsed. Build 15
-  read 15,866 entries, so it passes today.
+  `System_Profile`). The one-second retry loop at every start is gone.
+- **Game files** (`Folders::resources`): the zip unpacker and the `zip` dependency are removed.
+  The host uses `LocalState\resources` if it holds `horizon-resources.json`, else the one other
+  LocalState folder that does (Device Portal's `26.3`), moving nothing; it logs `Game files:
+  using …` or `Game files: none found …`.
+- **Import audit** (`xbox/tools/check_imports.py --strict`) fails when it could not check
+  anything: no supported-API list, an empty one, no header text, or no imports parsed.
 - Removed a committed `__pycache__/*.pyc`; `.gitignore` has `__pycache__/`.
 - Left for the mods phase: the wasm module cache's `Access is denied`
   (`horizon-mod-wasm/src/module_cache.rs`, Windows `prepare_folder` checks owners and ACLs,
   which an AppContainer probably can't read). Security code; change it only with a console test.
+- Checked here: `cargo check` and `clippy` of `horizon-client-render` and `horizon-client`
+  (`--no-default-features`) on Linux, and of `xbox-uwp-host` for `x86_64-uwp-windows-msvc`.
 
 ## Run 15 (after run 13): fewer terrain pipelines, built at once
+
+**Result (STATUS.md, "Console test 8"):** loading screen at 23.3 s (build 10: 26.6 s). The
+driver got through pipelines started at once only ~1.4 times as fast, and pipelines sharing a
+vertex shader each compiled it again; build 16 turns this off and builds the terrain vertex
+shaders in the background instead.
 
 Build 10's log (STATUS.md, "Console test 6"): of the ~24 s before the first frame, ~20 s are ten
 terrain pipelines at ~2 s each, built one after another; a pipeline that repeats a vertex and

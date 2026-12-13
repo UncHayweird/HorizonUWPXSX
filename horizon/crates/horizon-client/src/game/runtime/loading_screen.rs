@@ -88,10 +88,19 @@ impl Loading {
     /// The world renderer is built on the main thread, so building it before
     /// the title is on the screen holds the title back by that build. Wait for
     /// one title frame first, unless a world is waiting to open.
+    ///
+    /// Unofficial Xbox port: nor while the terrain pipelines the loading screen left out are
+    /// still being built in the background (`Renderer::terrain_warmed`), unless a world is
+    /// waiting to open: the world renderer would wait for them on the main thread, and the
+    /// title keeps answering meanwhile.
     pub(super) fn ready_for_handoff(&self) -> bool {
-        self.title_drawn
-            || self.menu.pending.is_some()
-            || self.ui_at.is_none_or(|at| at.elapsed() >= TITLE_FRAME_WAIT)
+        if self.menu.pending.is_some() {
+            return true;
+        }
+        if self.renderer.as_ref().is_some_and(|r| !r.terrain_warmed()) {
+            return false;
+        }
+        self.title_drawn || self.ui_at.is_none_or(|at| at.elapsed() >= TITLE_FRAME_WAIT)
     }
     pub(super) fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window.is_some() {

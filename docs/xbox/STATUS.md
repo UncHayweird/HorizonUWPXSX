@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-12 (phases 3 and 4 passed: play, sound, over 140 fps with VSync off; build 9 caps render distance at 32 and times pipeline creation).
+Last updated: 2026-12-13 (build 15's console test: start-up still 23 s; build 16 builds the loading screen's terrain pipelines in the background).
 
 ## Where things stand
 
@@ -122,6 +122,53 @@ through Device Portal's REST API instead.
 - **Package identity** `UnofficialHorizonXboxPort.Spike`, display name "Horizon port spike
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
+
+## Console test 8 (build 15, 2026-12-12): building the terrain pipelines at once barely helps
+
+Three starts: two game logs (`latest.log` rotated as `2026-12-12-6` and `-7`, local times 17:12
+and 17:14) and the third start's `output.txt`. (`2026-12-12-5`, 12:09, is console test 7's crash.)
+
+- **Loading screen at 24.0, 23.3 and 23.3 s** (build 10: 26.0 and 26.6 s); world renderer ready
+  at 26.1, 24.6 and 25.8 s. The event loop stood still for 23.4 s.
+- **The driver builds terrain pipelines about one at a time.** The flat set's 7, started at
+  once, took 3.5 to 9.9 s each and were all done at 9.9 s; the pulled set's 5 took 2.9 to 6.9 s.
+  Counting every vertex shader compiled, the driver got through them about 1.4 times as fast
+  as one after another, but 3 and 2 of them only repeated another pipeline's shader, which one
+  after another costs milliseconds: the sets took about 8 and 6 s that way (build 10).
+- **What costs is the vertex shader, and the driver keeps it.** Pipelines sharing a vertex
+  shader (`Terrain solid`, its `(flipped)` and `(mirrored)` copies, and the HDR variants) took
+  milliseconds when built after the first; started at once, each compiled it again. The two
+  renderers after the first frame (title artwork, world) made ~140 more pipelines, terrain ones
+  included, with other formats and constants, in about 130 ms of driver time in all: the driver
+  keeps compiled vertex shaders for the process. Eight terrain vertex shaders (`vs_terrain`,
+  `vs_terrain_flat`, `vs_section_flat`, `_opaque`, `_cutout`, `vs_section`, `_opaque`,
+  `_cutout`) at ~2 to 2.6 s each are about 19 of the 23 s, and the loading screen's renderer,
+  which draws no terrain, paid for all of them.
+- Resources loaded in 25.0, 10.5 and 7.3 s. The first start (right after the install) read its
+  core tables in 22.9 s instead of 4 to 5: the 12 pipeline threads may have starved it.
+- **Played:** a world opened twice in the first start and once in the second, about a minute in
+  all; no errors in the logs. Both game logs end at "Saving and pausing game..." with no
+  shutdown lines, and `output.txt` ends with "event loop exiting".
+- **The suspend save was not reached:** no `suspending` line in any log.
+- Display 3840x2160 at 59.94 Hz, "already at the fastest rate" (as in console test 7).
+- **Build 16** (`gfx/terrain_warm.rs`): the loading screen's renderer gives each terrain
+  pipeline a stand-in that draws nothing, and builds one pipeline per terrain vertex shader on 4
+  threads in the background; the title shows meanwhile, and the handoff to the game waits until
+  they are built, so the world renderer's come from the driver's cache. Building at once
+  (`par::PIPELINES_AT_ONCE`) is off again. `environment.txt` in LocalState with the line
+  `HORIZON_TERRAIN_LATER=0` turns the background build off.
+
+## DXC (open question for the user, 2026-12-13)
+
+Horizon compiles DirectX 12 shaders with DXC on integrated GPUs (the console reports one) when
+`dxcompiler.dll` is beside the game, and its Windows zip ships it (`tools/ci/fetch_dxc.py`,
+Microsoft's release v1.9.2609, checksums checked). The DLL imports only kernel32, ole32,
+oleaut32 and advapi32, so it would probably load on the console, and DXIL might cost the
+driver less than FXC's DXBC; Horizon measured faster frames with it on integrated GPUs.
+Not added: Horizon's notes (`horizon/THIRD_PARTY_NOTICES.md`, "DirectX Shader Compiler") read
+Microsoft's Distributable Code terms as covering classic Windows applications, which a UWP
+package is not, and redistributing it makes the distributor indemnify Microsoft. Whether to ship
+it in the package is the user's call.
 
 ## Console test 7 (run 12 = builds 12 and 13, 2026-12-12): the pipeline blob removes the device
 

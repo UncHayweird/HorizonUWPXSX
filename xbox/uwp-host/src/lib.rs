@@ -11,7 +11,9 @@
 //! - points the variables that name data folders (`APPDATA`, `HOME`, `HORIZON_HOME`, ...) into
 //!   LocalState, so nothing tries to write where the app may not;
 //! - sizes the game's thread pools to the processors the console gives it
-//!   (`HORIZON_WORKER_THREADS`): an Xbox game sees 8 but gets 6.
+//!   (`HORIZON_WORKER_THREADS`): an Xbox game sees 8 but gets 6;
+//! - sets the variables named in `environment.txt` in LocalState, if the player put one there
+//!   (one `NAME=value` a line), such as `HORIZON_TERRAIN_LATER=0`.
 
 #![cfg(target_vendor = "uwp")]
 
@@ -43,6 +45,9 @@ const CANNOT_START: i32 = 70;
 
 /// The file at the top of a prepared game data folder.
 const MANIFEST: &str = "horizon-resources.json";
+
+/// The file in LocalState whose `NAME=value` lines the host sets before the game starts.
+const ENVIRONMENT_FILE: &str = "environment.txt";
 
 /// The logical processors an Xbox gives a Game: six CPU sets in the phase 0 test, of the eight
 /// it shows; the other two are the system's.
@@ -139,6 +144,8 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
         option_env!("XBOX_BUILD_ID").unwrap_or("local"),
     );
     println!("LocalState: {}", folders.local_state.display());
+    // SAFETY: still no other thread.
+    unsafe { set_environment_from_file(&folders) };
     if !resources.join(MANIFEST).is_file() {
         println!(
             "Game files: none found ({MANIFEST} is not in LocalState\\resources, nor in exactly \
@@ -405,6 +412,35 @@ unsafe fn redirect_data_folders(folders: &Folders) {
         // SAFETY: the caller guarantees no other thread uses the environment now.
         unsafe { std::env::set_var(name, path) };
     }
+}
+
+/// Sets the variables `environment.txt` in LocalState names, and says which: a way to change
+/// what only the environment reaches (`HORIZON_TERRAIN_LATER=0` builds the loading screen's
+/// terrain pipelines before its first frame again) without a new build. One `NAME=value` a line; blank lines and lines starting with `#` are skipped.
+///
+/// # Safety
+///
+/// No other thread may read or write the environment meanwhile.
+unsafe fn set_environment_from_file(folders: &Folders) {
+    let Ok(text) = std::fs::read_to_string(folders.local_state.join(ENVIRONMENT_FILE)) else {
+        return;
+    };
+    for (name, value) in environment_lines(&text) {
+        println!("{ENVIRONMENT_FILE}: {name}={value}");
+        // SAFETY: the caller guarantees no other thread uses the environment now.
+        unsafe { std::env::set_var(name, value) };
+    }
+}
+
+/// The `NAME=value` pairs of an `environment.txt`, trimmed; a line without `=`, or with no
+/// name, is left out.
+fn environment_lines(text: &str) -> impl Iterator<Item = (&str, &str)> {
+    text.lines()
+        .map(|line| line.trim_start_matches('\u{feff}').trim())
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(|line| line.split_once('='))
+        .map(|(name, value)| (name.trim(), value.trim()))
+        .filter(|(name, value)| !name.is_empty() && !name.contains('\0') && !value.contains('\0'))
 }
 
 #[implement(IFrameworkViewSource)]

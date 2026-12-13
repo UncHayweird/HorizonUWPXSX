@@ -69,6 +69,9 @@ pub struct Reuse {
     bind_group_layouts: Kept<wgpu::BindGroupLayout>,
     pipeline_layouts: Kept<wgpu::PipelineLayout>,
     render: Kept<wgpu::RenderPipeline>,
+    /// Unofficial Xbox port: the terrain pipelines a loading renderer left out, being built in
+    /// the background (`terrain_warm`), until a world renderer on the device has its own.
+    warm_up: Mutex<Option<std::sync::Arc<super::terrain_warm::WarmUp>>>,
 }
 
 impl Reuse {
@@ -93,6 +96,36 @@ impl Reuse {
             + self.bind_group_layouts.len()
             + self.pipeline_layouts.len()
             + self.render.len()
+    }
+    /// The terrain pipelines being built in the background for this device, if any.
+    pub(crate) fn warm_up(&self) -> Option<std::sync::Arc<super::terrain_warm::WarmUp>> {
+        self.warm_up
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+    /// Starts building `orders` in the background unless that has already started on this
+    /// device (a second loading renderer leaves out the same pipelines).
+    pub(crate) fn warm_up_later(
+        &self,
+        device: &wgpu::Device,
+        orders: Vec<super::terrain_warm::Order>,
+    ) {
+        let mut warm_up = self.warm_up.lock().unwrap_or_else(PoisonError::into_inner);
+        if warm_up.is_none() {
+            *warm_up = super::terrain_warm::WarmUp::start(device, orders);
+        }
+    }
+    /// A world renderer has its terrain pipelines: what the background built is let go.
+    pub(crate) fn end_warm_up(&self) {
+        let warm_up = self
+            .warm_up
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(warm_up) = warm_up {
+            warm_up.release();
+        }
     }
     fn current(&self) -> u32 {
         self.generation.load(std::sync::atomic::Ordering::Relaxed)

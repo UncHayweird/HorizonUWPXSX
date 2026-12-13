@@ -79,6 +79,7 @@ pub(super) fn build_renderer(
         settings,
         shader_pack.frame(),
         display,
+        true,
     ))?;
     let (prepared_vertices, prepared_ranges) =
         native_block_entity_draw::StandaloneGeometry::new(pack, gui).prepared_upload();
@@ -207,6 +208,8 @@ pub(super) fn loading_renderer(
             ..Default::default()
         },
         previous.map(|r| r.display_reading()).unwrap_or_default(),
+        // It draws no terrain: on the Xbox its terrain pipelines are built in the background.
+        false,
     ))?;
     if let Some(atlas) = atlas {
         renderer.hud.sprite_animations = atlas
