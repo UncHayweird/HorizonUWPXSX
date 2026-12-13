@@ -1,41 +1,49 @@
-# Handoff to the next session (updated 2026-12-13: build 17 under test: the Xbox's six cores for the pools, the controller in the startup menu; build 18 adds DXC built from source; the Xbox Store looked into; launcher designed)
+# Handoff to the next session (updated 2026-12-13: build 17 tested: the cores come only once the window shows; builds 18 (DXC built from source) and 19 (an early frame so the window shows at once) under test; launcher designed)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
 brief [HANDOFF.md](HANDOFF.md). Build 7 passed phase 3 (STATUS.md, "Phase 3 console test 3");
 its second test ran out of memory at render distance 80 ("Phase 3 console test 4"). Sound
 works and VSync off gives over 140 fps ("Console test 5"). Build 16 brought the loading screen
-from 23 s to 4 s and the world renderer to 13 s ("Console test 9").
+from 23 s to 4 s and the world renderer to 13 s ("Console test 9"). Build 17 showed the console
+gives the game its six cores only once its window shows, about 8 s in ("Console test 10").
 
-## Start here (the session after build 17's and 18's console tests)
+## Start here (the session after build 18's and 19's console tests)
 
 You get this file plus the user's `output.txt`, `output-previous.txt` and `latest.log` from
-build 17 (`horizon-port-17`), and maybe from build 18 (`horizon-port-18`: build 17 plus
-`dxcompiler.dll`). The user was asked to test 17 first, then install 18 over it, so 17's logs
-are FXC's and 18's are DXC's. The build number is at the top of `output.txt`.
+build 18 (`horizon-port-18`: build 17 plus `dxcompiler.dll`) and maybe build 19
+(`horizon-port-19`: build 18 plus the early frame). The user was asked to test 18, then install
+19 over it. The build number is at the top of `output.txt`. Build 17's results are in STATUS.md,
+"Console test 10"; its timings are the baseline (item 1).
 
-1. **Read build 17's logs** for:
-   - Cores: `CPU sets (id: flags; 2 set aside, 4 for this process, 8 real time): …`, then
-     `Processors: 8 visible, 6 for the game's thread pools (set aside for the game)`. Then any
-     `CPU sets N s after the window was activated: …` lines: if 258 to 263 turn 0xe (or lose
-     0x2) when `window visible: true` shows, the console hands a Game its cores only once its
-     window is visible, and making the window visible sooner speeds the whole start.
-   - `resources loaded in N s; … 5 worker threads` (build 16: 17.2 s and 7.9 s with 1).
-   - `loading screen shown after N ms` (build 16: 4.0 to 4.4 s), `terrain pipelines built in the
-     background: 8 vertex shaders in N ms` (6.7 s), `world renderer ready after N ms` (12.9 s).
-   - Controller on the title: `first of the controller buttons as keys at N s: virtual key …,
-     pressed (passed on as …)`. The user should be able to move and press the title's buttons
-     before the handoff; after it, `Controller connected` and the game reads it as before. Watch
-     for double presses after the handoff (the keys are switched off in `Loading::finish`).
-   - Suspend, if the user did that step: `winit (UWP): suspending: N ms left` and
-     `Horizon: suspending: the world is saved (N ms)`.
-2. **Ask the user** what happened at the end of build 16's first start (in a world, then the
-   window lost focus, `Saving and pausing game...`, a 5 s stall, and the log ends): Xbox button
-   and Quit, or another app, or a freeze? If it froze or came back restarted, look at the
-   pause-save and drawing while unfocused (STATUS.md, "Console test 9").
+0. **Build 19's early frame** ("Build 19" below):
+   - `Horizon renderer: early frame in the splash screen's colour presented in N ms, before the
+     pipelines`, then `Horizon renderer: the window handled its messages for N ms after the
+     early frame; visible: yes` (or `not yet` after 500 ms).
+   - Then the host's `CPU sets N s after the window was activated: … 258: 0xe …`. Build 17: 7.9
+     and 9.1 s. If it now comes at 1 to 3 s, the early frame worked: compare `UI bundle ready`
+     (build 17: 3.7 s; build 16: 1.4 s), `loading screen shown after` (6.4 s; 4.0 s),
+     `resources loaded in` (9.0 s), `terrain pipelines built in the background` (7.9 s) and
+     `world renderer ready after` (14.2 s).
+   - If `visible: not yet` and the CPU sets still change only after the first real frame,
+     the console waits for something else (the event loop proper, or a later frame): then try
+     returning from `resumed` before building the pipelines, so the loop runs.
+   - The user sees the splash screen give way to its plain colour for a few seconds before the
+     loading screen. If they mind, draw the splash image in the early frame.
+   - Off switch if it misbehaves: `HORIZON_EARLY_FRAME=0` in `environment.txt`.
+1. **Build 17's numbers** (the baseline for 18 and 19; STATUS.md, "Console test 10"): loading
+   screen 6.4 s, UI bundle 3.7 s, resources 9.0 s with 5 workers, background terrain 7.9 s,
+   world renderer 14.2 s, handoff 2.5 s; CPU sets turned 0xe at 7.9 s. The controller works on
+   the title (`passed on as ArrowDown`); watch for double presses after the handoff.
+   Suspend, if the user did that step: `winit (UWP): suspending: N ms left` and
+   `Horizon: suspending: the world is saved (N ms)`.
+2. **Still open:** build 16's first start ended when the user switched to another app (not a
+   freeze), with no suspend lines. Ask the user to try once: in a world, press the Xbox button,
+   open another app, wait a minute, come back. Then look for the suspend lines.
 3. **If the game doesn't start or the start-up misbehaves:** the user can upload
    `environment.txt` to LocalState: `HORIZON_TERRAIN_LATER=0` (terrain pipelines first again) or
-   `HORIZON_WORKER_THREADS=8` (the old pool size). The host logs each line it sets.
+   `HORIZON_WORKER_THREADS=8` (the old pool size), `HORIZON_EARLY_FRAME=0` (no early frame),
+   `WGPU_DX12_COMPILER=fxc` (no DXC). The host logs each line it sets.
 4. **Build 18's logs (DXC)** ("Build 18" below):
    - `Horizon renderer: DirectX 12 compiles shaders with DXC (…dxcompiler.dll) on this
      IntegratedGpu`. If it says `DXC from … didn't load (…)` instead, the reason is in the line
@@ -168,6 +176,22 @@ registry) are behind `horizon-extras`, which ground rule 4 leaves out (it also b
 Friends, cosmetics, presence and the official server). Turning on only the Mods page would be a
 port change and the user's decision on ground rule 4.
 
+## Build 19 (run 19: build 18 plus an early frame)
+
+- `crates/horizon-client-render/src/gfx/early_frame.rs` (new), called in `Renderer::new` once
+  the surface is configured, for the process's first renderer on UWP: acquire, clear to the
+  splash screen's `#1a0b2e` (`xbox/AppxManifest.game.xml`), present. Then
+  `winit::platform::windows::pump_window` runs `CoreDispatcher::ProcessEvents(ProcessAllIfPresent)`
+  every 10 ms until the window is visible (at most 500 ms), so its activation completes while
+  `resumed` is still building the pipelines.
+  The UWP backend's handlers only queue events, and the app's handlers never run inside
+  `ProcessEvents`, so no app code runs there.
+- Why: build 17's CPU sets turned the game's (0xe) only after the first frame and the event
+  loop's return, at 7.9 and 9.1 s. Until then the game had 2 shared cores, and its 5 loader
+  workers and 6-thread pools made the start slower than build 16's (STATUS.md, "Console test 10").
+- Off switch: `HORIZON_EARLY_FRAME=0`. Checked here: winit's `clippy` for the UWP target,
+  `rustfmt`, the colour test on Linux.
+
 ## Build 18 (run 18: build 17 plus DXC built from source)
 
 - `dxcompiler.dll` from DirectXShaderCompiler's source, built by `xbox-dxc.yml`
@@ -201,6 +225,9 @@ Pushed to `main` without `[skip ci]`.
 - Checked here: `clippy` of `winit` and `xbox-uwp-host` for `x86_64-uwp-windows-msvc`,
   `rustfmt` of the changed Horizon file. The `horizon-client` lines are UWP-only and compile only
   in CI.
+- **Result** (STATUS.md, "Console test 10"): the controller works on the title. The six cores
+  became the game's (0xe) only after the window showed, at 7.9 and 9.1 s; until then the
+  pools' extra threads slowed the start (loading screen 6.4 s, against 4.0 s in build 16).
 
 ## Build 16 (run 16, after build 15's test)
 
@@ -405,9 +432,10 @@ section: the repository rename broke the cache). Build 10 is the same code with 
   terrain vertex shader, keeps compiled vertex shaders for the process, and builds pipelines
   started at once only partly in parallel (builds 15 and 16). DXC: only a copy CI builds from
   the open-source code (STATUS.md, "DXC without Microsoft's indemnity"); no `dxil.dll` needed.
-- Memory limit 5 GiB as a Game. CPU sets 256 and 257 are the system's (0x0); 258 to 263 are
-  marked 0xa (allocated, real time), never "allocated to this process" in a game build (phase
-  0's spike saw them as its own). They may only become the game's once its window is visible.
+- Memory limit 5 GiB as a Game. At start CPU sets 256 and 257 are free (0x0) and 258 to 263 are
+  set aside (0xa: allocated, real time). Once the window shows, 258 to 263 become the game's (0xe)
+  and the system takes 256 and 257 (0xa) (build 17, at 7.9 and 9.1 s). Until then the game runs
+  on 256 and 257, shared with the system. Phase 0's spike drew at once and saw them as its own.
 - Controller works through gilrs (Windows.Gaming.Input). Keyboard works. **Mouse: no events at
   all**, even with the arrow cursor set; Microsoft says a UWP app can't enable hardware mouse
   support itself (parked for good).

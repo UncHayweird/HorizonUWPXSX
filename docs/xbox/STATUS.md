@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-13 (build 16's console test: the loading screen at 4 s and the world renderer at 13 s; build 17 gives the pools the Xbox's six cores and the startup menu the controller; build 18 adds DXC built from its open-source code; the Xbox Store looked into).
+Last updated: 2026-12-13 (build 16's console test: the loading screen at 4 s and the world renderer at 13 s; build 17 gives the pools the Xbox's six cores and the startup menu the controller; build 18 adds DXC built from its open-source code; build 17's test shows the cores come only once the window shows, so build 19 shows it at once; the Xbox Store looked into).
 
 ## Where things stand
 
@@ -122,6 +122,36 @@ through Device Portal's REST API instead.
 - **Package identity** `UnofficialHorizonXboxPort.Spike`, display name "Horizon port spike
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
+
+## Console test 10 (build 17, 2026-12-13): the cores come with the window
+
+Two starts (`output-previous.txt` the first after installing, with a world played and quit;
+`output.txt` the second, quit at the title at 10 s) and the first one's log. Compared with build
+16's second start (its `2026-12-12-6.log`, uploaded again).
+
+- **The six cores are the game's once its window shows.** At start: `256: 0x0, 257: 0x0, 258:
+  0xa … 263: 0xa`. Then `CPU sets 7.9 s after the window was activated: 256: 0xa, 257: 0xa, 258:
+  0xe … 263: 0xe` (9.1 s on the second start). From then the six are flagged "allocated to this
+  process" and the system holds 256 and 257. Before then the game ran on 256 and 257, shared with
+  the system, while the six stood idle. The change came 1.5 and 2.6 s after the first frame (6.4
+  and 6.5 s), and after the event loop came round again (it was busy for the first 6.5 to 7.2 s).
+  The host's count of 6 for the pools is right.
+- **So the start got slower:** five loader workers and the six-thread pools shared those two cores
+  with the main thread. UI bundle ready after 3.7 s (build 16: 1.4 s); **loading screen shown
+  after 6378 and 6485 ms** (4024), with about 3 s between `pipelines ready` and the first frame
+  (none in build 16); resources loaded in 9.0 and 10.2 s (7.9 s with one worker); terrain
+  pipelines in the background 7882 ms (6731); world renderer ready after 14233 ms (12933); handoff
+  2.5 s (2.9 s). The user saw about 7 s to the loading screen.
+- **Controller on the title works:** `first of the controller buttons as keys at 8.3 s: virtual
+  key 212, pressed (passed on as ArrowDown)`; after the handoff they go to gilrs (`not passed on:
+  the game reads controllers through Windows.Gaming.Input`). The user: "controller seemed to
+  work". No double presses reported.
+- **Build 16's first start's end** (asked): the user switched to another app; it was not a freeze.
+  No suspend lines were logged then; whether the console suspended the game is still open.
+- Each world opening logged `baked far terrain is out of date; baking it again`. Not looked into
+  yet.
+- **Build 19** presents a frame as soon as the surface is configured and lets the window handle
+  its messages (NEXT-SESSION.md, "Build 19"), so the cores should come seconds sooner.
 
 ## Console test 9 (build 16, 2026-12-13): the loading screen at 4 s
 

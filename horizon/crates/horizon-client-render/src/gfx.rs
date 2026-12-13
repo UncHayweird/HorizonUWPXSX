@@ -740,6 +740,8 @@ mod reuse;
 mod rt;
 mod screenshot;
 mod terrain_warm;
+// Unofficial Xbox port: a frame before the first renderer's pipelines (`early_frame`).
+mod early_frame;
 pub use screenshot::{PendingScreenshot, ScreenshotSave};
 mod screenshot_readback;
 #[doc(hidden)]
@@ -3114,6 +3116,13 @@ impl Renderer {
             }
             (config, Vec::new(), hdr_output)
         };
+        // Unofficial Xbox port (`early_frame`): the console gives a Game its cores once its window
+        // shows, and the window shows with its first frame.
+        if previous.is_none()
+            && let Some(surface) = &surface
+        {
+            early_frame::present(surface, &device, &queue, &config);
+        }
         let offscreen = surface
             .is_none()
             .then(|| Self::offscreen_target(&device, &config));

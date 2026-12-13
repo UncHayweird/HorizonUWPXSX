@@ -40,7 +40,7 @@ Already did this for an earlier build? Skip this step: the files stay.
 ## 4. Play
 
 1. Start **Sunset** from Dev Home.
-2. The Sunset screen shows for a few seconds. Leave it.
+2. The Sunset screen shows, then a plain purple screen, for a few seconds. Leave it.
 3. You should get the Minecraft title screen, with readable text. The controller works on it
    at once: the D-pad or left stick moves, A presses, B goes back.
 4. With the controller: make a new world and walk around for a minute.

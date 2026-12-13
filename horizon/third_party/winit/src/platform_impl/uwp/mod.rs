@@ -158,6 +158,17 @@ pub(crate) fn set_controller_as_keys(on: bool) {
     keyboard::CONTROLLER_AS_KEYS.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// `winit::platform::windows::pump_window`. The CoreWindow's handlers only queue what happened,
+/// and the app's handlers never run inside `ProcessEvents` (`event_loop`), so this runs no app
+/// code; the loop hands the queued events over when it next comes round.
+pub(crate) fn pump_window() -> Option<bool> {
+    use windows::UI::Core::{CoreProcessEventsOption, CoreWindow};
+
+    let window = CoreWindow::GetForCurrentThread().ok()?;
+    window.Dispatcher().ok()?.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent).ok()?;
+    window.Visible().ok()
+}
+
 pub(crate) fn scancode_to_physicalkey(scancode: u32) -> PhysicalKey {
     keyboard::scancode_to_physicalkey(scancode)
 }

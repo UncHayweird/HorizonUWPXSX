@@ -52,3 +52,12 @@ impl<T> EventLoopBuilderExtWindows for EventLoopBuilder<T> {
 pub fn set_controller_as_keys(on: bool) {
     crate::platform_impl::set_controller_as_keys(on);
 }
+
+/// Unofficial Xbox port: lets the CoreWindow handle the messages waiting for it, from inside one
+/// of the app's handlers that runs for seconds, so its activation completes and it shows. It
+/// runs none of the app's code: what happened reaches the app as events when the loop next comes
+/// round. Returns whether the window is visible now; `None` off the CoreWindow's thread (where
+/// nothing happens) or when the dispatcher refuses.
+pub fn pump_window() -> Option<bool> {
+    crate::platform_impl::pump_window()
+}
