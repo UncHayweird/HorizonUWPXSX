@@ -171,6 +171,8 @@ notes on what showed, or on how long they stayed away.
   `submitting the frame`, `presenting the frame`, `the loop's wait`, …), and a loop that stays
   away is reported again every 5 s (`still hasn't come round after N s (in: …)`), 12 times at
   most. `the app entered the background` and `is leaving the background` are logged too.
+- **Built:** run 22 (commit `0ed6810`) is green; the artifact is `horizon-port-22`. The user was
+  asked to repeat the test with it, waiting a full minute before returning.
 - **Not known until tried:** whether the frame is where it stuck (the new lines will say),
   whether the DirectX 12 device survives a suspend and resume on the console, and how long the
   console's suspend deadline is.
