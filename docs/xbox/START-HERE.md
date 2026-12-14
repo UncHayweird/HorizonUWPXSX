@@ -81,6 +81,11 @@ Store release needs Mojang's permission first; data-only mods fit, downloaded co
        player, so the list is theirs: a file of native mod ids in the repo (or a manual run's
        input) that the xbox-horizon workflow compiles in; the user installs the new package.
        Not loading downloaded native code at runtime. Start after build 30 passes.
+       When the repo is public, anyone does the same in their own fork, from the GitHub app on a
+       phone (Actions > Run workflow, mod ids as the input). Their fork needs Actions switched
+       on and, for updates over an earlier install, their own XBOX_SIGNING_PFX_* secrets
+       (without them package.ps1 makes a new self-signed certificate each build). Write a short
+       guide for that with the feature.
      - Horizon's in-game Mods page and Browse Mods are behind `horizon-extras`, which ground rule
        4 leaves out. Turning on just that page is the user's call.
    - If the title screen shows Horizon's name or logo, change that (ground rule 5).
