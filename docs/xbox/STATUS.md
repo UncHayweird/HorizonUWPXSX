@@ -123,6 +123,18 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
+## Build 29 (2026-12-14): resource and shader packs from the registry
+
+Console test of build 28 passed: the launcher started first; MVS installed from BROWSE and loaded;
+PLAY restarted into Main at Horizon's title with 2 content mods; Quit Game restarted into the
+launcher (`The game ended: restarting into the launcher.`, then a launcher run).
+
+Build 29: sub-tabs on MODS and BROWSE; packs (`packs.rs`: `Index::installable`, revocations,
+`index::check_file`, plain file names only) into `resourcepacks/` and `shaderpacks/`; REMOVE for
+installed packs; the launcher folder's options.txt; a plain message for code found in a mod listed
+as content. Checked from Linux against the live registry: one resource pack, one Horizon shader and
+one shader pack installed and passed the checks; 27 packs are offered for this game.
+
 ## Build 28 (2026-12-14): the launcher runs before the game
 
 Console test of build 27: QUIT closed the app. BROWSE failed: `registry: …\LocalState\game: Access

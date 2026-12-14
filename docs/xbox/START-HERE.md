@@ -32,25 +32,25 @@ open is closed:
   back starts afresh at the title with nothing lost. Closed: don't spend more on it.
 - Horizon's boot screen is replaced by the splash colour on Xbox (build 25).
 
-## Build 28 (under test): a real launcher in front of the game
+## Build 29 (under test): packs in the launcher
 
-Build 27 on the console (user's logs, 2026-12-14): QUIT worked; BROWSE failed with
-"LocalState\game: Access is denied" (Horizon's install lock asks for the folder's canonical path,
-which UWP refuses). The user also said it still felt like a reskinned menu: a launcher shouldn't
-show Minecraft's settings, and like a PC launcher it should prepare the instance with its mods, then
-start the game at its home screen.
+Build 28 passed on the console (2026-12-14): the launcher, BROWSE installs (MVS), PLAY into the
+game with the mods (Day Counter showed), and Quit Game back to the launcher all worked. Found: the
+launcher's own folder had no options.txt, so it opened on the accessibility screen; FPS Counter is
+listed as content only but its file holds code, so its install was refused.
 
-Build 28:
-- The app starts as the launcher, in `LocalState\launcher` (no mods load there). Tabs: PLAY,
-  INSTANCES (SELECT, + NEW INSTANCE, DELETE), MODS and BROWSE for the selected instance, QUIT.
-  No WORLDS or SETTINGS: Minecraft's menus aren't reachable from the launcher.
-- PLAY checks the selected instance's mods, writes `LocalState\launch.txt` and restarts. The host
-  (`xbox/uwp-host`, `Folders::new`) reads and removes that file and starts the game in the
-  instance's folder with `SUNSET_LAUNCHER=0`: Horizon builds the mods' content and opens at its
-  own title screen. When the game ends (Quit Game), the host restarts the app into the launcher.
-- `install_lock` falls back to the absolute path when the canonical one is refused (BROWSE fix).
-To check on the console: BROWSE installs a mod; PLAY opens Horizon's title with the mod; Quit Game
-comes back to the launcher; a second instance keeps its own mods and worlds.
+Build 29:
+- MODS and BROWSE have sub-tabs: MODS, RESOURCE PACKS, SHADER PACKS, MODPACKS (BROWSE only).
+  Packs install into the instance's `resourcepacks/` or `shaderpacks/` with Horizon's own checks
+  (`xbox/sunset-launcher/src/packs.rs`); MODS lists them with REMOVE (asks twice). Horizon's
+  registry has no modpacks yet (2026-12-14: 78 content mods, 266 native mods, 17 Horizon shaders,
+  4 shader packs, 6 resource packs, 3 data packs); MODPACKS says so.
+- The host gives the launcher's folder Main's options.txt (or the accessibility questions marked
+  answered).
+- A mod that turns out to hold code gets a plain message.
+Reported, not fixed: in the game's video settings, a pack's options won't scroll past "General"
+with a controller. Likely the settings shell's collapsed page row (`settings_shell.rs`,
+`page_list`, `strip_place`); waiting on a photo from the user.
 
 Xbox Store question (user, 2026-12-14), answered: downloads would still work technically, but a
 Store release needs Mojang's permission first; data-only mods fit, downloaded code likely doesn't.
@@ -76,7 +76,7 @@ Store release needs Mojang's permission first; data-only mods fit, downloaded co
      - Horizon's in-game Mods page and Browse Mods are behind `horizon-extras`, which ground rule
        4 leaves out. Turning on just that page is the user's call.
    - If the title screen shows Horizon's name or logo, change that (ground rule 5).
-   - Done so far: builds 26 to 28 (above). Open: WebAssembly mods, native mods built in CI,
+   - Done so far: builds 26 to 29 (above). Open: WebAssembly mods, native mods built in CI,
      resource and shader packs from the registry, a search box on BROWSE.
 2. **Updates from the launcher** (user asked 2026-12-14; start after build 27 passes on the console).
    - The launcher checks for a newer Sunset build, downloads it and installs it over itself.
