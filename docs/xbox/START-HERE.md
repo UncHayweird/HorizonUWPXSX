@@ -79,9 +79,18 @@ Store release needs Mojang's permission first; data-only mods fit, downloaded co
    - If the title screen shows Horizon's name or logo, change that (ground rule 5).
    - Done so far: builds 26 and 27 (above). Open: WebAssembly mods, native mods built in CI,
      resource and shader packs from the registry, a search box on BROWSE.
-2. **Online sign-in**: waiting on Mojang approving the user's Azure app ([AZURE-SETUP.md](AZURE-SETUP.md)).
+2. **Updates from the launcher** (user asked 2026-12-14; start after build 27 passes on the console).
+   - The launcher checks for a newer Sunset build, downloads it and installs it over itself.
+   - Needs: builds published as GitHub Releases, because Actions artifacts need a token and the
+     console holds none. The repo is public. Publishing is the user's decision, still to be made.
+   - The package signing certificate is a fixed secret (`XBOX_SIGNING_PFX_BASE64`), so every
+     build has the same publisher and installs over the last one.
+   - Unknown, test first: whether a Dev Mode app may install a package itself
+     (`PackageManager.AddPackageAsync`/`RequestAddPackageAsync`, maybe the restricted
+     `packageManagement` capability). If it may not, the launcher only says that an update is out.
+3. **Online sign-in**: waiting on Mojang approving the user's Azure app ([AZURE-SETUP.md](AZURE-SETUP.md)).
    Start only when the user says it's approved.
-3. **Series S and Xbox One.**
+4. **Series S and Xbox One.**
 
 User to-dos on GitHub (remind once): set the repo description to `Sunset: an unofficial,
 personal UWP game port.`; delete branch `claude/fervent-goldberg-057seu`.
