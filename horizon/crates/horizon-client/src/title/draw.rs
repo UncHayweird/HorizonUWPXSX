@@ -125,6 +125,13 @@ impl Title {
             crate::widgets::begin_screen(|| info);
         }
         match &self.mode {
+            Mode::Main if self.launcher.is_some() => {
+                phases(crate::screen_draw::RenderPhase::Background, batch);
+                let last = self.recent_worlds().into_iter().next();
+                if let Some(launcher) = &self.launcher {
+                    launcher.draw(atlas, batch, cursor, last.as_ref());
+                }
+            }
             Mode::Main => {
                 phases(crate::screen_draw::RenderPhase::Background, batch);
                 draw_logo(atlas, batch, w);

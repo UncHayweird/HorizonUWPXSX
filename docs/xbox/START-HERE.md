@@ -32,6 +32,16 @@ open is closed:
   back starts afresh at the title with nothing lost. Closed: don't spend more on it.
 - Horizon's boot screen is replaced by the splash colour on Xbox (build 25).
 
+## Build 26 (under test): the launcher page
+
+On Xbox the title menu is now Sunset's launcher page (`horizon-client/src/title/sunset_launcher.rs`,
+logic in `xbox/sunset-launcher`): PLAY (last world), MODS (each mod's kind, whether it can run,
+a switch, a restart to apply), WORLDS, SETTINGS. PLAY refuses while the switched-on mods would make
+Horizon's loader quit at start-up. `SUNSET_LAUNCHER=0` in `environment.txt` brings back Horizon's
+menu. Details and what's not done yet: STATUS.md, "Build 26". To check on the console: the page
+draws right at 1080p; the Day Counter switch, RESTART NOW (does the console restart?), and
+Day Counter in a world (the day on the action bar). Freecam+ is native: "CAN'T RUN".
+
 ## Next, in order
 
 1. **Launcher page and mods** (next phase, not started).
@@ -89,6 +99,8 @@ messages (the harness's `Co-Authored-By` trailer is the one exception, as in eve
 
 ## Build and CI
 
+- The port's crates: `xbox/uwp-host` (host) and `xbox/sunset-launcher` (mod checker; `cargo test`
+  in its folder runs on Linux).
 - `.github/workflows/xbox-horizon.yml` builds for `x86_64-uwp-windows-msvc` (Rust 1.99.1,
   `RUSTC_BOOTSTRAP=1`, `-Zbuild-std=std,panic_unwind`, profile `fast`), runs the strict import
   audit (`xbox/tools/check_imports.py`), packs and signs the `.appx`, uploads `horizon-port-N`.

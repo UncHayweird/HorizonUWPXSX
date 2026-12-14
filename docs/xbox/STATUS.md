@@ -123,6 +123,26 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
+## Build 26 (2026-12-14): the launcher page and its mod checker
+
+- **What the user saw on build 25:** two mods uploaded to `LocalState\game\horizon-mods\` did
+  nothing. Day Counter (`day_counter` 1.0.0, content, `api = "0.2"`) can run: it was never
+  switched on. The game loads only mods listed `mod.<id>:true` in `horizon-mods.txt`, and the
+  page that switches them (Options > Mods) is behind `horizon-extras`. Freecam+
+  (`freecam_plus` 2.0.1) is a **native** mod pinned to Horizon `0a875da`: it never runs from the
+  folder, only if built into the package in CI.
+- **Found while reading the loader:** when the switched-on mods' rules fail (a missing
+  dependency, a wrong version, an incompatible pair), Horizon's loader quits the game at start-up
+  (`horizon-mod-host/src/loading.rs`, `mod load refused`). Mods that aren't switched on are
+  skipped without a log line.
+- **Build 26:** Sunset's launcher page replaces the title menu on Xbox (UPSTREAM-CHANGES.md,
+  2026-12-14). The checker is `xbox/sunset-launcher` (unit-tested on Linux, and run against the
+  user's two mods: Day Counter "can run", Freecam+ "native, compiled for Horizon 0a875da").
+  The log lists every mod it finds with `Sunset launcher:` lines.
+- **Not yet:** the background image (the page draws the design with fills, not
+  `background.png`), the Silkscreen and Space Grotesk fonts (it uses the game's font), mod icons,
+  keyboard arrows on the page (controller and pointer work), the wasm cache `Access is denied`.
+
 ## Console test 16 (build 24, 2026-12-14): the console ends a suspended game by its own rule
 
 The suspend test with build 24's logs (to Home only). The user: "it booted to our Sunset logo,

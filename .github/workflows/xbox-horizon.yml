@@ -18,6 +18,7 @@ on:
     paths:
       - 'horizon/**'
       - 'xbox/uwp-host/**'
+      - 'xbox/sunset-launcher/**'
       - 'xbox/AppxManifest.game.xml'
       - 'xbox/Assets/**'
       - 'xbox/tools/check_imports.py'
@@ -30,6 +31,7 @@ on:
     paths:
       - 'horizon/**'
       - 'xbox/uwp-host/**'
+      - 'xbox/sunset-launcher/**'
       - 'xbox/AppxManifest.game.xml'
       - 'xbox/Assets/**'
       - 'xbox/tools/check_imports.py'

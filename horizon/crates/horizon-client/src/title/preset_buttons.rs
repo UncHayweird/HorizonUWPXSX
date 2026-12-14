@@ -19,6 +19,8 @@ impl Title {
             action: None,
         };
         match &self.mode {
+            // Sunset's launcher page draws and hit-tests its own controls.
+            Mode::Main if self.launcher.is_some() => Vec::new(),
             Mode::Main => {
                 let cx = (w / 2.0).floor();
                 let y = (h / 4.0).floor() + 48.0;

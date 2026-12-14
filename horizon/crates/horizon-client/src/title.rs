@@ -32,6 +32,8 @@ mod missing_mods;
 mod onboarding;
 pub mod preset_editors;
 mod splash;
+// Sunset's launcher page (unofficial Xbox port).
+mod sunset_launcher;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -529,6 +531,8 @@ pub struct Title {
     preparing: bool,
     /// The confirm screen's Back: the Data Packs screen reopens.
     reopen_data_packs: bool,
+    /// Sunset's launcher page in the main menu's place (unofficial Xbox port).
+    launcher: Option<sunset_launcher::Launcher>,
 }
 pub(crate) struct Button {
     x: f32,
@@ -917,6 +921,7 @@ impl Title {
             .map_or(0, |size| random.next_int_bound(size).unwrap_or(0) as usize);
         let mode = Mode::Main;
         let now = std::time::Instant::now();
+        let launcher = sunset_launcher::Launcher::if_enabled(&saves);
         Self {
             rule_registry: crate::gamerules::rule_registry(),
             mode,
@@ -967,6 +972,7 @@ impl Title {
             confirm_experiments: RefCell::new(None),
             preparing: false,
             reopen_data_packs: false,
+            launcher,
         }
     }
     /// Retain additional repository sources across world-creation screens.
@@ -1930,6 +1936,43 @@ impl Title {
         }
         *self.recent.borrow_mut() = None;
     }
+    /// A press on Sunset's launcher page: its tabs, PLAY (the last world), the mod switches.
+    fn launcher_press(&mut self, hit: sunset_launcher::Hit) -> Action {
+        use sunset_launcher::{Hit, Tab};
+        let Some(launcher) = &self.launcher else {
+            return Action::None;
+        };
+        match hit {
+            Hit::Home => launcher.open_tab(Tab::Home),
+            Hit::Mods | Hit::FixMods => launcher.open_tab(Tab::Mods),
+            Hit::Toggle(i) => launcher.toggle(i),
+            Hit::Restart => launcher.restart(),
+            Hit::PrevPage => launcher.page(-1),
+            Hit::NextPage => launcher.page(1),
+            Hit::Settings => return Action::Options,
+            Hit::Worlds => {
+                self.focused_button = None;
+                self.enter_singleplayer();
+            }
+            Hit::Play => {
+                // The check comes first: Horizon's loader would quit the game at the next start.
+                if !launcher.may_play() {
+                    launcher.open_tab(Tab::Mods);
+                    return Action::None;
+                }
+                self.focused_button = None;
+                match self
+                    .recent_worlds()
+                    .into_iter()
+                    .find(|w| !w.corrupted && !w.locked)
+                {
+                    Some(world) => return self.play(world),
+                    None => self.enter_singleplayer(),
+                }
+            }
+        }
+        Action::None
+    }
     pub fn recent_worlds(&self) -> Vec<WorldEntry> {
         let mut recent = self.recent.borrow_mut();
         match &*recent {
@@ -2470,6 +2513,14 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
                 *erase_cache = !*erase_cache;
                 return (Action::None, true);
             }
+        }
+        if matches!(self.mode, Mode::Main)
+            && let Some(launcher) = &self.launcher
+        {
+            let Some(hit) = launcher.hit(x, y) else {
+                return (Action::None, false);
+            };
+            return (self.launcher_press(hit), true);
         }
         if matches!(self.mode, Mode::Main) {
             let [bx, by, bw, bh] = self.credits_button.get();
@@ -3843,6 +3894,12 @@ Would you like to enable the Narrator or visit the Accessibility Settings?",
         // GenericMessageScreen.shouldCloseOnEsc is false: the preparing
         // read takes no input, the player's options survive it.
         if self.preparing {
+            return;
+        }
+        if matches!(self.mode, Mode::Main)
+            && let Some(launcher) = &self.launcher
+        {
+            launcher.back();
             return;
         }
         if self.confirm_experiments.get_mut().take().is_some() {
