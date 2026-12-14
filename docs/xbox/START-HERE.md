@@ -108,9 +108,16 @@ Store release needs Mojang's permission first; data-only mods fit, downloaded co
    Update UPSTREAM-CHANGES.md's base commit on each merge. With item 2 (updates from the
    launcher), the console then updates itself. A new Minecraft version still needs the game data
    prepared again on the user's PC; the user isn't concerned about that for now (waiting on Mojang).
-4. **Online sign-in**: waiting on Mojang approving the user's Azure app ([AZURE-SETUP.md](AZURE-SETUP.md)).
+4. **Mouse, retried (build 31; user asked 2026-12-14).** Builds 4 and 8 got nothing from a USB
+   mouse (no pointer events, no `MouseDevice.MouseMoved`), and Microsoft says the publisher
+   enables it per title. Before more work, ask whether a USB mouse works in another Dev Mode
+   app (Bandit Launcher, Edge): if one does, find what that app does differently. Cheap tries
+   for build 31: log `MouseCapabilities` (`MousePresent`, button count) at start, listen on a
+   `CoreIndependentInputSource` for mouse pointers, and log any pointer device type seen.
+   If nothing arrives, park it again with the log as evidence.
+5. **Online sign-in**: waiting on Mojang approving the user's Azure app ([AZURE-SETUP.md](AZURE-SETUP.md)).
    Start only when the user says it's approved.
-5. **Series S and Xbox One.**
+6. **Series S and Xbox One.**
 
 User to-dos on GitHub (remind once): set the repo description to `Sunset: an unofficial,
 personal UWP game port.`; delete branch `claude/fervent-goldberg-057seu`.
