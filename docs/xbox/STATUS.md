@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-14 (build 23's suspend test: the game saves and is suspended properly, but the console ended it while it sat suspended at Home, so it started again on return; build 24 logs why: how the last run ended and the memory limit. Earlier: build 22 found the suspend arrives inside the window's message wait; build 21's first start reaches the world with the six cores at 1.0 to 1.5 s; build 18 adds DXC built from its open-source code; the Xbox Store looked into).
+Last updated: 2026-12-14 (build 24's suspend test: the console ends a suspended Sunset by its own rule, not for memory: 1668 of 5120 MiB used, no limit change, the next start says the last run was terminated by the system; the world is saved on suspend, so coming back starts afresh with nothing lost. Build 25 drops Horizon's boot screen on Xbox for the splash colour. Earlier: build 23 saves inside the suspend event; build 21's first start reaches the world with the six cores at 1.0 to 1.5 s; the Xbox Store looked into).
 
 ## Where things stand
 
@@ -122,6 +122,34 @@ through Device Portal's REST API instead.
 - **Package identity** `UnofficialHorizonXboxPort.Spike`, display name "Horizon port spike
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
+
+## Console test 16 (build 24, 2026-12-14): the console ends a suspended game by its own rule
+
+The suspend test with build 24's logs (to Home only). The user: "it booted to our Sunset logo,
+screen went purple, then the Horizon Loading screen, then the menu. we need that Horizon Loading
+screen gone."
+
+- The run that was left: `the system is suspending the app: 4914 ms before its deadline; …;
+  memory 1668 of 5120 MiB`, `saved inside the system's event; the app took 130 ms`, `the world is
+  saved (128 ms)`. No `App memory limit changing` line.
+- The start on return: `Activated: kind 0 (0 is a launch); the last run was terminated by the
+  system`. The start before it said the same (it followed build 23's test).
+- **So:** the console ends a suspended Sunset with its memory well under the limit and the limit
+  unchanged. It isn't memory; it is the console's own rule for this app (a sideloaded Dev Mode
+  game, most likely). Nothing in the app can keep it alive while suspended, and nothing is lost:
+  the world is saved inside the suspend event. **The suspend work is closed**: leaving and
+  coming back starts the game again, at the title, with the world as it was left.
+- The guide (Xbox button) takes back two of the six cores (`258: 0xa, 259: 0xa, 260: 0xe …`)
+  while it is open; they come back with the focus.
+- The start on return: loading screen 3948 ms, world renderer 6898 ms (the first start after a
+  termination ran a little slower: 3087 and 4656 ms on the one before).
+
+### Build 25: Horizon's boot screen is gone
+
+`ui_theme::draw_boot` (the black screen with "Horizon", "Rust based minecraft client" and the
+console's lines, shown until the title's screens exist) fills the window with the splash colour
+`#1a0b2e` on UWP instead (ground rule 5: the app isn't called Horizon). The start now goes splash
+→ purple → title.
 
 ## Console test 15 (build 23, 2026-12-14): suspended properly, then ended at Home
 

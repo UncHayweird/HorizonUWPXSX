@@ -1,4 +1,4 @@
-# Handoff to the next session (updated 2026-12-14: build 23 suspends properly with the world saved, but the console ends it while suspended at Home; build 24 logs how the last run ended and the memory limit; launcher designed)
+# Handoff to the next session (updated 2026-12-14: the suspend work is closed (the console ends a suspended Sunset by its own rule; the world is saved first); build 25 drops Horizon's boot screen on Xbox; launcher designed)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
@@ -15,7 +15,19 @@ ms) went through on both starts, with the cores at 1.0 to 1.5 s ("Console test 1
 Left for another app, build 21 froze and the console ended it ("Console test 13"); build 22
 stops drawing while the window is hidden.
 
-## Start here (the session after build 24's suspend test)
+## Start here (after build 25)
+
+- **Suspend: closed** (STATUS.md, "Console test 16"). The console ends a suspended Sunset by its
+  own rule (`the last run was terminated by the system`, 1668 of 5120 MiB, no limit change). The
+  world is saved inside the suspend event (130 to 320 ms of a 5 s deadline). Don't spend more on
+  keeping it alive.
+- **Build 25** fills the boot screen with the splash colour on UWP (the user asked for the
+  "Horizon Loading screen" to go). Check with the user that the start goes splash → purple →
+  title and that nothing else says Horizon on the way; if the title screen itself shows Horizon's
+  name or logo, that is the next thing to change (ground rule 5).
+- Then the next phases: the launcher page and mods → online sign-in → Series S and Xbox One.
+
+## Earlier: the session after build 24's suspend test
 
 Build 23 passed the save part: the world is saved inside the system's suspend event (319 ms,
 deadline 5 s). The console then ended the suspended game while it sat at Home, and it started

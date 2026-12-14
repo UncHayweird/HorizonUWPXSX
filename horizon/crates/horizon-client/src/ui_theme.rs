@@ -745,6 +745,7 @@ impl<'a> Ui<'a> {
 
 /// The boot screen's palette on the pure black: a white wordmark and dimmed
 /// console lines (the theme's ink is for light pages).
+#[cfg_attr(target_vendor = "uwp", allow(dead_code))]
 const BOOT_TEXT: u32 = color::hex(0xFFFFFF, 255);
 const BOOT_LOG: u32 = color::hex(0x9BA1A6, 255);
 
@@ -752,6 +753,29 @@ const BOOT_LOG: u32 = color::hex(0x9BA1A6, 255);
 /// pure black and the console's last lines at the bottom right, as the
 /// terminal prints them.
 pub fn draw_boot(atlas: &HudAtlas, batch: &mut HudBatch, logs: &[String]) {
+    // Unofficial Xbox port: the app is Sunset, not Horizon. In place of Horizon's wordmark and
+    // the console's lines, the splash screen's colour (`xbox/AppxManifest.game.xml`, as the early
+    // frame clears to), so the splash runs straight into the title screen.
+    #[cfg(target_vendor = "uwp")]
+    {
+        let _ = logs;
+        batch.fill(
+            atlas,
+            0.0,
+            0.0,
+            batch.width,
+            batch.height,
+            color::hex(0x1a0b2e, 255),
+        );
+        return;
+    }
+    #[cfg(not(target_vendor = "uwp"))]
+    draw_boot_screen(atlas, batch, logs);
+}
+
+/// Horizon's boot screen: the wordmark and the console's last lines on black.
+#[cfg(not(target_vendor = "uwp"))]
+fn draw_boot_screen(atlas: &HudAtlas, batch: &mut HudBatch, logs: &[String]) {
     // Pure black under everything: the frame's panorama (the title artwork
     // once the bundle is in) must not leak through.
     batch.fill(
@@ -767,6 +791,7 @@ pub fn draw_boot(atlas: &HudAtlas, batch: &mut HudBatch, logs: &[String]) {
 }
 
 /// The wordmark with its tagline, centred.
+#[cfg_attr(target_vendor = "uwp", allow(dead_code))]
 fn wordmark(atlas: &HudAtlas, batch: &mut HudBatch) {
     let mut ui = Ui::new(atlas, batch, (0.0, 0.0));
     let size = (ui.w / 16.0).clamp(display(), 96.0);
