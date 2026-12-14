@@ -151,6 +151,10 @@ console's lines, shown until the title's screens exist) fills the window with th
 `#1a0b2e` on UWP instead (ground rule 5: the app isn't called Horizon). The start now goes splash
 → purple → title.
 
+**Passed on the console (2026-12-14):** "no horizon splash any more". Two starts, both to the
+title and quit cleanly: loading screen 3139 and 3107 ms, world renderer 4945 and 5781 ms, cores at
+1.0 s; `the last run was not running` on both (quit by the user, not ended by the system).
+
 ## Console test 15 (build 23, 2026-12-14): suspended properly, then ended at Home
 
 The suspend test, going to Home only. `output-previous.txt` is the run that was left (a world

@@ -22,7 +22,7 @@ stops drawing while the window is hidden.
   world is saved inside the suspend event (130 to 320 ms of a 5 s deadline). Don't spend more on
   keeping it alive.
 - **Build 25** fills the boot screen with the splash colour on UWP (the user asked for the
-  "Horizon Loading screen" to go). Check with the user that the start goes splash → purple →
+  "Horizon Loading screen" to go). **Passed** ("no horizon splash any more"). Check with the user that the start goes splash → purple →
   title and that nothing else says Horizon on the way; if the title screen itself shows Horizon's
   name or logo, that is the next thing to change (ground rule 5).
 - Then the next phases: the launcher page and mods → online sign-in → Series S and Xbox One.
