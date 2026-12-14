@@ -4,16 +4,25 @@
 //! (`sunset_launcher::check`) before a world opens, as Horizon's loader quits the game at start-up
 //! when the switched-on mods can't load.
 //!
-//! - Tabs: PLAY (this page), MODS (each installed mod, its kind, whether it can run, a switch),
-//!   WORLDS (the world list), SETTINGS (Options).
+//! - Tabs: PLAY (this page), INSTANCES (separate game folders, each with its own mods, worlds and
+//!   packs: `sunset_launcher::instances`), MODS (each installed mod, its kind, whether it can run,
+//!   a switch), BROWSE (Horizon's mod registry, fetched and checked on the console:
+//!   `sunset_launcher::registry`, installed as the game's own browser installs), WORLDS (the
+//!   world list), SETTINGS (Options), QUIT.
 //! - The look is the approved design (voxel synthwave), drawn with fills on a 1280x720 frame
 //!   scaled to the screen.
 //! - Mods are read only at start-up, so after a change the page offers a restart.
 //! - `SUNSET_LAUNCHER=0` in `environment.txt` brings back Horizon's title menu; `1` shows this
 //!   page on other platforms too.
 use super::*;
+use crate::mod_browser::Listing;
+use crate::mod_registry::{self, Done};
 use crate::widgets::{self, Kind as WidgetKind};
+use ::sunset_launcher::instances::{self, Instance};
 use ::sunset_launcher::{Kind, ModCheck, Status};
+use horizon_mod_package::index::Index;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 const NIGHT: u32 = rgba(0x0a, 0x02, 0x16, 255);
 const GRID: u32 = rgba(0x3b, 0x14, 0x77, 255);
@@ -23,7 +32,9 @@ const SUN: u32 = rgba(0xff, 0xe4, 0x5c, 255);
 const DUSK: u32 = rgba(0xff, 0x3d, 0x6e, 255);
 const TEXT: u32 = rgba(0xf5, 0xe9, 0xff, 255);
 const MUTED: u32 = rgba(0xcd, 0xb8, 0xe6, 255);
-const PANEL: u32 = rgba(0x14, 0x03, 0x1f, 235);
+const PANEL: u32 = rgba(0x14, 0x03, 0x1f, 255);
+/// The tabs' big panels: solid, so the sun doesn't show through the text.
+const SHEET: u32 = rgba(0x0a, 0x02, 0x16, 255);
 const GOOD: u32 = rgba(0x7d, 0xff, 0xa8, 255);
 
 /// Mod rows a page of the Mods tab shows.
@@ -41,16 +52,21 @@ pub(super) fn enabled() -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tab {
     Home,
+    Instances,
     Mods,
+    Browse,
 }
 
 /// What a press on the page hits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Hit {
     Home,
+    Instances,
     Mods,
+    Browse,
     Worlds,
     Settings,
+    Quit,
     Play,
     /// The card's button when the mods would stop the game: the Mods tab.
     FixMods,
@@ -58,6 +74,44 @@ pub(super) enum Hit {
     Restart,
     PrevPage,
     NextPage,
+    NewInstance,
+    /// Start this instance (it becomes the one the next start opens).
+    Launch(usize),
+    /// Delete this instance: the first press asks, the second deletes.
+    Delete(usize),
+    /// Download and install this registry mod, and switch it on.
+    Install(usize),
+    /// Fetch the registry again.
+    Reload,
+}
+
+/// What the Browse tab knows of Horizon's registry.
+#[derive(Default)]
+struct Browse {
+    index: Option<Arc<Index>>,
+    /// The content mods this game installs, most downloaded first.
+    listings: Vec<Listing>,
+    /// The registry's other projects (code mods, packs): not offered here.
+    others: usize,
+    /// What the worker is doing, or why it failed.
+    status: Option<(String, bool)>,
+    loading: Option<Receiver<Result<Loaded, String>>>,
+    installing: Option<(String, Receiver<Installed>)>,
+    page: usize,
+}
+
+struct Loaded {
+    index: Arc<Index>,
+    listings: Vec<Listing>,
+    others: usize,
+    /// Why the fetch failed, when the list shown is the copy from before.
+    offline: Option<String>,
+}
+
+struct Installed {
+    done: Result<Done, String>,
+    index: Option<Arc<Index>>,
+    listings: Vec<Listing>,
 }
 
 pub(super) struct Launcher {
@@ -75,6 +129,12 @@ pub(super) struct Launcher {
     note: RefCell<Option<String>>,
     /// Where each control was drawn last frame, for presses.
     hits: RefCell<Vec<(Hit, [f32; 4])>>,
+    /// LocalState, which holds every instance.
+    state: PathBuf,
+    instances: RefCell<Vec<Instance>>,
+    /// The instance whose DELETE was pressed once.
+    confirm_delete: Cell<Option<usize>>,
+    browse: RefCell<Browse>,
 }
 
 impl Launcher {
@@ -84,6 +144,7 @@ impl Launcher {
             return None;
         }
         let game_dir = saves.parent().unwrap_or(saves).to_owned();
+        let state = instances::state_dir(&game_dir);
         log::info!(
             "Sunset launcher: mods in {}",
             game_dir.join("horizon-mods").display()
@@ -98,6 +159,10 @@ impl Launcher {
             page: Cell::new(0),
             note: RefCell::default(),
             hits: RefCell::default(),
+            state,
+            instances: RefCell::default(),
+            confirm_delete: Cell::new(None),
+            browse: RefCell::default(),
         };
         launcher.refresh();
         Some(launcher)
@@ -128,6 +193,16 @@ impl Launcher {
         self.page.set(self.page.get().min(pages - 1));
         *self.checks.borrow_mut() = checks;
         *self.blocker.borrow_mut() = blocker;
+        *self.instances.borrow_mut() = instances::list(&self.state, &self.game_dir);
+    }
+
+    /// The running instance's name.
+    fn instance_name(&self) -> String {
+        self.instances
+            .borrow()
+            .iter()
+            .find(|i| i.current)
+            .map_or_else(|| instances::MAIN.to_owned(), |i| i.name.clone())
     }
 
     pub(super) fn hit(&self, x: f32, y: f32) -> Option<Hit> {
@@ -138,10 +213,13 @@ impl Launcher {
             .map(|(hit, _)| *hit)
     }
 
-    /// B or Escape: from the Mods tab back to PLAY. False when there was nowhere to go.
+    /// B or Escape: from another tab back to PLAY. False when there was nowhere to go.
     pub(super) fn back(&self) -> bool {
-        if self.tab.get() == Tab::Mods {
-            self.tab.set(Tab::Home);
+        if self.confirm_delete.take().is_some() {
+            return true;
+        }
+        if self.tab.get() != Tab::Home {
+            self.open_tab(Tab::Home);
             return true;
         }
         false
@@ -150,6 +228,229 @@ impl Launcher {
     pub(super) fn open_tab(&self, tab: Tab) {
         self.tab.set(tab);
         *self.note.borrow_mut() = None;
+        self.confirm_delete.set(None);
+        self.page.set(0);
+        self.refresh();
+        if tab == Tab::Browse {
+            let fetched = self.browse.borrow().index.is_some();
+            if !fetched {
+                self.reload();
+            }
+        }
+    }
+
+    /// Fetches Horizon's signed registry list and the index it pins, on a worker, then lists the
+    /// mods this game can install.
+    pub(super) fn reload(&self) {
+        let mut browse = self.browse.borrow_mut();
+        if browse.loading.is_some() || browse.installing.is_some() {
+            return;
+        }
+        browse.status = Some(("Checking Horizon's mod registry…".to_owned(), false));
+        let (send, receive) = channel();
+        browse.loading = Some(receive);
+        let (dist, game) = (self.state.join("registry"), self.game_dir.clone());
+        worker("sunset-registry", move || {
+            let synced = ::sunset_launcher::registry::sync(&dist, &game);
+            if let Err(why) = &synced {
+                log::warn!("Sunset launcher: registry: {why}");
+            }
+            let offline = synced.err();
+            let loaded = match mod_registry::load_index(&game, None) {
+                Ok(index) => {
+                    let listings = mod_registry::listings(&index, &game);
+                    Ok(Loaded {
+                        others: index.projects.len().saturating_sub(listings.len()),
+                        listings,
+                        index: Arc::new(index),
+                        offline,
+                    })
+                }
+                Err(e) => Err(offline.unwrap_or(e)),
+            };
+            let _ = send.send(loaded);
+        });
+    }
+
+    /// Installs registry mod `i` of the list on a worker, checked as the game's own browser checks
+    /// it (the author's signature, the SHA-256, no code), then switches it on.
+    pub(super) fn install(&self, i: usize) {
+        let mut browse = self.browse.borrow_mut();
+        let (Some(index), Some(listing)) = (browse.index.clone(), browse.listings.get(i).cloned())
+        else {
+            return;
+        };
+        if browse.loading.is_some() || browse.installing.is_some() {
+            return;
+        }
+        if listing.installed.as_deref() == Some(listing.version.as_str()) {
+            return;
+        }
+        log::info!(
+            "Sunset launcher: installing {} {}",
+            listing.id,
+            listing.version
+        );
+        browse.status = Some((format!("Downloading {}…", listing.name), false));
+        let (send, receive) = channel();
+        browse.installing = Some((listing.id.clone(), receive));
+        let game = self.game_dir.clone();
+        worker("sunset-install", move || {
+            let (mut done, index) = mod_registry::install_current(
+                index,
+                &game,
+                &listing.id,
+                &::sunset_launcher::registry::get,
+            );
+            if let Ok(d) = &done
+                && let Err(e) = ::sunset_launcher::set_on(&game, &d.id, true)
+            {
+                done = Err(format!(
+                    "installed, but horizon-mods.txt couldn't be saved: {e}"
+                ));
+            }
+            let listings = index
+                .as_ref()
+                .map_or_else(Vec::new, |index| mod_registry::listings(index, &game));
+            let _ = send.send(Installed {
+                done,
+                index,
+                listings,
+            });
+        });
+    }
+
+    /// Takes what the workers finished.
+    fn poll(&self) {
+        let mut browse = self.browse.borrow_mut();
+        if let Some(receive) = &browse.loading {
+            match receive.try_recv() {
+                Ok(Ok(loaded)) => {
+                    log::info!(
+                        "Sunset launcher: registry: {} installable mods, {} other projects",
+                        loaded.listings.len(),
+                        loaded.others
+                    );
+                    browse.status = loaded.offline.map(|why| {
+                        (
+                            format!("Offline: showing the list from before ({why})"),
+                            true,
+                        )
+                    });
+                    browse.index = Some(loaded.index);
+                    browse.listings = loaded.listings;
+                    browse.others = loaded.others;
+                    browse.loading = None;
+                }
+                Ok(Err(why)) => {
+                    browse.status = Some((format!("Couldn't reach the registry: {why}"), true));
+                    browse.loading = None;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    browse.status = Some(("The registry check stopped.".to_owned(), true));
+                    browse.loading = None;
+                }
+            }
+        }
+        let mut installed = false;
+        if let Some((id, receive)) = &browse.installing {
+            match receive.try_recv() {
+                Ok(got) => {
+                    browse.status = Some(match &got.done {
+                        Ok(d) => {
+                            log::info!(
+                                "Sunset launcher: installed {} {} ({})",
+                                d.id,
+                                d.version,
+                                if d.verified { "signed" } else { "unsigned" }
+                            );
+                            installed = true;
+                            let how = if d.verified {
+                                "signature checked"
+                            } else {
+                                "checksum checked, unsigned"
+                            };
+                            (
+                                format!(
+                                    "Installed {} {} ({how}) and switched on.",
+                                    d.id, d.version
+                                ),
+                                false,
+                            )
+                        }
+                        Err(why) => {
+                            log::warn!("Sunset launcher: install of {id} failed: {why}");
+                            (format!("Couldn't install {id}: {why}"), true)
+                        }
+                    });
+                    if let Some(index) = got.index {
+                        browse.index = Some(index);
+                        browse.listings = got.listings;
+                    }
+                    browse.installing = None;
+                }
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    browse.status = Some(("The install stopped.".to_owned(), true));
+                    browse.installing = None;
+                }
+            }
+        }
+        drop(browse);
+        if installed {
+            self.refresh();
+        }
+    }
+
+    pub(super) fn new_instance(&self) {
+        match instances::create(&self.state, &self.game_dir) {
+            Ok(name) => {
+                log::info!("Sunset launcher: made instance {name}");
+                *self.note.borrow_mut() = Some(format!("Made {name}. LAUNCH starts it."));
+            }
+            Err(e) => *self.note.borrow_mut() = Some(format!("Couldn't make an instance: {e}")),
+        }
+        self.refresh();
+    }
+
+    /// Makes instance `i` the one the app starts, and restarts into it.
+    pub(super) fn launch(&self, i: usize) {
+        let Some(instance) = self.instances.borrow().get(i).cloned() else {
+            return;
+        };
+        if instance.current {
+            return;
+        }
+        match instances::select(&self.state, &instance.name) {
+            Ok(()) => {
+                log::info!("Sunset launcher: switching to instance {}", instance.name);
+                crate::logging::flush();
+                *self.note.borrow_mut() = Some(format!("Starting {}…", instance.name));
+                ::sunset_launcher::restart();
+            }
+            Err(e) => *self.note.borrow_mut() = Some(format!("Couldn't switch: {e}")),
+        }
+    }
+
+    pub(super) fn delete(&self, i: usize) {
+        if self.confirm_delete.get() != Some(i) {
+            self.confirm_delete.set(Some(i));
+            return;
+        }
+        self.confirm_delete.set(None);
+        let Some(instance) = self.instances.borrow().get(i).cloned() else {
+            return;
+        };
+        *self.note.borrow_mut() = Some(
+            match instances::delete(&self.state, &self.game_dir, &instance.name) {
+                Ok(()) => {
+                    log::info!("Sunset launcher: deleted instance {}", instance.name);
+                    format!("Deleted {}.", instance.name)
+                }
+                Err(e) => format!("Couldn't delete {}: {e}", instance.name),
+            },
+        );
         self.refresh();
     }
 
@@ -183,9 +484,20 @@ impl Launcher {
     }
 
     pub(super) fn page(&self, delta: isize) {
-        let pages = self.checks.borrow().len().div_ceil(ROWS).max(1);
-        let page = (self.page.get() as isize + delta).clamp(0, pages as isize - 1);
-        self.page.set(page as usize);
+        let step = |page: usize, len: usize| {
+            let pages = len.div_ceil(ROWS).max(1);
+            (page as isize + delta).clamp(0, pages as isize - 1) as usize
+        };
+        if self.tab.get() == Tab::Browse {
+            let mut browse = self.browse.borrow_mut();
+            browse.page = step(browse.page, browse.listings.len());
+        } else if self.tab.get() == Tab::Instances {
+            self.page
+                .set(step(self.page.get(), self.instances.borrow().len()));
+        } else {
+            self.page
+                .set(step(self.page.get(), self.checks.borrow().len()));
+        }
     }
 
     pub(super) fn draw(
@@ -201,12 +513,15 @@ impl Launcher {
             *self.note.borrow_mut() =
                 Some("Close Sunset and open it again to apply the mods.".to_owned());
         }
+        self.poll();
         self.hits.borrow_mut().clear();
         f.background(atlas, batch);
         self.header(&mut f, atlas, batch, cursor);
         match self.tab.get() {
             Tab::Home => self.home(&mut f, atlas, batch, cursor, last_world),
+            Tab::Instances => self.instances_tab(&mut f, atlas, batch, cursor),
             Tab::Mods => self.mods(&mut f, atlas, batch, cursor),
+            Tab::Browse => self.browse_tab(&mut f, atlas, batch, cursor),
         }
         // The controller's buttons, bottom right.
         let mut x = 1232.0;
@@ -258,14 +573,20 @@ impl Launcher {
             rgba(5, 1, 13, 0),
         );
         f.sun_logo(atlas, batch, 48.0, 28.0, 40.0);
-        f.text(atlas, batch, "SUNSET", 102.0, 36.0, 28.0, TEXT);
+        f.text(atlas, batch, "SUNSET", 102.0, 30.0, 28.0, TEXT);
+        let instance = format!("INSTANCE: {}", self.instance_name());
+        f.text(atlas, batch, &instance, 102.0, 62.0, 12.0, CYAN);
+        let tab = self.tab.get();
         let tabs = [
-            (Hit::Home, "PLAY", self.tab.get() == Tab::Home),
-            (Hit::Mods, "MODS", self.tab.get() == Tab::Mods),
+            (Hit::Home, "PLAY", tab == Tab::Home),
+            (Hit::Instances, "INSTANCES", tab == Tab::Instances),
+            (Hit::Mods, "MODS", tab == Tab::Mods),
+            (Hit::Browse, "BROWSE", tab == Tab::Browse),
             (Hit::Worlds, "WORLDS", false),
             (Hit::Settings, "SETTINGS", false),
+            (Hit::Quit, "QUIT", false),
         ];
-        let mut x = 330.0;
+        let mut x = 300.0;
         for (hit, label, active) in tabs {
             let w = f.text_w(atlas, label, 16.0) + 36.0;
             let rect = [x, 28.0, w, 42.0];
@@ -317,7 +638,7 @@ impl Launcher {
         let card_h =
             250.0 + lines.len() as f32 * 20.0 + if self.changed.get() { 24.0 } else { 0.0 };
         let card = [48.0, 672.0 - card_h, 440.0, card_h];
-        f.fill(atlas, batch, card, rgba(0x0a, 0x02, 0x16, 217));
+        f.fill(atlas, batch, card, SHEET);
         f.outline(
             atlas,
             batch,
@@ -383,14 +704,15 @@ impl Launcher {
 
     fn mods(&self, f: &mut Frame, atlas: &HudAtlas, batch: &mut HudBatch, cursor: (f32, f32)) {
         let panel = [48.0, 104.0, 1184.0, 516.0];
-        f.fill(atlas, batch, panel, rgba(0x0a, 0x02, 0x16, 225));
+        f.fill(atlas, batch, panel, SHEET);
         f.outline(atlas, batch, panel, 2.0, rgba(0xe0, 0x6b, 0xff, 102));
         let checks = self.checks.borrow();
         let on = checks.iter().filter(|c| c.on).count();
         f.text(atlas, batch, "MODS", 76.0, 128.0, 24.0, TEXT);
         let summary = format!(
-            "{} installed · {on} on · folder LocalState\\game\\horizon-mods",
-            checks.len()
+            "{} installed · {on} on · instance {}",
+            checks.len(),
+            self.instance_name()
         );
         f.text(atlas, batch, &summary, 200.0, 134.0, 14.0, MUTED);
         // What stops play, else what a restart would do.
@@ -444,9 +766,9 @@ impl Launcher {
         y = y.max(206.0);
         if checks.is_empty() {
             let lines = [
-                "No mods yet.",
-                "Upload .hmod files with Device Portal to LocalState\\game\\horizon-mods,",
-                "then open this tab again.",
+                "No mods in this instance yet.",
+                "BROWSE installs mods from Horizon's registry. Mods made elsewhere go in this",
+                "instance's horizon-mods folder (Device Portal, LocalState).",
             ];
             for l in lines {
                 f.text(atlas, batch, l, 76.0, y, 16.0, MUTED);
@@ -582,6 +904,354 @@ impl Launcher {
         } else {
             f.text(atlas, batch, "CAN'T RUN", sw[0], sw[1] + 10.0, 13.0, DUSK);
         }
+    }
+
+    /// A button with its label centred: `solid` ones are the sun's gradient.
+    #[allow(clippy::too_many_arguments)]
+    fn button(
+        &self,
+        f: &mut Frame,
+        atlas: &HudAtlas,
+        batch: &mut HudBatch,
+        cursor: (f32, f32),
+        hit: Hit,
+        label: &str,
+        rect: [f32; 4],
+        style: ButtonStyle,
+    ) {
+        let hovered = self.control(f, hit, label, rect, WidgetKind::Button, cursor);
+        let color = match style {
+            ButtonStyle::Solid => {
+                f.fill_gradient(atlas, batch, rect, SUN, DUSK);
+                NIGHT
+            }
+            ButtonStyle::Outline => {
+                f.fill(atlas, batch, rect, PANEL);
+                f.outline(atlas, batch, rect, 2.0, NEON);
+                TEXT
+            }
+            ButtonStyle::Danger => {
+                f.fill(atlas, batch, rect, PANEL);
+                f.outline(atlas, batch, rect, 2.0, DUSK);
+                DUSK
+            }
+        };
+        if hovered {
+            f.outline(atlas, batch, rect, 3.0, CYAN);
+        }
+        let size = 14.0;
+        let tw = f.text_w(atlas, label, size);
+        f.text(
+            atlas,
+            batch,
+            label,
+            rect[0] + (rect[2] - tw) / 2.0,
+            rect[1] + (rect[3] - size) / 2.0 + 1.0,
+            size,
+            color,
+        );
+    }
+
+    /// The tab's sheet, its title and the line beside it.
+    fn sheet(
+        &self,
+        f: &mut Frame,
+        atlas: &HudAtlas,
+        batch: &mut HudBatch,
+        title: &str,
+        line: &str,
+    ) {
+        let panel = [48.0, 104.0, 1184.0, 516.0];
+        f.fill(atlas, batch, panel, SHEET);
+        f.outline(atlas, batch, panel, 2.0, rgba(0xe0, 0x6b, 0xff, 102));
+        f.text(atlas, batch, title, 76.0, 128.0, 24.0, TEXT);
+        let x = 76.0 + f.text_w(atlas, title, 24.0) + 24.0;
+        f.text(atlas, batch, line, x, 134.0, 14.0, MUTED);
+    }
+
+    /// PREV and NEXT under the rows, when there is more than one page.
+    fn pager(
+        &self,
+        f: &mut Frame,
+        atlas: &HudAtlas,
+        batch: &mut HudBatch,
+        cursor: (f32, f32),
+        page: usize,
+        len: usize,
+    ) {
+        let pages = len.div_ceil(ROWS);
+        if pages <= 1 {
+            return;
+        }
+        let label = format!("PAGE {} OF {pages}", page + 1);
+        f.text(atlas, batch, &label, 560.0, 586.0, 13.0, MUTED);
+        for (hit, label, x) in [
+            (Hit::PrevPage, "< PREV", 420.0),
+            (Hit::NextPage, "NEXT >", 720.0),
+        ] {
+            self.button(
+                f,
+                atlas,
+                batch,
+                cursor,
+                hit,
+                label,
+                [x, 578.0, 120.0, 30.0],
+                ButtonStyle::Outline,
+            );
+        }
+    }
+
+    fn instances_tab(
+        &self,
+        f: &mut Frame,
+        atlas: &HudAtlas,
+        batch: &mut HudBatch,
+        cursor: (f32, f32),
+    ) {
+        self.sheet(
+            f,
+            atlas,
+            batch,
+            "INSTANCES",
+            "Each has its own mods, worlds, resource packs and shader packs.",
+        );
+        self.button(
+            f,
+            atlas,
+            batch,
+            cursor,
+            Hit::NewInstance,
+            "+ NEW INSTANCE",
+            [944.0, 120.0, 260.0, 36.0],
+            ButtonStyle::Solid,
+        );
+        let mut y = 172.0;
+        if let Some(note) = self.note.borrow().as_deref() {
+            f.text(atlas, batch, note, 76.0, y, 13.0, SUN);
+        }
+        y += 28.0;
+        let list = self.instances.borrow();
+        let first = self.page.get() * ROWS;
+        for (i, instance) in list.iter().enumerate().skip(first).take(ROWS) {
+            let row = [76.0, y, 1128.0, 64.0];
+            let [x, _, w, _] = row;
+            f.fill(atlas, batch, row, PANEL);
+            if instance.current {
+                f.outline(atlas, batch, row, 2.0, CYAN);
+            }
+            f.text(atlas, batch, &instance.name, x + 20.0, y + 12.0, 17.0, TEXT);
+            let detail = format!(
+                "{} mod{} · {} world{}",
+                instance.mods,
+                if instance.mods == 1 { "" } else { "s" },
+                instance.worlds,
+                if instance.worlds == 1 { "" } else { "s" },
+            );
+            f.text(atlas, batch, &detail, x + 20.0, y + 38.0, 13.0, MUTED);
+            if instance.current {
+                f.text(
+                    atlas,
+                    batch,
+                    "RUNNING NOW",
+                    x + w - 320.0,
+                    y + 25.0,
+                    14.0,
+                    CYAN,
+                );
+            } else {
+                let launch = [x + w - 340.0, y + 14.0, 150.0, 36.0];
+                self.button(
+                    f,
+                    atlas,
+                    batch,
+                    cursor,
+                    Hit::Launch(i),
+                    "LAUNCH",
+                    launch,
+                    ButtonStyle::Solid,
+                );
+            }
+            if instance.name != instances::MAIN && !instance.current {
+                let label = if self.confirm_delete.get() == Some(i) {
+                    "SURE? PRESS AGAIN"
+                } else {
+                    "DELETE"
+                };
+                let rect = [x + w - 176.0, y + 14.0, 160.0, 36.0];
+                self.button(
+                    f,
+                    atlas,
+                    batch,
+                    cursor,
+                    Hit::Delete(i),
+                    label,
+                    rect,
+                    ButtonStyle::Danger,
+                );
+            }
+            y += 72.0;
+        }
+        self.pager(f, atlas, batch, cursor, self.page.get(), list.len());
+    }
+
+    fn browse_tab(
+        &self,
+        f: &mut Frame,
+        atlas: &HudAtlas,
+        batch: &mut HudBatch,
+        cursor: (f32, f32),
+    ) {
+        let browse = self.browse.borrow();
+        let line = if browse.index.is_some() {
+            format!(
+                "{} mods from Horizon's registry · installs into {}",
+                browse.listings.len(),
+                self.instance_name()
+            )
+        } else {
+            format!(
+                "Horizon's mod registry · installs into {}",
+                self.instance_name()
+            )
+        };
+        self.sheet(f, atlas, batch, "BROWSE", &line);
+        let busy = browse.loading.is_some() || browse.installing.is_some();
+        if !busy {
+            self.button(
+                f,
+                atlas,
+                batch,
+                cursor,
+                Hit::Reload,
+                "RELOAD",
+                [1054.0, 120.0, 150.0, 36.0],
+                ButtonStyle::Outline,
+            );
+        }
+        let mut y = 172.0;
+        if let Some((status, failed)) = &browse.status {
+            for l in f.wrap(atlas, status, 13.0, 760.0, 2) {
+                f.text(
+                    atlas,
+                    batch,
+                    &l,
+                    76.0,
+                    y,
+                    13.0,
+                    if *failed { DUSK } else { SUN },
+                );
+                y += 18.0;
+            }
+        } else if browse.index.is_some() {
+            let others = format!(
+                "Content mods only: the registry's {} other projects (code mods, packs) need a PC or a Sunset build.",
+                browse.others
+            );
+            for l in f.wrap(atlas, &others, 12.0, 760.0, 2) {
+                f.text(atlas, batch, &l, 76.0, y, 12.0, MUTED);
+                y += 17.0;
+            }
+        }
+        if self.changed.get() && !busy {
+            self.button(
+                f,
+                atlas,
+                batch,
+                cursor,
+                Hit::Restart,
+                "RESTART TO APPLY",
+                [904.0, 166.0, 300.0, 34.0],
+                ButtonStyle::Solid,
+            );
+        }
+        let y = 212.0f32.max(y + 6.0);
+        let installing = browse.installing.as_ref().map(|(id, _)| id.as_str());
+        let row_h = ((570.0 - y) / ROWS as f32).min(76.0);
+        let mut ry = y;
+        for (i, l) in browse
+            .listings
+            .iter()
+            .enumerate()
+            .skip(browse.page * ROWS)
+            .take(ROWS)
+        {
+            let row = [76.0, ry, 1128.0, row_h - 6.0];
+            let [x, _, w, h] = row;
+            f.fill(atlas, batch, row, PANEL);
+            f.text(atlas, batch, &l.name, x + 16.0, ry + 8.0, 16.0, TEXT);
+            let meta = format!(
+                "v{} · by {} · {} downloads",
+                l.version,
+                if l.authors.is_empty() {
+                    "unknown".to_owned()
+                } else {
+                    l.authors.join(", ")
+                },
+                l.downloads
+            );
+            let mx = x + 16.0 + f.text_w(atlas, &l.name, 16.0) + 14.0;
+            // Not under the button: a long name leaves the details out.
+            if mx + f.text_w(atlas, &meta, 12.0) < x + w - 210.0 {
+                f.text(atlas, batch, &meta, mx, ry + 10.0, 12.0, MUTED);
+            }
+            if let Some(summary) = f.wrap(atlas, &l.summary, 12.0, w - 240.0, 2).first() {
+                f.text(atlas, batch, summary, x + 16.0, ry + 34.0, 12.0, MUTED);
+            }
+            let rect = [x + w - 196.0, ry + (h - 36.0) / 2.0, 180.0, 36.0];
+            if installing == Some(l.id.as_str()) {
+                f.text(
+                    atlas,
+                    batch,
+                    "INSTALLING…",
+                    rect[0] + 20.0,
+                    rect[1] + 11.0,
+                    14.0,
+                    SUN,
+                );
+            } else if l.installed.as_deref() == Some(l.version.as_str()) {
+                f.text(
+                    atlas,
+                    batch,
+                    "INSTALLED",
+                    rect[0] + 36.0,
+                    rect[1] + 11.0,
+                    14.0,
+                    GOOD,
+                );
+            } else if !busy {
+                let label = if l.installed.is_some() {
+                    "UPDATE"
+                } else {
+                    "INSTALL"
+                };
+                self.button(
+                    f,
+                    atlas,
+                    batch,
+                    cursor,
+                    Hit::Install(i),
+                    label,
+                    rect,
+                    ButtonStyle::Solid,
+                );
+            }
+            ry += row_h;
+        }
+        self.pager(f, atlas, batch, cursor, browse.page, browse.listings.len());
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ButtonStyle {
+    Solid,
+    Outline,
+    Danger,
+}
+
+fn worker(name: &str, work: impl FnOnce() + Send + 'static) {
+    if let Err(e) = std::thread::Builder::new().name(name.into()).spawn(work) {
+        log::warn!("Sunset launcher: {name} did not start: {e}");
     }
 }
 

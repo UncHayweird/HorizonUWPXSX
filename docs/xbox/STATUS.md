@@ -123,6 +123,32 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
+## Build 27 (2026-12-14): mod downloads on the console, instances, quit
+
+Console test of build 26 (user's logs): the launcher page worked; Day Counter switched on, RESTART
+NOW suspended and relaunched the app, and the next start loaded "content from 1 mod(s)". The user
+asked for downloads and instances next, and a way to quit.
+
+What build 27 adds:
+- `xbox/sunset-launcher/src/registry.rs`: the PC launcher's registry steps, with Horizon's own
+  code (`horizon_release_sign::dist_store::refresh` against `horizon_addresses::DIST_BASES`,
+  the keys built into Horizon, then the index the verified list pins, checked by size and
+  SHA-256 and stored with `index::record::store` in the game folder). Signed lists are kept in
+  `LocalState\registry`. Offline, the last verified copy is used. Checked from Linux against
+  the live hosts: 374 projects; a content mod (trinketlantern) downloaded and passed
+  `index::check_file`.
+- BROWSE tab: that sync on a worker, then `mod_registry::listings` (content mods only) and
+  `mod_registry::install_current` with the port's downloader (ureq, https only), then
+  `mod.<id>:true`. Horizon's own in-game browser reads the same index, so it would now work too.
+- `xbox/sunset-launcher/src/instances.rs` and `xbox/uwp-host` (`Folders::game`): instances as
+  above (START-HERE). Names: letters, digits, spaces, `-`, `_`, at most 32; the host checks the
+  same rule. The output log prints `Game folder (instance): ...`.
+- QUIT tab (`Action::Quit`), opaque panels (the sun showed through MODS), the instance's name
+  under the logo.
+
+Not done: WebAssembly and native mods from the registry, resource and shader packs, search.
+The fps overlay seen over the tabs in build 26's screenshots wasn't looked into.
+
 ## Build 26 (2026-12-14): the launcher page and its mod checker
 
 - **What the user saw on build 25:** two mods uploaded to `LocalState\game\horizon-mods\` did

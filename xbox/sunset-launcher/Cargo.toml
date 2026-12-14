@@ -8,7 +8,11 @@ description = "Sunset's launcher logic (unofficial personal port): which install
 
 # Built as a path dependency of Horizon's horizon-client; it has no workspace of its own.
 [dependencies]
-horizon-mod-package = { path = "../../horizon/crates/horizon-mod-package", default-features = false }
+horizon-mod-package = { path = "../../horizon/crates/horizon-mod-package", default-features = false, features = ["index"] }
+# Horizon's signed registry list (the same checks its PC launcher makes) and where it is served.
+horizon-release-sign = { path = "../../horizon/crates/horizon-release-sign" }
+horizon-addresses = { path = "../../horizon/crates/horizon-addresses" }
+ureq = { version = "2", default-features = false, features = ["tls"] }
 
 [target.'cfg(target_vendor = "uwp")'.dependencies.windows]
 version = "0.62"

@@ -8,6 +8,9 @@
 //!   (Horizon's loader then quits at once), so the launcher can say so before that happens.
 //! - [`set_on`]: switch a mod on or off in `horizon-mods.txt`.
 //! - [`restart`]: start the game again, as mods are read only at start-up.
+pub mod instances;
+pub mod registry;
+
 use horizon_mod_package::{
     Package,
     dependencies::{self, Overrides},

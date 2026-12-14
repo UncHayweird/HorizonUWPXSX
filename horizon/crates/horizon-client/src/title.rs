@@ -1944,7 +1944,15 @@ impl Title {
         };
         match hit {
             Hit::Home => launcher.open_tab(Tab::Home),
+            Hit::Instances => launcher.open_tab(Tab::Instances),
             Hit::Mods | Hit::FixMods => launcher.open_tab(Tab::Mods),
+            Hit::Browse => launcher.open_tab(Tab::Browse),
+            Hit::Quit => return Action::Quit,
+            Hit::NewInstance => launcher.new_instance(),
+            Hit::Launch(i) => launcher.launch(i),
+            Hit::Delete(i) => launcher.delete(i),
+            Hit::Install(i) => launcher.install(i),
+            Hit::Reload => launcher.reload(),
             Hit::Toggle(i) => launcher.toggle(i),
             Hit::Restart => launcher.restart(),
             Hit::PrevPage => launcher.page(-1),

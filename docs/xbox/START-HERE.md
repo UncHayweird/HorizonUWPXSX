@@ -32,15 +32,29 @@ open is closed:
   back starts afresh at the title with nothing lost. Closed: don't spend more on it.
 - Horizon's boot screen is replaced by the splash colour on Xbox (build 25).
 
-## Build 26 (under test): the launcher page
+## Build 27 (under test): a launcher with mod downloads and instances
 
-On Xbox the title menu is now Sunset's launcher page (`horizon-client/src/title/sunset_launcher.rs`,
-logic in `xbox/sunset-launcher`): PLAY (last world), MODS (each mod's kind, whether it can run,
-a switch, a restart to apply), WORLDS, SETTINGS. PLAY refuses while the switched-on mods would make
-Horizon's loader quit at start-up. `SUNSET_LAUNCHER=0` in `environment.txt` brings back Horizon's
-menu. Details and what's not done yet: STATUS.md, "Build 26". To check on the console: the page
-draws right at 1080p; the Day Counter switch, RESTART NOW (does the console restart?), and
-Day Counter in a world (the day on the action bar). Freecam+ is native: "CAN'T RUN".
+Build 26 passed on the console: the launcher page drew, the mod switch and RESTART NOW worked
+(Day Counter loaded after the restart). The user then asked for a real launcher (2026-12-14):
+download and install mods on the console, and instances, like a PC launcher with separate game
+folders, but in Sunset's own look (Bandit Launcher screenshots were UX ideas only).
+
+Build 27 adds to the launcher page (`horizon-client/src/title/sunset_launcher.rs`, logic in
+`xbox/sunset-launcher`):
+- BROWSE: fetches Horizon's signed registry list on the console, checks it with the keys built
+  into Horizon, fetches the index it pins (`registry.rs`), lists the content mods this game can
+  install and installs one with Horizon's own `mod_registry::install_current` (author's
+  signature, SHA-256, no code), then switches it on. Code mods and packs aren't offered.
+- INSTANCES: Main is `LocalState\game`; others are `LocalState\instances\<name>`, each with its
+  own mods, worlds and packs. LAUNCH writes `LocalState\instance.txt` and restarts; the host
+  starts that folder (`xbox/uwp-host`, `Folders::game`). NEW INSTANCE copies options.txt only.
+  DELETE asks twice; Main and the running instance can't be deleted.
+- QUIT, solid panels, the instance's name under the logo.
+Details: STATUS.md, "Build 27". To check on the console: BROWSE lists mods and an install works
+(Wi-Fi needed); INSTANCES: new, launch, a mod in one instance only; QUIT.
+
+Xbox Store question (user, 2026-12-14), answered: downloads would still work technically, but a
+Store release needs Mojang's permission first; data-only mods fit, downloaded code likely doesn't.
 
 ## Next, in order
 
@@ -63,6 +77,8 @@ Day Counter in a world (the day on the action bar). Freecam+ is native: "CAN'T R
      - Horizon's in-game Mods page and Browse Mods are behind `horizon-extras`, which ground rule
        4 leaves out. Turning on just that page is the user's call.
    - If the title screen shows Horizon's name or logo, change that (ground rule 5).
+   - Done so far: builds 26 and 27 (above). Open: WebAssembly mods, native mods built in CI,
+     resource and shader packs from the registry, a search box on BROWSE.
 2. **Online sign-in**: waiting on Mojang approving the user's Azure app ([AZURE-SETUP.md](AZURE-SETUP.md)).
    Start only when the user says it's approved.
 3. **Series S and Xbox One.**

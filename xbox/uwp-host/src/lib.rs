@@ -66,9 +66,18 @@ pub struct Folders {
 }
 
 impl Folders {
-    /// Saves, `options.txt` and resource packs (the game's `--game-dir`).
+    /// Saves, `options.txt`, mods and packs (the game's `--game-dir`): `LocalState\game`, or the
+    /// instance `LocalState\instance.txt` names (`LocalState\instances\<name>`, made by the
+    /// launcher page) when that folder is there.
     pub fn game(&self) -> PathBuf {
-        self.local_state.join("game")
+        let main = self.local_state.join("game");
+        let Ok(text) = std::fs::read_to_string(self.local_state.join("instance.txt")) else {
+            return main;
+        };
+        match instance_folder(&self.local_state, text.trim()) {
+            Some(dir) if dir.is_dir() => dir,
+            _ => main,
+        }
     }
 
     /// Logs and crash reports (`--home`, `HORIZON_HOME`).
@@ -147,6 +156,7 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
         option_env!("XBOX_BUILD_ID").unwrap_or("local"),
     );
     println!("LocalState: {}", folders.local_state.display());
+    println!("Game folder (instance): {}", folders.game().display());
     // SAFETY: still no other thread.
     unsafe { set_environment_from_file(&folders) };
     if !resources.join(MANIFEST).is_file() {
@@ -466,6 +476,17 @@ unsafe fn set_environment_from_file(folders: &Folders) {
 
 /// The `NAME=value` pairs of an `environment.txt`, trimmed; a line without `=`, or with no
 /// name, is left out.
+/// The folder of instance `name`, if `name` can name one (the launcher's rule: letters, digits,
+/// spaces, `-` and `_`, at most 32, no space at either end, not "Main", which is `game`).
+fn instance_folder(local_state: &std::path::Path, name: &str) -> Option<PathBuf> {
+    let ok = !name.is_empty()
+        && name.len() <= 32
+        && name.trim() == name
+        && name != "Main"
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_'));
+    ok.then(|| local_state.join("instances").join(name))
+}
+
 fn environment_lines(text: &str) -> impl Iterator<Item = (&str, &str)> {
     text.lines()
         .map(|line| line.trim_start_matches('\u{feff}').trim())

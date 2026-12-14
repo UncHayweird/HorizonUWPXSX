@@ -96,3 +96,42 @@ fn set_on_keeps_the_files_other_lines() {
         "mod.a:true\nmod.b:true\nkey.a.zoom:key.keyboard.c\nwasm.memory_cap_mib:256\n"
     );
 }
+
+#[test]
+fn instances_are_made_switched_to_and_deleted() {
+    use crate::instances::{self, MAIN};
+    let state = tempfile::tempdir().unwrap();
+    let main = state.path().join("game");
+    fs::create_dir_all(main.join("saves").join("World")).unwrap();
+    fs::write(main.join("options.txt"), "guiScale:4\n").unwrap();
+    assert_eq!(instances::state_dir(&main), state.path());
+
+    let made = instances::create(state.path(), &main).unwrap();
+    assert_eq!(made, "Instance 2");
+    let dir = state.path().join("instances").join("Instance 2");
+    assert_eq!(fs::read_to_string(dir.join("options.txt")).unwrap(), "guiScale:4\n");
+    assert_eq!(instances::state_dir(&dir), state.path());
+
+    let list = instances::list(state.path(), &main);
+    let names: Vec<_> = list.iter().map(|i| (i.name.as_str(), i.current, i.worlds)).collect();
+    assert_eq!(names, [(MAIN, true, 1), ("Instance 2", false, 0)]);
+
+    instances::select(state.path(), "Instance 2").unwrap();
+    assert_eq!(instances::selected(state.path()).as_deref(), Some("Instance 2"));
+    assert!(instances::select(state.path(), "Nope").is_err());
+    // Not the running one, and never Main.
+    assert!(instances::delete(state.path(), &dir, "Instance 2").is_err());
+    assert!(instances::delete(state.path(), &dir, MAIN).is_err());
+    instances::delete(state.path(), &main, "Instance 2").unwrap();
+    assert!(!dir.exists());
+    assert_eq!(instances::selected(state.path()), None);
+}
+
+#[test]
+fn instance_names_cannot_leave_the_folder() {
+    use crate::instances::valid_name;
+    assert!(valid_name("Instance 2"));
+    for bad in ["", "..", "a/b", "a\\b", " x", "C:", &"x".repeat(33)] {
+        assert!(!valid_name(bad), "{bad}");
+    }
+}
