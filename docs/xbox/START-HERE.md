@@ -88,9 +88,17 @@ Store release needs Mojang's permission first; data-only mods fit, downloaded co
    - Unknown, test first: whether a Dev Mode app may install a package itself
      (`PackageManager.AddPackageAsync`/`RequestAddPackageAsync`, maybe the restricted
      `packageManagement` capability). If it may not, the launcher only says that an update is out.
-3. **Online sign-in**: waiting on Mojang approving the user's Azure app ([AZURE-SETUP.md](AZURE-SETUP.md)).
+3. **Follow Horizon's releases automatically** (user approved the plan 2026-12-14; start after
+   build 27 passes). A scheduled Actions job (daily) checks https://github.com/horizon-rust/horizon
+   for a new release, merges it into `horizon/` keeping the port's changes (UPSTREAM-CHANGES.md),
+   and builds Sunset. Clean merge and build: a "testing" build for the user to try on the console
+   before it replaces a working one. Conflict or failed build: open an issue, nothing ships.
+   Update UPSTREAM-CHANGES.md's base commit on each merge. With item 2 (updates from the
+   launcher), the console then updates itself. A new Minecraft version still needs the game data
+   prepared again on the user's PC; the user isn't concerned about that for now (waiting on Mojang).
+4. **Online sign-in**: waiting on Mojang approving the user's Azure app ([AZURE-SETUP.md](AZURE-SETUP.md)).
    Start only when the user says it's approved.
-4. **Series S and Xbox One.**
+5. **Series S and Xbox One.**
 
 User to-dos on GitHub (remind once): set the repo description to `Sunset: an unofficial,
 personal UWP game port.`; delete branch `claude/fervent-goldberg-057seu`.
