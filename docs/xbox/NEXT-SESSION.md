@@ -1,4 +1,4 @@
-# Handoff to the next session (updated 2026-12-13: build 22 showed the suspend arrives inside the window's message wait and deadlocks with the loop; build 23 saves inside the system's event and waits for the suspend test, going to Home only; launcher designed)
+# Handoff to the next session (updated 2026-12-14: build 23 suspends properly with the world saved, but the console ends it while suspended at Home; build 24 logs how the last run ended and the memory limit; launcher designed)
 
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
@@ -15,10 +15,26 @@ ms) went through on both starts, with the cores at 1.0 to 1.5 s ("Console test 1
 Left for another app, build 21 froze and the console ended it ("Console test 13"); build 22
 stops drawing while the window is hidden.
 
-## Start here (the session after build 23's suspend test)
+## Start here (the session after build 24's suspend test)
+
+Build 23 passed the save part: the world is saved inside the system's suspend event (319 ms,
+deadline 5 s). The console then ended the suspended game while it sat at Home, and it started
+again on return (STATUS.md, "Console test 15"). Build 24 only adds logs. Read in `output.txt`
+(the run on return) the `Activated: … the last run was …` line, and in `output-previous.txt`
+the `memory N of M MiB` on the suspend line and any `App memory limit changing` line.
+
+- `terminated by the system` with a limit lowered below the use: memory. Free what a suspended
+  game needn't keep (`IDXGIDevice3::Trim`, dropping chunk meshes and caches on suspend, or a
+  lower render distance), or accept it: the world is saved.
+- `terminated by the system` with no limit change: a console rule (Dev Mode sideloaded games may
+  not be kept suspended); accept it, and say so to the user.
+- `closed by the user` or `not running`: the console relaunched rather than resumed; look at
+  how the tile was selected.
+
+Older notes for this test follow.
 
 You get this file plus, most likely, the user's `output.txt`, `output-previous.txt` and
-`latest.log` from build 23 (`horizon-port-23`) after the suspend test. They were asked: install
+`latest.log` from build 24 (`horizon-port-24`) after the suspend test. They were asked: install
 over the old build, open a world, press the Xbox button, go to Home only (no other game or app),
 wait a full minute, go back to Sunset, note what shows, quit, send the logs. Build 22's result is
 STATUS.md, "Console test 14": the suspend comes on the window's thread inside the loop's

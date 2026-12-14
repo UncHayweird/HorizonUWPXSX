@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-13 (build 22's suspend test: the console raises the suspend inside the window's message wait, which doesn't return until the suspend is answered, so the game could only be suspended without its save, and was then ended while away; build 23 saves inside the system's event. Earlier: build 21 froze when left; build 21's first start reaches the world with the six cores at 1.0 to 1.5 s; build 18 adds DXC built from its open-source code; the Xbox Store looked into).
+Last updated: 2026-12-14 (build 23's suspend test: the game saves and is suspended properly, but the console ended it while it sat suspended at Home, so it started again on return; build 24 logs why: how the last run ended and the memory limit. Earlier: build 22 found the suspend arrives inside the window's message wait; build 21's first start reaches the world with the six cores at 1.0 to 1.5 s; build 18 adds DXC built from its open-source code; the Xbox Store looked into).
 
 ## Where things stand
 
@@ -122,6 +122,37 @@ through Device Portal's REST API instead.
 - **Package identity** `UnofficialHorizonXboxPort.Spike`, display name "Horizon port spike
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
+
+## Console test 15 (build 23, 2026-12-14): suspended properly, then ended at Home
+
+The suspend test, going to Home only. `output-previous.txt` is the run that was left (a world
+open); `output.txt` and `latest.log` the start on return. The user: "saw the sunset boot screen
+then the horizon boot screen then the game booted", so it started again from scratch.
+
+- **The suspend works.** The run that was left: `Saving and pausing game...`, `window visible:
+  false`, `the app entered the background`, `the system is suspending the app: 4997 ms before its
+  deadline; told on the window's thread; the loop is in: the loop's wait`, `suspending: saved
+  inside the system's event; the app took 319 ms`, `Horizon: suspending: the world is saved (317
+  ms)`. Then the log stops, as a suspended process's does. The deadline is 5 s.
+- **But the console ended it while suspended:** no `the process was frozen` or `resuming` line
+  ever came, and returning started a new process. This time no other game or app was opened.
+- **The start on return was suspended too**, at the title (`saved inside the system's event; the
+  app took 0 ms`, nothing to save), about 15 s in, after the focus went back and forth (the
+  guide), and its log stops the same way.
+- **Why it is ended isn't known.** Candidates: memory (an Xbox may lower a suspended app's
+  memory limit and end one over it; the game runs with a 5 GiB limit), a Dev Mode rule for
+  sideloaded games, or the time away. Build 24 logs what tells them apart.
+- Both starts otherwise normal: loading screen 3181 and 3165 ms, world renderer 5972 and 5765 ms.
+
+### Build 24: what changes (diagnostics only)
+
+- The host logs how the system started the app and how the last run ended: `Activated: kind 0
+  (0 is a launch); the last run was terminated by the system` (or `closed by the user`, `not
+  running`, `suspended`).
+- The host logs the app's memory use and limit at the start, and `App memory limit changing: N
+  MiB to M MiB; K MiB used` whenever the system changes the limit (a suspended game over its new
+  limit is ended).
+- The suspend line adds `memory N of M MiB`.
 
 ## Console test 14 (build 22, 2026-12-13): the suspend arrives inside the wait
 

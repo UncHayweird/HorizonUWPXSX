@@ -1189,9 +1189,17 @@ fn register(
                     let operation = args.SuspendingOperation()?;
                     let left = operation.Deadline().ok().and_then(time_until);
                     let thread = if shared.on_ui_thread() { "the window's" } else { "another" };
+                    let mib = |bytes: u64| bytes / (1024 * 1024);
+                    let memory = match (
+                        windows::System::MemoryManager::AppMemoryUsage(),
+                        windows::System::MemoryManager::AppMemoryUsageLimit(),
+                    ) {
+                        (Ok(used), Ok(limit)) => format!("{} of {} MiB", mib(used), mib(limit)),
+                        _ => "unread".to_string(),
+                    };
                     diagnostics::line(format_args!(
                         "the system is suspending the app: {}; told on {thread} thread; the loop \
-                         is in: {}",
+                         is in: {}; memory {memory}",
                         match left {
                             Some(left) => format!("{} ms before its deadline", left.as_millis()),
                             None => "no deadline read".to_string(),

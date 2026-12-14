@@ -25,11 +25,14 @@ use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::sync::Mutex;
 
+use windows::ApplicationModel::Activation::{ApplicationExecutionState, IActivatedEventArgs};
 use windows::ApplicationModel::Core::{
     CoreApplication, CoreApplicationView, IFrameworkView, IFrameworkView_Impl,
     IFrameworkViewSource, IFrameworkViewSource_Impl,
 };
+use windows::Foundation::{EventHandler, TypedEventHandler};
 use windows::Storage::ApplicationData;
+use windows::System::{AppMemoryUsageLimitChangingEventArgs, MemoryManager};
 use windows::UI::Core::CoreWindow;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
@@ -472,6 +475,61 @@ fn environment_lines(text: &str) -> impl Iterator<Item = (&str, &str)> {
         .filter(|(name, value)| !name.is_empty() && !name.contains('\0') && !value.contains('\0'))
 }
 
+/// Logs how the system started the app and how the last run ended (`PreviousExecutionState`):
+/// `Terminated` means the system ended a suspended run, as an Xbox does when it needs the
+/// memory. The event comes once the window's messages are handled, in the game's loop.
+fn report_activation(view: Option<&CoreApplicationView>) {
+    let Some(view) = view else { return };
+    let handler = TypedEventHandler::<CoreApplicationView, IActivatedEventArgs>::new(|_, args| {
+        if let Some(args) = args.as_ref() {
+            let kind = args.Kind().map(|kind| kind.0);
+            let previous = args.PreviousExecutionState().map(|state| match state {
+                ApplicationExecutionState::NotRunning => "not running",
+                ApplicationExecutionState::Running => "running",
+                ApplicationExecutionState::Suspended => "suspended",
+                ApplicationExecutionState::Terminated => "terminated by the system",
+                ApplicationExecutionState::ClosedByUser => "closed by the user",
+                _ => "unknown",
+            });
+            eprintln!(
+                "Activated: kind {} (0 is a launch); the last run was {}",
+                kind.map_or_else(|e| format!("unread ({e})"), |kind| kind.to_string()),
+                previous.unwrap_or("unread")
+            );
+        }
+        Ok(())
+    });
+    if let Err(error) = view.Activated(&handler) {
+        eprintln!("Activated: not watched ({error})");
+    }
+}
+
+/// Logs the app's memory use and limit, now and whenever the system is about to change the limit
+/// (an Xbox may lower a suspended game's; a process over its new limit is ended).
+fn report_memory_limit() {
+    let mib = |bytes: u64| bytes as f64 / (1024.0 * 1024.0);
+    match (MemoryManager::AppMemoryUsage(), MemoryManager::AppMemoryUsageLimit()) {
+        (Ok(usage), Ok(limit)) => {
+            eprintln!("App memory: {:.0} MiB used of {:.0} MiB", mib(usage), mib(limit))
+        }
+        (usage, limit) => eprintln!("App memory: unread ({usage:?}, {limit:?})"),
+    }
+    let handler = EventHandler::<AppMemoryUsageLimitChangingEventArgs>::new(move |_, args| {
+        if let Some(args) = args.as_ref() {
+            let used = MemoryManager::AppMemoryUsage().map(mib).unwrap_or(f64::NAN);
+            eprintln!(
+                "App memory limit changing: {:.0} MiB to {:.0} MiB; {used:.0} MiB used",
+                args.OldLimit().map(mib).unwrap_or(f64::NAN),
+                args.NewLimit().map(mib).unwrap_or(f64::NAN)
+            );
+        }
+        Ok(())
+    });
+    if let Err(error) = MemoryManager::AppMemoryUsageLimitChanging(&handler) {
+        eprintln!("App memory limit: not watched ({error})");
+    }
+}
+
 #[implement(IFrameworkViewSource)]
 struct ViewSource {
     game: Mutex<Option<Game>>,
@@ -492,7 +550,9 @@ struct View {
 }
 
 impl IFrameworkView_Impl for View_Impl {
-    fn Initialize(&self, _view: Ref<CoreApplicationView>) -> Result<()> {
+    fn Initialize(&self, view: Ref<CoreApplicationView>) -> Result<()> {
+        report_activation(view.as_ref());
+        report_memory_limit();
         Ok(())
     }
 
