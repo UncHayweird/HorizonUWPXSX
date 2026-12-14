@@ -1,13 +1,18 @@
 //! Instances: separate game folders, each with its own mods, worlds, resource packs, shader packs
 //! and options. The first is `LocalState\game` ("Main"); the others are `LocalState\instances\<name>`.
-//! The host starts the one `LocalState\instance.txt` names (`xbox/uwp-host`, `Folders::game`), so
-//! switching writes that file and restarts the app. The game data (`resources`) and logs (`home`)
-//! are shared.
+//!
+//! The app starts as the launcher, in its own folder (`LocalState\launcher`), so no instance's mods
+//! load there. PLAY writes `LocalState\launch.txt` (the instance's name) and restarts; the host
+//! (`xbox/uwp-host`) takes that file away and starts the game in that instance's folder, at
+//! Horizon's title screen. Quitting the game restarts into the launcher. `instance.txt` remembers
+//! the instance the launcher has selected. The game data (`resources`) and logs (`home`) are shared.
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The file in LocalState naming the instance to start; none or empty is Main.
+/// The file in LocalState naming the instance the launcher has selected; none is Main.
 pub const SELECTED: &str = "instance.txt";
+/// The file in LocalState asking the host to start the game in the instance it names, once.
+pub const LAUNCH: &str = "launch.txt";
 /// The folder in LocalState that holds the instances other than Main.
 pub const DIR: &str = "instances";
 /// The first instance's name: its folder is `LocalState\game`.
@@ -17,8 +22,8 @@ pub const MAIN: &str = "Main";
 pub struct Instance {
     pub name: String,
     pub dir: PathBuf,
-    /// The instance this game was started in.
-    pub current: bool,
+    /// The instance the launcher has selected.
+    pub selected: bool,
     pub mods: usize,
     pub worlds: usize,
 }
@@ -32,7 +37,7 @@ pub fn valid_name(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_'))
 }
 
-/// LocalState, found from the folder the game runs in (`game` or `instances\<name>`).
+/// LocalState, found from the folder the game runs in (`launcher`, `game` or `instances\<name>`).
 pub fn state_dir(game_dir: &Path) -> PathBuf {
     let parent = game_dir.parent().unwrap_or(game_dir);
     if parent.file_name().is_some_and(|n| n == DIR) {
@@ -48,7 +53,8 @@ pub fn dir_of(state: &Path, name: &str) -> PathBuf {
 }
 
 /// Main, then the others by name, each with what it holds.
-pub fn list(state: &Path, game_dir: &Path) -> Vec<Instance> {
+pub fn list(state: &Path) -> Vec<Instance> {
+    let selected = selected(state).unwrap_or_else(|| MAIN.to_owned());
     let mut names: Vec<String> = fs::read_dir(state.join(DIR))
         .into_iter()
         .flatten()
@@ -64,7 +70,7 @@ pub fn list(state: &Path, game_dir: &Path) -> Vec<Instance> {
         .map(|name| {
             let dir = dir_of(state, &name);
             Instance {
-                current: same(&dir, game_dir),
+                selected: name == selected,
                 mods: count(&dir.join("horizon-mods"), |p| {
                     p.extension().is_some_and(|e| e == "hmod")
                 }) + count(&dir.join("horizon-native-mods"), |p| {
@@ -76,13 +82,6 @@ pub fn list(state: &Path, game_dir: &Path) -> Vec<Instance> {
             }
         })
         .collect()
-}
-
-fn same(a: &Path, b: &Path) -> bool {
-    match (fs::canonicalize(a), fs::canonicalize(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
-    }
 }
 
 fn count(dir: &Path, keep: impl Fn(&Path) -> bool) -> usize {
@@ -105,15 +104,12 @@ pub fn create(state: &Path, options_from: &Path) -> Result<String, String> {
     Ok(name)
 }
 
-/// Deletes instance `name` and everything in it. Main and the running instance can't go.
-pub fn delete(state: &Path, game_dir: &Path, name: &str) -> Result<(), String> {
+/// Deletes instance `name` and everything in it; Main can't go. Selected, Main is selected.
+pub fn delete(state: &Path, name: &str) -> Result<(), String> {
     if name == MAIN || !valid_name(name) {
         return Err(format!("{name} can't be deleted"));
     }
     let dir = dir_of(state, name);
-    if same(&dir, game_dir) {
-        return Err("the running instance can't be deleted: switch to another first".into());
-    }
     fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     if selected(state).as_deref() == Some(name) {
         select(state, MAIN)?;
@@ -128,7 +124,7 @@ pub fn selected(state: &Path) -> Option<String> {
     (valid_name(name) && name != MAIN).then(|| name.to_owned())
 }
 
-/// Makes `name` the instance the next start opens.
+/// Makes `name` the launcher's selected instance.
 pub fn select(state: &Path, name: &str) -> Result<(), String> {
     let path = state.join(SELECTED);
     let result = if name == MAIN {
@@ -142,4 +138,11 @@ pub fn select(state: &Path, name: &str) -> Result<(), String> {
         return Err(format!("there is no instance {name}"));
     };
     result.map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// Selects instance `name` and asks the host to start the game in it at the next start.
+pub fn launch(state: &Path, name: &str) -> Result<(), String> {
+    select(state, name)?;
+    let path = state.join(LAUNCH);
+    fs::write(&path, name).map_err(|e| format!("{}: {e}", path.display()))
 }

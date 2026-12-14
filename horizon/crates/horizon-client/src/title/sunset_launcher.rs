@@ -1,19 +1,17 @@
-//! Sunset's launcher page (unofficial Xbox port, docs/xbox/UPSTREAM-CHANGES.md in the port
-//! repository): on the console it takes the title's main menu's place. On a PC, Horizon's own
-//! launcher chooses the mods before the game starts; here this page does, and checks them
-//! (`sunset_launcher::check`) before a world opens, as Horizon's loader quits the game at start-up
-//! when the switched-on mods can't load.
+//! Sunset's launcher (unofficial Xbox port, docs/xbox/UPSTREAM-CHANGES.md in the port repository).
+//! The app starts as the launcher, in a folder of its own with no mods (`LocalState\launcher`, set
+//! by the port's host), and this page takes the title menu's place; Minecraft's menus aren't
+//! reachable from it. PLAY checks the selected instance's mods (`sunset_launcher::check`: Horizon's
+//! loader quits at start-up when the switched-on mods can't load), then restarts the app into that
+//! instance (`sunset_launcher::instances::launch`), where the game builds the mods' content and
+//! opens at Horizon's own title screen. Quitting the game comes back here.
 //!
-//! - Tabs: PLAY (this page), INSTANCES (separate game folders, each with its own mods, worlds and
-//!   packs: `sunset_launcher::instances`), MODS (each installed mod, its kind, whether it can run,
-//!   a switch), BROWSE (Horizon's mod registry, fetched and checked on the console:
-//!   `sunset_launcher::registry`, installed as the game's own browser installs), WORLDS (the
-//!   world list), SETTINGS (Options), QUIT.
+//! - Tabs: PLAY, INSTANCES (separate game folders, each with its own mods, worlds and packs),
+//!   MODS (the selected instance's mods: kind, whether it can run, a switch), BROWSE (Horizon's mod
+//!   registry, fetched and checked on the console by `sunset_launcher::registry`, installed into
+//!   the selected instance as the game's own browser installs), QUIT.
 //! - The look is the approved design (voxel synthwave), drawn with fills on a 1280x720 frame
 //!   scaled to the screen.
-//! - Mods are read only at start-up, so after a change the page offers a restart.
-//! - `SUNSET_LAUNCHER=0` in `environment.txt` brings back Horizon's title menu; `1` shows this
-//!   page on other platforms too.
 use super::*;
 use crate::mod_browser::Listing;
 use crate::mod_registry::{self, Done};
@@ -64,19 +62,16 @@ pub(super) enum Hit {
     Instances,
     Mods,
     Browse,
-    Worlds,
-    Settings,
     Quit,
     Play,
     /// The card's button when the mods would stop the game: the Mods tab.
     FixMods,
     Toggle(usize),
-    Restart,
     PrevPage,
     NextPage,
     NewInstance,
-    /// Start this instance (it becomes the one the next start opens).
-    Launch(usize),
+    /// Make this instance the one PLAY, MODS and BROWSE are for.
+    Select(usize),
     /// Delete this instance: the first press asks, the second deletes.
     Delete(usize),
     /// Download and install this registry mod, and switch it on.
@@ -115,15 +110,10 @@ struct Installed {
 }
 
 pub(super) struct Launcher {
-    game_dir: PathBuf,
     tab: Cell<Tab>,
     checks: RefCell<Vec<ModCheck>>,
     /// Why the game would refuse the switched-on mods at its next start.
     blocker: RefCell<Option<String>>,
-    /// The mods switched on when the game started: the ones it loaded.
-    loaded: std::collections::BTreeSet<String>,
-    /// The switched-on mods differ from the loaded ones: a restart applies them.
-    changed: Cell<bool>,
     page: Cell<usize>,
     /// A line for the player after a failed restart or switch.
     note: RefCell<Option<String>>,
@@ -143,19 +133,13 @@ impl Launcher {
         if !enabled() {
             return None;
         }
-        let game_dir = saves.parent().unwrap_or(saves).to_owned();
-        let state = instances::state_dir(&game_dir);
-        log::info!(
-            "Sunset launcher: mods in {}",
-            game_dir.join("horizon-mods").display()
-        );
+        let launcher_dir = saves.parent().unwrap_or(saves).to_owned();
+        let state = instances::state_dir(&launcher_dir);
+        log::info!("Sunset launcher: instances in {}", state.display());
         let launcher = Self {
-            loaded: ::sunset_launcher::enabled_ids(&game_dir),
-            game_dir,
             tab: Cell::new(Tab::Home),
             checks: RefCell::default(),
             blocker: RefCell::default(),
-            changed: Cell::new(false),
             page: Cell::new(0),
             note: RefCell::default(),
             hits: RefCell::default(),
@@ -168,11 +152,15 @@ impl Launcher {
         Some(launcher)
     }
 
-    /// Read the mod folders and `horizon-mods.txt` again.
+    /// Read the instances, then the selected one's mod folders and `horizon-mods.txt`, again.
     pub(super) fn refresh(&self) {
-        let checks = ::sunset_launcher::check(&self.game_dir);
-        let blocker = ::sunset_launcher::play_blocker(&checks, &self.game_dir);
-        for c in &checks {
+        *self.instances.borrow_mut() = instances::list(&self.state);
+        let dir = self.dir();
+        let checks = ::sunset_launcher::check(&dir);
+        let blocker = ::sunset_launcher::play_blocker(&checks, &dir);
+        // Logged when they change, not at each tab.
+        let same = *self.checks.borrow() == checks && *self.blocker.borrow() == blocker;
+        for c in checks.iter().filter(|_| !same) {
             log::info!(
                 "Sunset launcher: {} ({}, {}): {}",
                 c.id,
@@ -184,25 +172,27 @@ impl Launcher {
                 }
             );
         }
-        if let Some(why) = &blocker {
+        if let Some(why) = blocker.as_ref().filter(|_| !same) {
             log::warn!("Sunset launcher: the mods would stop the game: {why}");
         }
-        self.changed
-            .set(::sunset_launcher::enabled_ids(&self.game_dir) != self.loaded);
         let pages = checks.len().div_ceil(ROWS).max(1);
         self.page.set(self.page.get().min(pages - 1));
         *self.checks.borrow_mut() = checks;
         *self.blocker.borrow_mut() = blocker;
-        *self.instances.borrow_mut() = instances::list(&self.state, &self.game_dir);
     }
 
-    /// The running instance's name.
+    /// The selected instance's name.
     fn instance_name(&self) -> String {
         self.instances
             .borrow()
             .iter()
-            .find(|i| i.current)
+            .find(|i| i.selected)
             .map_or_else(|| instances::MAIN.to_owned(), |i| i.name.clone())
+    }
+
+    /// The selected instance's folder: what MODS shows, BROWSE installs into and PLAY starts.
+    fn dir(&self) -> PathBuf {
+        instances::dir_of(&self.state, &self.instance_name())
     }
 
     pub(super) fn hit(&self, x: f32, y: f32) -> Option<Hit> {
@@ -249,7 +239,7 @@ impl Launcher {
         browse.status = Some(("Checking Horizon's mod registry…".to_owned(), false));
         let (send, receive) = channel();
         browse.loading = Some(receive);
-        let (dist, game) = (self.state.join("registry"), self.game_dir.clone());
+        let (dist, game) = (self.state.join("registry"), self.dir());
         worker("sunset-registry", move || {
             let synced = ::sunset_launcher::registry::sync(&dist, &game);
             if let Err(why) = &synced {
@@ -294,7 +284,7 @@ impl Launcher {
         browse.status = Some((format!("Downloading {}…", listing.name), false));
         let (send, receive) = channel();
         browse.installing = Some((listing.id.clone(), receive));
-        let game = self.game_dir.clone();
+        let game = self.dir();
         worker("sunset-install", move || {
             let (mut done, index) = mod_registry::install_current(
                 index,
@@ -404,32 +394,56 @@ impl Launcher {
     }
 
     pub(super) fn new_instance(&self) {
-        match instances::create(&self.state, &self.game_dir) {
+        match instances::create(&self.state, &self.dir()) {
             Ok(name) => {
                 log::info!("Sunset launcher: made instance {name}");
-                *self.note.borrow_mut() = Some(format!("Made {name}. LAUNCH starts it."));
+                *self.note.borrow_mut() = Some(format!("Made {name}. SELECT it, then PLAY."));
             }
             Err(e) => *self.note.borrow_mut() = Some(format!("Couldn't make an instance: {e}")),
         }
         self.refresh();
     }
 
-    /// Makes instance `i` the one the app starts, and restarts into it.
-    pub(super) fn launch(&self, i: usize) {
+    /// Makes instance `i` the one PLAY, MODS and BROWSE are for.
+    pub(super) fn select(&self, i: usize) {
         let Some(instance) = self.instances.borrow().get(i).cloned() else {
             return;
         };
-        if instance.current {
+        let busy = {
+            let browse = self.browse.borrow();
+            browse.loading.is_some() || browse.installing.is_some()
+        };
+        if instance.selected || busy {
             return;
         }
-        match instances::select(&self.state, &instance.name) {
+        *self.note.borrow_mut() = Some(match instances::select(&self.state, &instance.name) {
             Ok(()) => {
-                log::info!("Sunset launcher: switching to instance {}", instance.name);
+                log::info!("Sunset launcher: selected instance {}", instance.name);
+                // The registry's copy is kept in each instance.
+                *self.browse.borrow_mut() = Browse::default();
+                format!("{} selected.", instance.name)
+            }
+            Err(e) => format!("Couldn't select {}: {e}", instance.name),
+        });
+        self.refresh();
+    }
+
+    /// PLAY: the selected instance's mods checked, then the app restarts into the game in it.
+    pub(super) fn play(&self) {
+        self.refresh();
+        if !self.may_play() {
+            self.open_tab(Tab::Mods);
+            return;
+        }
+        let name = self.instance_name();
+        match instances::launch(&self.state, &name) {
+            Ok(()) => {
+                log::info!("Sunset launcher: starting the game in instance {name}");
                 crate::logging::flush();
-                *self.note.borrow_mut() = Some(format!("Starting {}…", instance.name));
+                *self.note.borrow_mut() = Some(format!("Starting {name}…"));
                 ::sunset_launcher::restart();
             }
-            Err(e) => *self.note.borrow_mut() = Some(format!("Couldn't switch: {e}")),
+            Err(e) => *self.note.borrow_mut() = Some(format!("Couldn't start {name}: {e}")),
         }
     }
 
@@ -442,15 +456,13 @@ impl Launcher {
         let Some(instance) = self.instances.borrow().get(i).cloned() else {
             return;
         };
-        *self.note.borrow_mut() = Some(
-            match instances::delete(&self.state, &self.game_dir, &instance.name) {
-                Ok(()) => {
-                    log::info!("Sunset launcher: deleted instance {}", instance.name);
-                    format!("Deleted {}.", instance.name)
-                }
-                Err(e) => format!("Couldn't delete {}: {e}", instance.name),
-            },
-        );
+        *self.note.borrow_mut() = Some(match instances::delete(&self.state, &instance.name) {
+            Ok(()) => {
+                log::info!("Sunset launcher: deleted instance {}", instance.name);
+                format!("Deleted {}.", instance.name)
+            }
+            Err(e) => format!("Couldn't delete {}: {e}", instance.name),
+        });
         self.refresh();
     }
 
@@ -465,7 +477,7 @@ impl Launcher {
         if !c.on && !c.can_turn_on() {
             return;
         }
-        if let Err(e) = ::sunset_launcher::set_on(&self.game_dir, &c.id, !c.on) {
+        if let Err(e) = ::sunset_launcher::set_on(&self.dir(), &c.id, !c.on) {
             *self.note.borrow_mut() = Some(format!("Couldn't save horizon-mods.txt: {e}"));
         }
         log::info!(
@@ -474,13 +486,6 @@ impl Launcher {
             if c.on { "off" } else { "on" }
         );
         self.refresh();
-    }
-
-    pub(super) fn restart(&self) {
-        log::info!("Sunset launcher: restarting to apply the mods");
-        crate::logging::flush();
-        *self.note.borrow_mut() = Some("Restarting…".to_owned());
-        ::sunset_launcher::restart();
     }
 
     pub(super) fn page(&self, delta: isize) {
@@ -500,25 +505,21 @@ impl Launcher {
         }
     }
 
-    pub(super) fn draw(
-        &self,
-        atlas: &HudAtlas,
-        batch: &mut HudBatch,
-        cursor: (f32, f32),
-        last_world: Option<&WorldEntry>,
-    ) {
+    pub(super) fn draw(&self, atlas: &HudAtlas, batch: &mut HudBatch, cursor: (f32, f32)) {
         let mut f = Frame::new(batch);
         if let Some(why) = ::sunset_launcher::restart_failure() {
             log::warn!("Sunset launcher: no restart: {why}");
-            *self.note.borrow_mut() =
-                Some("Close Sunset and open it again to apply the mods.".to_owned());
+            *self.note.borrow_mut() = Some(format!(
+                "Close Sunset and open it again: {} starts.",
+                self.instance_name()
+            ));
         }
         self.poll();
         self.hits.borrow_mut().clear();
         f.background(atlas, batch);
         self.header(&mut f, atlas, batch, cursor);
         match self.tab.get() {
-            Tab::Home => self.home(&mut f, atlas, batch, cursor, last_world),
+            Tab::Home => self.home(&mut f, atlas, batch, cursor),
             Tab::Instances => self.instances_tab(&mut f, atlas, batch, cursor),
             Tab::Mods => self.mods(&mut f, atlas, batch, cursor),
             Tab::Browse => self.browse_tab(&mut f, atlas, batch, cursor),
@@ -582,8 +583,6 @@ impl Launcher {
             (Hit::Instances, "INSTANCES", tab == Tab::Instances),
             (Hit::Mods, "MODS", tab == Tab::Mods),
             (Hit::Browse, "BROWSE", tab == Tab::Browse),
-            (Hit::Worlds, "WORLDS", false),
-            (Hit::Settings, "SETTINGS", false),
             (Hit::Quit, "QUIT", false),
         ];
         let mut x = 300.0;
@@ -617,26 +616,25 @@ impl Launcher {
         }
     }
 
-    fn home(
-        &self,
-        f: &mut Frame,
-        atlas: &HudAtlas,
-        batch: &mut HudBatch,
-        cursor: (f32, f32),
-        last_world: Option<&WorldEntry>,
-    ) {
+    fn home(&self, f: &mut Frame, atlas: &HudAtlas, batch: &mut HudBatch, cursor: (f32, f32)) {
         let on = self.checks.borrow().iter().filter(|c| c.on).count();
-        let world = last_world.map_or_else(|| "none yet".to_owned(), |w| w.name.clone());
+        let worlds = self
+            .instances
+            .borrow()
+            .iter()
+            .find(|i| i.selected)
+            .map_or(0, |i| i.worlds);
         let line = format!(
-            "Last world: {world} · {on} mod{} on",
-            if on == 1 { "" } else { "s" }
+            "Java Edition 26.3 · {on} mod{} on · {worlds} world{}",
+            if on == 1 { "" } else { "s" },
+            if worlds == 1 { "" } else { "s" }
         );
+        let note = self.note.borrow().clone();
         let blocker = self.blocker.borrow().clone();
         let lines = blocker
             .as_deref()
             .map_or_else(Vec::new, |why| f.wrap(atlas, why, 13.0, 384.0, 4));
-        let card_h =
-            250.0 + lines.len() as f32 * 20.0 + if self.changed.get() { 24.0 } else { 0.0 };
+        let card_h = 250.0 + lines.len() as f32 * 20.0 + if note.is_some() { 24.0 } else { 0.0 };
         let card = [48.0, 672.0 - card_h, 440.0, card_h];
         f.fill(atlas, batch, card, SHEET);
         f.outline(
@@ -650,11 +648,11 @@ impl Launcher {
         let (kicker, kicker_color) = if blocker.is_some() {
             ("MODS NEED A LOOK", DUSK)
         } else {
-            ("READY TO PLAY", CYAN)
+            ("INSTANCE READY", CYAN)
         };
         f.text(atlas, batch, kicker, 76.0, y, 13.0, kicker_color);
         y += 30.0;
-        f.text(atlas, batch, "Java Edition 26.3", 76.0, y, 30.0, TEXT);
+        f.text(atlas, batch, &self.instance_name(), 76.0, y, 30.0, TEXT);
         y += 46.0;
         f.text(atlas, batch, &line, 76.0, y, 15.0, MUTED);
         y += 26.0;
@@ -662,16 +660,8 @@ impl Launcher {
             f.text(atlas, batch, l, 76.0, y, 13.0, DUSK);
             y += 20.0;
         }
-        if self.changed.get() {
-            f.text(
-                atlas,
-                batch,
-                "Mods changed: they apply at the next start.",
-                76.0,
-                y,
-                13.0,
-                SUN,
-            );
+        if let Some(note) = &note {
+            f.text(atlas, batch, note, 76.0, y, 13.0, SUN);
             y += 24.0;
         }
         let button = [76.0, y + 4.0, 384.0, 72.0];
@@ -715,7 +705,7 @@ impl Launcher {
             self.instance_name()
         );
         f.text(atlas, batch, &summary, 200.0, 134.0, 14.0, MUTED);
-        // What stops play, else what a restart would do.
+        // What stops play, else the last thing done.
         let mut y = 166.0;
         let blocker = self.blocker.borrow();
         let note = self.note.borrow();
@@ -733,35 +723,6 @@ impl Launcher {
         } else if let Some(note) = note.as_deref() {
             f.text(atlas, batch, note, 76.0, y, 13.0, SUN);
             y += 18.0;
-        }
-        if self.changed.get() {
-            f.text(
-                atlas,
-                batch,
-                "Mods changed: they apply at the next start.",
-                76.0,
-                y + 6.0,
-                13.0,
-                SUN,
-            );
-            let rect = [860.0, y - 4.0, 344.0, 36.0];
-            let label = "RESTART NOW";
-            let hovered = self.control(f, Hit::Restart, label, rect, WidgetKind::Button, cursor);
-            f.fill_gradient(atlas, batch, rect, SUN, DUSK);
-            if hovered {
-                f.outline(atlas, batch, rect, 3.0, CYAN);
-            }
-            let tw = f.text_w(atlas, label, 16.0);
-            f.text(
-                atlas,
-                batch,
-                label,
-                rect[0] + (rect[2] - tw) / 2.0,
-                rect[1] + 11.0,
-                16.0,
-                NIGHT,
-            );
-            y += 40.0;
         }
         y = y.max(206.0);
         if checks.is_empty() {
@@ -1037,7 +998,7 @@ impl Launcher {
             let row = [76.0, y, 1128.0, 64.0];
             let [x, _, w, _] = row;
             f.fill(atlas, batch, row, PANEL);
-            if instance.current {
+            if instance.selected {
                 f.outline(atlas, batch, row, 2.0, CYAN);
             }
             f.text(atlas, batch, &instance.name, x + 20.0, y + 12.0, 17.0, TEXT);
@@ -1049,11 +1010,11 @@ impl Launcher {
                 if instance.worlds == 1 { "" } else { "s" },
             );
             f.text(atlas, batch, &detail, x + 20.0, y + 38.0, 13.0, MUTED);
-            if instance.current {
+            if instance.selected {
                 f.text(
                     atlas,
                     batch,
-                    "RUNNING NOW",
+                    "SELECTED",
                     x + w - 320.0,
                     y + 25.0,
                     14.0,
@@ -1066,13 +1027,13 @@ impl Launcher {
                     atlas,
                     batch,
                     cursor,
-                    Hit::Launch(i),
-                    "LAUNCH",
+                    Hit::Select(i),
+                    "SELECT",
                     launch,
                     ButtonStyle::Solid,
                 );
             }
-            if instance.name != instances::MAIN && !instance.current {
+            if instance.name != instances::MAIN {
                 let label = if self.confirm_delete.get() == Some(i) {
                     "SURE? PRESS AGAIN"
                 } else {
@@ -1152,18 +1113,6 @@ impl Launcher {
                 f.text(atlas, batch, &l, 76.0, y, 12.0, MUTED);
                 y += 17.0;
             }
-        }
-        if self.changed.get() && !busy {
-            self.button(
-                f,
-                atlas,
-                batch,
-                cursor,
-                Hit::Restart,
-                "RESTART TO APPLY",
-                [904.0, 166.0, 300.0, 34.0],
-                ButtonStyle::Solid,
-            );
         }
         let y = 212.0f32.max(y + 6.0);
         let installing = browse.installing.as_ref().map(|(id, _)| id.as_str());

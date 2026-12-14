@@ -33,7 +33,7 @@ use windows::ApplicationModel::Core::{
 use windows::Foundation::{EventHandler, TypedEventHandler};
 use windows::Storage::ApplicationData;
 use windows::System::{AppMemoryUsageLimitChangingEventArgs, MemoryManager};
-use windows::UI::Core::CoreWindow;
+use windows::UI::Core::{CoreProcessEventsOption, CoreWindow};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
 use windows::Win32::System::SystemInformation::{
@@ -63,20 +63,34 @@ pub struct Folders {
     pub local_state: PathBuf,
     /// The package's temporary folder; the system may empty it between runs.
     pub temporary: Option<PathBuf>,
+    /// The instance the launcher asked to start (`LocalState\launch.txt`, taken away as it is
+    /// read): this run is the game. None: this run is Sunset's launcher.
+    pub launched: Option<String>,
 }
 
 impl Folders {
-    /// Saves, `options.txt`, mods and packs (the game's `--game-dir`): `LocalState\game`, or the
-    /// instance `LocalState\instance.txt` names (`LocalState\instances\<name>`, made by the
-    /// launcher page) when that folder is there.
+    /// The folders, and what this run is: `LocalState\launch.txt`, written by the launcher's PLAY
+    /// before it restarts the app, is read and removed, so the next start is the launcher again.
+    fn new(local_state: PathBuf) -> Self {
+        let launch = local_state.join("launch.txt");
+        let launched = std::fs::read_to_string(&launch).ok().map(|text| text.trim().to_owned());
+        if launched.is_some() {
+            let _ = std::fs::remove_file(&launch);
+        }
+        Self { local_state, temporary: temporary_folder(), launched }
+    }
+
+    /// Saves, `options.txt`, mods and packs (the game's `--game-dir`). The launcher runs in
+    /// `LocalState\launcher`, which holds no mods. The game runs in the instance it was launched
+    /// for: Main is `LocalState\game`, the others `LocalState\instances\<name>`.
     pub fn game(&self) -> PathBuf {
         let main = self.local_state.join("game");
-        let Ok(text) = std::fs::read_to_string(self.local_state.join("instance.txt")) else {
-            return main;
-        };
-        match instance_folder(&self.local_state, text.trim()) {
-            Some(dir) if dir.is_dir() => dir,
-            _ => main,
+        match self.launched.as_deref() {
+            None => self.local_state.join("launcher"),
+            Some(name) => match instance_folder(&self.local_state, name) {
+                Some(dir) if dir.is_dir() => dir,
+                _ => main,
+            },
         }
     }
 
@@ -136,7 +150,7 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
     let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
 
     let folders = match local_state() {
-        Ok(local_state) => Folders { local_state, temporary: temporary_folder() },
+        Ok(local_state) => Folders::new(local_state),
         // Without LocalState there is nowhere to write even the reason.
         Err(_) => std::process::exit(CANNOT_START),
     };
@@ -156,7 +170,10 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
         option_env!("XBOX_BUILD_ID").unwrap_or("local"),
     );
     println!("LocalState: {}", folders.local_state.display());
-    println!("Game folder (instance): {}", folders.game().display());
+    match &folders.launched {
+        Some(name) => println!("Game: instance {name} ({})", folders.game().display()),
+        None => println!("Sunset launcher ({})", folders.game().display()),
+    }
     // SAFETY: still no other thread.
     unsafe { set_environment_from_file(&folders) };
     if !resources.join(MANIFEST).is_file() {
@@ -438,6 +455,10 @@ fn capture_output(folders: &Folders) {
 /// No other thread may read or write the environment meanwhile.
 unsafe fn redirect_data_folders(folders: &Folders) {
     let local = &folders.local_state;
+    // The launcher page in place of the title menu, or Horizon's own title in the game.
+    let launcher = if folders.launched.is_some() { "0" } else { "1" };
+    // SAFETY: the caller guarantees no other thread uses the environment now.
+    unsafe { std::env::set_var("SUNSET_LAUNCHER", launcher) };
     let mut set = vec![
         ("HORIZON_HOME", folders.home()),
         ("HOME", local.clone()),
@@ -476,6 +497,36 @@ unsafe fn set_environment_from_file(folders: &Folders) {
 
 /// The `NAME=value` pairs of an `environment.txt`, trimmed; a line without `=`, or with no
 /// name, is left out.
+/// Quitting the game restarts the app, which then starts as the launcher (`launch.txt` is gone).
+/// The request completes only if it fails: on success the system suspends and ends this run.
+/// Meanwhile the window's events go on being handled, so the suspension can arrive.
+fn back_to_launcher() {
+    println!("The game ended: restarting into the launcher.");
+    let _ = std::io::stdout().flush();
+    let operation = match CoreApplication::RequestRestartAsync(&HSTRING::new()) {
+        Ok(operation) => operation,
+        Err(error) => {
+            eprintln!("No restart into the launcher: {error}");
+            return;
+        }
+    };
+    let dispatcher = CoreWindow::GetForCurrentThread().and_then(|w| w.Dispatcher()).ok();
+    let start = std::time::Instant::now();
+    // Status 0 is AsyncStatus::Started: no answer yet.
+    while operation.Status().is_ok_and(|s| s.0 == 0)
+        && start.elapsed() < std::time::Duration::from_secs(10)
+    {
+        if let Some(dispatcher) = &dispatcher {
+            let _ = dispatcher.ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    match operation.GetResults() {
+        Ok(reason) => eprintln!("No restart into the launcher: reason {}", reason.0),
+        Err(error) => eprintln!("No restart into the launcher: {error}"),
+    }
+}
+
 /// The folder of instance `name`, if `name` can name one (the launcher's rule: letters, digits,
 /// spaces, `-` and `_`, at most 32, no space at either end, not "Main", which is `game`).
 fn instance_folder(local_state: &std::path::Path, name: &str) -> Option<PathBuf> {
@@ -595,9 +646,12 @@ impl IFrameworkView_Impl for View_Impl {
         let game = self.game.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
         if let Some(game) = game {
             let folders = self.folders.clone();
+            let launched = folders.launched.is_some();
             // A panic must not unwind into the system's code that called Run.
             if std::panic::catch_unwind(AssertUnwindSafe(move || game(&folders))).is_err() {
                 eprintln!("The game stopped with a panic; its message is above.");
+            } else if launched {
+                back_to_launcher();
             }
         }
         let _ = std::io::stdout().flush();

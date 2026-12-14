@@ -98,13 +98,13 @@ fn set_on_keeps_the_files_other_lines() {
 }
 
 #[test]
-fn instances_are_made_switched_to_and_deleted() {
+fn instances_are_made_selected_launched_and_deleted() {
     use crate::instances::{self, MAIN};
     let state = tempfile::tempdir().unwrap();
     let main = state.path().join("game");
     fs::create_dir_all(main.join("saves").join("World")).unwrap();
     fs::write(main.join("options.txt"), "guiScale:4\n").unwrap();
-    assert_eq!(instances::state_dir(&main), state.path());
+    assert_eq!(instances::state_dir(&state.path().join("launcher")), state.path());
 
     let made = instances::create(state.path(), &main).unwrap();
     assert_eq!(made, "Instance 2");
@@ -112,17 +112,17 @@ fn instances_are_made_switched_to_and_deleted() {
     assert_eq!(fs::read_to_string(dir.join("options.txt")).unwrap(), "guiScale:4\n");
     assert_eq!(instances::state_dir(&dir), state.path());
 
-    let list = instances::list(state.path(), &main);
-    let names: Vec<_> = list.iter().map(|i| (i.name.as_str(), i.current, i.worlds)).collect();
+    let list = instances::list(state.path());
+    let names: Vec<_> = list.iter().map(|i| (i.name.as_str(), i.selected, i.worlds)).collect();
     assert_eq!(names, [(MAIN, true, 1), ("Instance 2", false, 0)]);
 
-    instances::select(state.path(), "Instance 2").unwrap();
+    instances::launch(state.path(), "Instance 2").unwrap();
     assert_eq!(instances::selected(state.path()).as_deref(), Some("Instance 2"));
+    assert_eq!(fs::read_to_string(state.path().join(instances::LAUNCH)).unwrap(), "Instance 2");
+    assert!(instances::list(state.path())[1].selected);
     assert!(instances::select(state.path(), "Nope").is_err());
-    // Not the running one, and never Main.
-    assert!(instances::delete(state.path(), &dir, "Instance 2").is_err());
-    assert!(instances::delete(state.path(), &dir, MAIN).is_err());
-    instances::delete(state.path(), &main, "Instance 2").unwrap();
+    assert!(instances::delete(state.path(), MAIN).is_err());
+    instances::delete(state.path(), "Instance 2").unwrap();
     assert!(!dir.exists());
     assert_eq!(instances::selected(state.path()), None);
 }

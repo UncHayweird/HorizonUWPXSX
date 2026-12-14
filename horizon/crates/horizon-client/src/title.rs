@@ -1936,7 +1936,8 @@ impl Title {
         }
         *self.recent.borrow_mut() = None;
     }
-    /// A press on Sunset's launcher page: its tabs, PLAY (the last world), the mod switches.
+    /// A press on Sunset's launcher page. Nothing on it opens Minecraft's own menus: PLAY restarts
+    /// the app into the game in the selected instance (`sunset_launcher.rs`).
     fn launcher_press(&mut self, hit: sunset_launcher::Hit) -> Action {
         use sunset_launcher::{Hit, Tab};
         let Some(launcher) = &self.launcher else {
@@ -1948,36 +1949,15 @@ impl Title {
             Hit::Mods | Hit::FixMods => launcher.open_tab(Tab::Mods),
             Hit::Browse => launcher.open_tab(Tab::Browse),
             Hit::Quit => return Action::Quit,
+            Hit::Play => launcher.play(),
             Hit::NewInstance => launcher.new_instance(),
-            Hit::Launch(i) => launcher.launch(i),
+            Hit::Select(i) => launcher.select(i),
             Hit::Delete(i) => launcher.delete(i),
             Hit::Install(i) => launcher.install(i),
             Hit::Reload => launcher.reload(),
             Hit::Toggle(i) => launcher.toggle(i),
-            Hit::Restart => launcher.restart(),
             Hit::PrevPage => launcher.page(-1),
             Hit::NextPage => launcher.page(1),
-            Hit::Settings => return Action::Options,
-            Hit::Worlds => {
-                self.focused_button = None;
-                self.enter_singleplayer();
-            }
-            Hit::Play => {
-                // The check comes first: Horizon's loader would quit the game at the next start.
-                if !launcher.may_play() {
-                    launcher.open_tab(Tab::Mods);
-                    return Action::None;
-                }
-                self.focused_button = None;
-                match self
-                    .recent_worlds()
-                    .into_iter()
-                    .find(|w| !w.corrupted && !w.locked)
-                {
-                    Some(world) => return self.play(world),
-                    None => self.enter_singleplayer(),
-                }
-            }
         }
         Action::None
     }

@@ -123,6 +123,27 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
+## Build 28 (2026-12-14): the launcher runs before the game
+
+Console test of build 27: QUIT closed the app. BROWSE failed: `registry: …\LocalState\game: Access
+is denied. (os error 5)`, from `install_lock::normalize_home`, whose `canonicalize` UWP refuses
+(Horizon's `prepared_files` already falls back the same way). The 404s for `roles-2.json` are
+normal: the refresh looks for a newer key list, as on a PC.
+
+The user's direction: a launcher, not a menu. So the app now has two kinds of run:
+- Launcher (no `launch.txt`): game dir `LocalState\launcher`, `SUNSET_LAUNCHER=1`. The page manages
+  instances and the selected instance's mods (switches, BROWSE installs) without loading them.
+- Game (`launch.txt` names an instance; the host removes it as it starts): game dir is the
+  instance, `SUNSET_LAUNCHER=0`, Horizon's own title screen. When `horizon_game::main` returns,
+  the host asks `RequestRestartAsync` and keeps handling the window's events for up to 10 s, so
+  the app comes back as the launcher. A crash or a system termination also comes back as the
+  launcher at the next open, since `launch.txt` is gone.
+- `instance.txt` now only remembers the launcher's selected instance.
+
+Unknown until tested: whether the restart after the game's event loop has ended works (it worked
+from inside the running game in build 26). If not, the app closes and the next open shows the
+launcher.
+
 ## Build 27 (2026-12-14): mod downloads on the console, instances, quit
 
 Console test of build 26 (user's logs): the launcher page worked; Day Counter switched on, RESTART

@@ -32,7 +32,13 @@ fn registry() -> &'static Registry {
 /// Normalize existing homes, including aliases of the same directory.
 fn normalize_home(home: &Path) -> io::Result<PathBuf> {
     fs::create_dir_all(home)?;
-    let path = home.canonicalize()?;
+    // An Xbox app (UWP) may be refused the canonical path of its own LocalState folders (Access
+    // is denied); the absolute path then names the folder (unofficial Xbox port).
+    let path = match home.canonicalize() {
+        Ok(path) => path,
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => std::path::absolute(home)?,
+        Err(e) => return Err(e),
+    };
     #[cfg(windows)]
     {
         let s = path.to_string_lossy();

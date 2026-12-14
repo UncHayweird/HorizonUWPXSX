@@ -127,9 +127,8 @@ impl Title {
         match &self.mode {
             Mode::Main if self.launcher.is_some() => {
                 phases(crate::screen_draw::RenderPhase::Background, batch);
-                let last = self.recent_worlds().into_iter().next();
                 if let Some(launcher) = &self.launcher {
-                    launcher.draw(atlas, batch, cursor, last.as_ref());
+                    launcher.draw(atlas, batch, cursor);
                 }
             }
             Mode::Main => {
