@@ -76,8 +76,11 @@ Store release needs Mojang's permission first; data-only mods fit, downloaded co
        one** by uploading to `LocalState\game\horizon-mods\`.
      - WebAssembly mods: same folder, wasmtime; untested. Fix first: `wasm module cache disabled:
        …\game\.horizon-cache/wasm: Access is denied`.
-     - Native mods: compiled from Rust on a PC; the console can't. Option: build chosen ones into
-       the package in CI (`horizon/docs/native-mods.md`).
+     - Native mods: compiled from Rust on a PC; the console can't. Decided (user, 2026-12-14):
+       build them into the package in CI (`horizon/docs/native-mods.md`). The user is the only
+       player, so the list is theirs: a file of native mod ids in the repo (or a manual run's
+       input) that the xbox-horizon workflow compiles in; the user installs the new package.
+       Not loading downloaded native code at runtime. Start after build 30 passes.
      - Horizon's in-game Mods page and Browse Mods are behind `horizon-extras`, which ground rule
        4 leaves out. Turning on just that page is the user's call.
    - If the title screen shows Horizon's name or logo, change that (ground rule 5).
