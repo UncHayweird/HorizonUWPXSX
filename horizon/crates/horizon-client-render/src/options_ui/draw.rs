@@ -23,7 +23,7 @@ fn button_id(page: Page, act: &Act) -> Option<&'static str> {
             Page::Credits => "credits-attribution",
             _ => return None,
         }),
-        (Page::Main, Act::None) if !horizon_extras() => Some("telemetry-data"),
+        (Page::Main, Act::None) if !horizon_pages() => Some("telemetry-data"),
         _ => None,
     }
 }

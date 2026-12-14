@@ -48,6 +48,13 @@ pub static HORIZON_EXTRAS: std::sync::atomic::AtomicBool = std::sync::atomic::At
 fn horizon_extras() -> bool {
     HORIZON_EXTRAS.load(std::sync::atomic::Ordering::Relaxed)
 }
+/// Sunset (Xbox port): whether the Options screen has the Horizon Settings and Mods pages. Only
+/// a build without `horizon-extras` that isn't the console port turns it off: the port keeps
+/// the pages, though its build leaves the online extras out.
+pub static HORIZON_PAGES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+fn horizon_pages() -> bool {
+    HORIZON_PAGES.load(std::sync::atomic::Ordering::Relaxed)
+}
 /// `text` cut into lines of at most `width` characters, at spaces where it has them.
 fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = Vec::new();

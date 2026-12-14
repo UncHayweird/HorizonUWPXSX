@@ -123,6 +123,15 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
+## Build 30 (2026-12-14): Horizon Settings and Mods back on Options
+
+The console's Options screen showed vanilla's greyed Telemetry Data where Horizon has Horizon
+Settings and Mods: the build leaves `horizon-extras` out (ground rule 4), and the game hid the two
+pages with it. They are local pages, so the port now keeps them (`HORIZON_PAGES`, set unless
+`SUNSET_LAUNCHER` is absent); cosmetics, friends, the official server and the rest stay out of the
+build. Also found: the shader settings' page strip is fine (that pack had only General), and the
+right stick scrolls long menus.
+
 ## Build 29 (2026-12-14): resource and shader packs from the registry
 
 Console test of build 28 passed: the launcher started first; MVS installed from BROWSE and loaded;

@@ -151,7 +151,7 @@ impl OptionsUi {
                 // horizon-extras: without it, vanilla's last row instead of Horizon Settings and
                 // Mods: Telemetry Data (greyed: nothing is sent) and Credits & Attribution.
                 let plain;
-                let entries: &[_] = if horizon_extras() {
+                let entries: &[_] = if horizon_pages() {
                     &entries
                 } else {
                     plain = [

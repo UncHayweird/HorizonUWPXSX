@@ -136,6 +136,12 @@ pub fn start<G>(
     if !cfg!(feature = "horizon-extras") {
         horizon_client::options_ui::HORIZON_EXTRAS
             .store(false, std::sync::atomic::Ordering::Relaxed);
+        // Sunset (Xbox port): the console's host sets SUNSET_LAUNCHER, and the port keeps the
+        // Horizon Settings and Mods pages.
+        if std::env::var_os("SUNSET_LAUNCHER").is_none() {
+            horizon_client::options_ui::HORIZON_PAGES
+                .store(false, std::sync::atomic::Ordering::Relaxed);
+        }
     }
     horizon_client::telemetry::mark_start();
     // Opt-in telemetry keeps each crash report (docs/telemetry.md), whatever the mode.
