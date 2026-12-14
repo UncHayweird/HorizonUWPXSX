@@ -108,13 +108,15 @@ Store release needs Mojang's permission first; data-only mods fit, downloaded co
    Update UPSTREAM-CHANGES.md's base commit on each merge. With item 2 (updates from the
    launcher), the console then updates itself. A new Minecraft version still needs the game data
    prepared again on the user's PC; the user isn't concerned about that for now (waiting on Mojang).
-4. **Mouse, retried (build 31; user asked 2026-12-14).** Builds 4 and 8 got nothing from a USB
-   mouse (no pointer events, no `MouseDevice.MouseMoved`), and Microsoft says the publisher
-   enables it per title. Before more work, ask whether a USB mouse works in another Dev Mode
-   app (Bandit Launcher, Edge): if one does, find what that app does differently. Cheap tries
-   for build 31: log `MouseCapabilities` (`MousePresent`, button count) at start, listen on a
-   `CoreIndependentInputSource` for mouse pointers, and log any pointer device type seen.
-   If nothing arrives, park it again with the log as evidence.
+4. **Mouse through GameInput (build 31; user asked 2026-12-14).** Builds 4 and 8 got nothing
+   from a USB mouse through CoreWindow (no pointer events, no `MouseDevice.MouseMoved`). The
+   user says a USB mouse works in Bandit Launcher on the same console. Its README says its
+   input goes through Microsoft's GameInput API (gamepads named; its USB-mouse build isn't
+   described). So: read the mouse with GameInput ourselves (Microsoft's public API and docs
+   only; copy nothing from Bandit): `GameInputCreate`, readings of kind `GameInputKindMouse`
+   (relative deltas, buttons, wheel), fed into the UWP winit backend as `DeviceEvent::
+   MouseMotion` plus a cursor position for menus. First step: log whether GameInput loads on
+   the console and lists a mouse device; check the import audit accepts `GameInput.dll`.
 5. **Online sign-in**: waiting on Mojang approving the user's Azure app ([AZURE-SETUP.md](AZURE-SETUP.md)).
    Start only when the user says it's approved.
 6. **Series S and Xbox One.**
