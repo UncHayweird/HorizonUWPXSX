@@ -1,5 +1,7 @@
 # Handoff to the next session (updated 2026-12-14: the suspend work is closed (the console ends a suspended Sunset by its own rule; the world is saved first); build 25 drops Horizon's boot screen on Xbox; launcher designed)
 
+> **New session? Read [START-HERE.md](START-HERE.md) first; it replaces this file as the starting point.**
+
 Read this first, then [STATUS.md](STATUS.md) (status, findings per console test, decisions),
 [UPSTREAM-CHANGES.md](UPSTREAM-CHANGES.md) (every change to Horizon's code) and the original
 brief [HANDOFF.md](HANDOFF.md). Build 7 passed phase 3 (STATUS.md, "Phase 3 console test 3");
