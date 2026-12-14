@@ -32,10 +32,12 @@ open is closed:
   back starts afresh at the title with nothing lost. Closed: don't spend more on it.
 - Horizon's boot screen is replaced by the splash colour on Xbox (build 25).
 
-## Build 30 (under test): Horizon Settings and Mods on Options
+## Build 30 (passed 2026-12-14): Horizon Settings and Mods on Options
 
 Build 30 brings back the Options screen's Horizon Settings and Mods buttons (local pages; the
-online extras stay out of the build). Build 29's packs are tested together with it.
+online extras stay out of the build). Console test passed with build 29's items: a resource pack
+and a shader pack installed from BROWSE, listed and removed on MODS; a new modless instance
+played and returned to the launcher; Horizon Settings and Mods open in the game.
 
 ## Build 29: packs in the launcher
 

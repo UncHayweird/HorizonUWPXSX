@@ -132,6 +132,10 @@ pages with it. They are local pages, so the port now keeps them (`HORIZON_PAGES`
 build. Also found: the shader settings' page strip is fine (that pack had only General), and the
 right stick scrolls long menus.
 
+Console test passed (2026-12-14): packs installed from BROWSE, listed and removed on MODS; a new
+modless instance (Instance 3) played and restarted into the launcher; Horizon Settings and Mods
+open from Options.
+
 ## Build 29 (2026-12-14): resource and shader packs from the registry
 
 Console test of build 28 passed: the launcher started first; MVS installed from BROWSE and loaded;
