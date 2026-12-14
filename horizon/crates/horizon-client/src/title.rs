@@ -1955,6 +1955,8 @@ impl Title {
             Hit::Delete(i) => launcher.delete(i),
             Hit::Install(i) => launcher.install(i),
             Hit::Reload => launcher.reload(),
+            Hit::Section(section) => launcher.section(section),
+            Hit::RemovePack(i) => launcher.remove_pack(i),
             Hit::Toggle(i) => launcher.toggle(i),
             Hit::PrevPage => launcher.page(-1),
             Hit::NextPage => launcher.page(1),

@@ -135,3 +135,19 @@ fn instance_names_cannot_leave_the_folder() {
         assert!(!valid_name(bad), "{bad}");
     }
 }
+
+#[test]
+fn packs_are_listed_and_removed_by_plain_names_only() {
+    use crate::packs::{self, Folder};
+    let game = tempfile::tempdir().unwrap();
+    let dir = game.path().join("resourcepacks");
+    fs::create_dir_all(dir.join("Unpacked")).unwrap();
+    fs::write(dir.join("b.zip"), "x").unwrap();
+    fs::write(dir.join(".b.zip.part"), "x").unwrap();
+    assert_eq!(packs::installed(game.path(), Folder::Resource), ["b.zip", "Unpacked"]);
+    assert!(packs::remove(game.path(), Folder::Resource, "../resourcepacks").is_err());
+    packs::remove(game.path(), Folder::Resource, "Unpacked").unwrap();
+    packs::remove(game.path(), Folder::Resource, "b.zip").unwrap();
+    assert!(packs::installed(game.path(), Folder::Resource).is_empty());
+    assert!(packs::installed(game.path(), Folder::Shader).is_empty());
+}

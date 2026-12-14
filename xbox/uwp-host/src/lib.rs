@@ -94,6 +94,23 @@ impl Folders {
         }
     }
 
+    /// The launcher's folder starts with Main's `options.txt` (controls, screen, sound, the
+    /// accessibility questions already answered), else with the questions marked answered, so
+    /// it doesn't open on the game's first-start screens.
+    fn give_launcher_options(&self) {
+        if self.launched.is_some() {
+            return;
+        }
+        let options = self.game().join("options.txt");
+        if options.exists() {
+            return;
+        }
+        let main = self.local_state.join("game").join("options.txt");
+        if std::fs::copy(&main, &options).is_err() {
+            let _ = std::fs::write(&options, "onboardAccessibility:false\n");
+        }
+    }
+
     /// Logs and crash reports (`--home`, `HORIZON_HOME`).
     pub fn home(&self) -> PathBuf {
         self.local_state.join("home")
@@ -157,6 +174,7 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
     for folder in [folders.game(), folders.home(), folders.resources()] {
         let _ = std::fs::create_dir_all(folder);
     }
+    folders.give_launcher_options();
     capture_output(&folders);
     let resources = folders.resources();
     report_crashes();
