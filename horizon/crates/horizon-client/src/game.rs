@@ -5196,6 +5196,9 @@ impl Game<'_> {
         self.frame_graph
             .draw(self.settings.horizon.overlay, batch, &self.gui.atlas);
         self.draw_pad_over_hud(batch);
+        // Sunset (Xbox port): the console draws no mouse cursor, so the game draws one.
+        #[cfg(all(target_os = "windows", target_vendor = "uwp"))]
+        self.draw_console_mouse(batch);
     }
     #[cfg(test)]
     fn hud_layers(&mut self, size: [u32; 2]) -> HudBatch {

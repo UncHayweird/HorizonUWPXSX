@@ -123,6 +123,23 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
+## Build 31 (2026-12-14): the mouse through GameInput
+
+The user reports a USB mouse works in Bandit Launcher on the same console; its README says its
+input goes through Microsoft's GameInput API. Builds 4 and 8 got nothing through CoreWindow.
+Build 31 (from Microsoft's `GameInput.h` in the public `Microsoft.GameInput` NuGet package only):
+- winit's UWP loop loads `GameInput.dll` at run time (`LoadLibraryExW`, which the console allows:
+  `check_imports.py` CONFIRMED), creates GameInput, and asks for `IGameInput` version 0 (the
+  console's own) or version 1. Each time round it reads the newest mouse reading and queues the
+  change: `DeviceEvent::MouseMotion`, a pointer moved within the window while not grabbed,
+  buttons and the wheel (`game_input.rs`, `read_mouse`).
+- The game draws the controller pointer's sprite at the mouse pointer over menus when the mouse
+  has been used, the pointer isn't captured and the controller doesn't have the menu.
+- Log lines to look for: `mouse: GameInput version N is ready`, `mouse: first reading`,
+  `mouse: first movement or click`, or `mouse: no GameInput (...)`.
+Unknown until tested: whether GameInput lists the mouse to this app, the pointer's speed, and the
+wheel's units (assumed 120 a notch).
+
 ## Build 30 (2026-12-14): Horizon Settings and Mods back on Options
 
 The console's Options screen showed vanilla's greyed Telemetry Data where Horizon has Horizon

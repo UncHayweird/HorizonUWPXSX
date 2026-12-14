@@ -71,6 +71,13 @@ pub fn window_hidden() -> bool {
     crate::platform_impl::window_hidden()
 }
 
+/// Unofficial Xbox port: whether a USB mouse has moved or clicked. The console gives the
+/// CoreWindow no pointer, so the mouse comes through GameInput and the system draws no cursor:
+/// the app draws its own over its menus once this is true.
+pub fn mouse_seen() -> bool {
+    crate::platform_impl::mouse_seen()
+}
+
 /// Unofficial Xbox port: names what the CoreWindow's thread is doing inside one of the app's
 /// handlers (`"presenting the frame"`), for the log's note about an event loop that stopped
 /// coming round. The loop names its own steps. Does nothing on another thread.

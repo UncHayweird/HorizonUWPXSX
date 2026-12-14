@@ -532,6 +532,9 @@ features = [
     "System",
     "UI_Core",
     "UI_Input",
+    # GameInput.dll, loaded at run time for the mouse (platform_impl/uwp/game_input.rs).
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
 ]
 
 [target.'cfg(all(target_os = "windows", target_vendor = "uwp"))'.dependencies.windows-core]

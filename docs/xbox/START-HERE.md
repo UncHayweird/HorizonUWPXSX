@@ -32,6 +32,11 @@ open is closed:
   back starts afresh at the title with nothing lost. Closed: don't spend more on it.
 - Horizon's boot screen is replaced by the splash colour on Xbox (build 25).
 
+## Build 31 (under test): the mouse through GameInput
+
+The mouse is read through Microsoft's GameInput API (STATUS.md, Build 31); the game draws its
+pointer over menus. First check: the log's `mouse:` lines.
+
 ## Build 30 (passed 2026-12-14): Horizon Settings and Mods on Options
 
 Build 30 brings back the Options screen's Horizon Settings and Mods buttons (local pages; the
@@ -110,7 +115,7 @@ Store release needs Mojang's permission first; data-only mods fit, downloaded co
    Update UPSTREAM-CHANGES.md's base commit on each merge. With item 2 (updates from the
    launcher), the console then updates itself. A new Minecraft version still needs the game data
    prepared again on the user's PC; the user isn't concerned about that for now (waiting on Mojang).
-4. **Mouse through GameInput (build 31; user asked 2026-12-14).** Builds 4 and 8 got nothing
+4. **Mouse through GameInput (build 31 under test; user asked 2026-12-14).** Builds 4 and 8 got nothing
    from a USB mouse through CoreWindow (no pointer events, no `MouseDevice.MouseMoved`). The
    user says a USB mouse works in Bandit Launcher on the same console. Its README says its
    input goes through Microsoft's GameInput API (gamepads named; its USB-mouse build isn't

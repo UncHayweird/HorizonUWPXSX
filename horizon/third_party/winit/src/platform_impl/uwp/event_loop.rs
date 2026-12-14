@@ -177,6 +177,9 @@ pub(crate) struct Shared {
     suspend: Mutex<Option<SuspendingDeferral>>,
     /// What reached the loop, for the port's log.
     pub(crate) diagnostics: Arc<Diagnostics>,
+    /// GameInput reads the mouse (`game_input`), so `MouseDevice::MouseMoved` would count its
+    /// motion twice if the console ever sent it.
+    game_input_mouse: AtomicBool,
 }
 
 impl Shared {
@@ -492,6 +495,7 @@ impl<T: 'static> EventLoop<T> {
             queue: Mutex::new(VecDeque::new()),
             suspend: Mutex::new(None),
             diagnostics: Diagnostics::new(),
+            game_input_mouse: AtomicBool::new(false),
         });
 
         let registrations = register(&window, &dispatcher, &shared).map_err(os)?;
@@ -537,6 +541,10 @@ impl<T: 'static> EventLoop<T> {
 
         let mut input = InputState::default();
         let mut display = super::display_mode::Fastest::new();
+        let mut mouse = super::game_input::Mouse::open();
+        shared.game_input_mouse.store(mouse.is_some(), Ordering::Relaxed);
+        // The pointer GameInput moves, in view pixels; it starts in the middle of the window.
+        let mut pointer: Option<(f32, f32)> = None;
         let mut start_cause = StartCause::Init;
         {
             let state = shared.state();
@@ -575,6 +583,9 @@ impl<T: 'static> EventLoop<T> {
 
             self.announce_window(&shared, &mut handler);
 
+            if let Some(mouse) = mouse.as_mut() {
+                read_mouse(mouse, &shared, &mut pointer);
+            }
             let queue = shared.take_queue();
             if self.dispatch(queue, &shared, &mut input, &mut handler) {
                 break 'main;
@@ -964,6 +975,41 @@ impl<T: 'static> EventLoop<T> {
     }
 }
 
+/// Queues what the mouse did since the last look, as the CoreWindow's own mouse events would
+/// have: raw motion always, and a pointer that moves within the window while it isn't grabbed.
+fn read_mouse(mouse: &mut super::game_input::Mouse, shared: &Shared, pointer: &mut Option<(f32, f32)>) {
+    let Some(change) = mouse.poll() else { return };
+    super::MOUSE_SEEN.store(true, Ordering::Relaxed);
+    let (size, scale, free) = {
+        let state = shared.state();
+        (state.size, state.scale_factor, state.cursor_grab == CursorGrabMode::None)
+    };
+    let (width, height) = (size.width as f32 / scale as f32, size.height as f32 / scale as f32);
+    let (mut x, mut y) = pointer.unwrap_or((width / 2.0, height / 2.0));
+    let clamp = |v: i64| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
+    if change.dx != 0 || change.dy != 0 {
+        shared.push(Raw::MouseMotion { x: clamp(change.dx), y: clamp(change.dy) });
+        if free {
+            x = (x + change.dx as f32 / scale as f32).clamp(0.0, (width - 1.0).max(0.0));
+            y = (y + change.dy as f32 / scale as f32).clamp(0.0, (height - 1.0).max(0.0));
+        }
+    }
+    *pointer = Some((x, y));
+    shared.push(Raw::Pointer {
+        kind: PointerKind::Moved,
+        x,
+        y,
+        buttons: change.buttons,
+        device: 2,
+    });
+    if change.wheel_y != 0 {
+        shared.push(Raw::Wheel { delta: clamp(change.wheel_y), horizontal: false });
+    }
+    if change.wheel_x != 0 {
+        shared.push(Raw::Wheel { delta: clamp(change.wheel_x), horizontal: true });
+    }
+}
+
 fn window_event<T>(event: WindowEvent) -> Event<T> {
     Event::WindowEvent { window_id: RootWindowId(WindowId::CORE), event }
 }
@@ -1155,6 +1201,9 @@ fn register(
         let shared = shared.clone();
         if let Ok(token) = mouse.MouseMoved(&TypedEventHandler::<MouseDevice, MouseEventArgs>::new(
             move |_, args: Ref<'_, MouseEventArgs>| {
+                if shared.game_input_mouse.load(Ordering::Relaxed) {
+                    return Ok(());
+                }
                 if let Some(args) = args.as_ref() {
                     let delta = args.MouseDelta()?;
                     shared.push(Raw::MouseMotion { x: delta.X, y: delta.Y });

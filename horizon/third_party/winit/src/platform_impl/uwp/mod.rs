@@ -16,6 +16,7 @@ use crate::keyboard::{Key, PhysicalKey};
 mod diagnostics;
 mod display_mode;
 mod event_loop;
+mod game_input;
 mod keyboard;
 mod window;
 
@@ -179,6 +180,15 @@ pub(crate) static WINDOW_HIDDEN: std::sync::atomic::AtomicBool =
 /// `winit::platform::windows::window_hidden`.
 pub(crate) fn window_hidden() -> bool {
     WINDOW_HIDDEN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// GameInput has reported a mouse's movement or click (`game_input`).
+pub(crate) static MOUSE_SEEN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// `winit::platform::windows::mouse_seen`.
+pub(crate) fn mouse_seen() -> bool {
+    MOUSE_SEEN.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// `winit::platform::windows::stage`.
