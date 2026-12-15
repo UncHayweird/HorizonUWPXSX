@@ -446,6 +446,35 @@ impl ModsScreen {
     fn current(&self) -> Option<&Entry> {
         self.entries.get(self.selected?)
     }
+    /// The entry whose row is under `(x, y)`, past the scrollbar's strip.
+    fn row_at(&self, x: f64, y: f64) -> Option<usize> {
+        let g = self.geo();
+        let [lx, ly, lw, lh] = g.list;
+        if !hit(g.list, x, y) {
+            return None;
+        }
+        let scrollable = Scroll::max(self.list_content(), lh) > 0;
+        let row_w = lw - 6 - if scrollable { SCROLLBAR_W } else { 0 };
+        if !(f64::from(lx + 3)..f64::from(lx + 3 + row_w)).contains(&x) {
+            return None;
+        }
+        let below = y - f64::from(ly + 2) + self.list.amount;
+        if below < 0.0 {
+            return None;
+        }
+        self.shown.get((below / f64::from(ROW_H)) as usize).copied()
+    }
+    /// A controller's focus landed on the row at `(x, y)` (`AbstractSelectionList.setFocused`):
+    /// it is selected, so its panel and its Config button follow, and the search box lets go.
+    pub fn focus_row(&mut self, x: f64, y: f64) -> bool {
+        let Some(entry) = self.row_at(x, y) else {
+            return false;
+        };
+        self.search.focused = false;
+        self.list_focused = true;
+        self.select(entry);
+        true
+    }
     /// The up and down keys: the previous or next mod in the list.
     pub fn step(&mut self, delta: i32) {
         let Some(last) = self.shown.len().checked_sub(1) else {
@@ -709,7 +738,7 @@ impl ModsScreen {
             self.refresh();
             return (Action::None, true);
         }
-        let [lx, ly, lw, lh] = g.list;
+        let [lx, _, lw, lh] = g.list;
         if hit(g.list, x, y) {
             self.list_focused = true;
             let content = self.list_content();
@@ -718,14 +747,8 @@ impl ModsScreen {
                 self.list.held = Some(y);
                 return (Action::None, false);
             }
-            let row_w = lw - 6 - if scrollable { SCROLLBAR_W } else { 0 };
-            if (f64::from(lx + 3)..f64::from(lx + 3 + row_w)).contains(&x) {
-                let below = y - f64::from(ly + 2) + self.list.amount;
-                if below >= 0.0
-                    && let Some(&entry) = self.shown.get((below / f64::from(ROW_H)) as usize)
-                {
-                    self.select(entry);
-                }
+            if let Some(entry) = self.row_at(x, y) {
+                self.select(entry);
             }
             return (Action::None, false);
         }
@@ -1085,12 +1108,17 @@ impl ModsScreen {
         let scrollable = Scroll::max(content, h) > 0;
         let row_w = w - 6 - if scrollable { SCROLLBAR_W } else { 0 };
         let left = x + 3;
+        // A controller's focus walks the rows, and its steps scroll the list.
+        let mark = crate::widgets::frame_mark();
         for (position, &i) in self.shown.iter().enumerate() {
             let top = y + 2 - amount + position as i32 * ROW_H;
             if top + ROW_H < y || top > y + h {
                 continue;
             }
             let e = &self.entries[i];
+            let rect = [left as f32, top as f32, row_w as f32, ROW_H as f32];
+            crate::widgets::record_as(&e.name, rect, true, crate::widgets::Kind::Row);
+            crate::widgets::target_as(rect, crate::widgets::Kind::Row);
             if self.selected == Some(i) {
                 let border = if self.list_focused { -1 } else { -8355712 };
                 d::fill(out, left, top, left + row_w, top + ROW_H, border);
@@ -1127,6 +1155,12 @@ impl ModsScreen {
             }
         }
         out.push(Draw::NoScissor);
+        crate::widgets::clip_frame(mark, y as f32, (y + h) as f32);
+        crate::widgets::scroll_area(
+            [x as f32, y as f32, w as f32, h as f32],
+            amount as f32,
+            Scroll::max(content, h) as f32,
+        );
         d::blit(
             out,
             &format!("textures/gui/{prefix}header_separator.png"),
@@ -1555,6 +1589,61 @@ mod tests {
         screen.step(-30);
         assert_eq!(screen.current().map(|e| e.name.as_str()), Some("Horizon"));
         assert_eq!(screen.list.amount, 0.0);
+    }
+
+    #[test]
+    fn a_controller_reaches_the_rows_and_its_focus_selects_them() {
+        let atlas = atlas();
+        let m = Measure(&atlas.font);
+        let page = NativePage {
+            settings: vec![crate::mod_list::NativeSetting {
+                key: "open".into(),
+                label: "Open".into(),
+                tooltip: None,
+                value: crate::mod_list::NativeSettingValue::Toggle(true),
+                category: None,
+            }],
+            ..NativePage::default()
+        };
+        let mut list: Vec<_> = (0..20)
+            .map(|i| installed(&format!("m{i:02}"), &format!("Mod {i:02}"), None))
+            .collect();
+        list.push(installed("zoom", "A Zoom", Some(page)));
+        let mut screen = ModsScreen::new(427, 240, false, &mods(&list));
+        let g = screen.geo();
+        let [lx, ly, lw, lh] = g.list.map(|v| v as f32);
+        screen.draw(&m, (0, 0), 0, 0);
+        crate::widgets::end_frame(1);
+        let rows: Vec<_> = crate::widgets::last_targets()
+            .into_iter()
+            .filter(|t| t.kind == crate::widgets::Kind::Row)
+            .collect();
+        // The rows in view, and only those: the list's top and bottom clip the rest.
+        assert!(rows.len() >= 5, "{rows:?}");
+        for t in &rows {
+            let [x, y, w, h] = t.rect;
+            assert!(x >= lx && x + w <= lx + lw, "{t:?}");
+            assert!(y + h / 2.0 >= ly && y + h / 2.0 <= ly + lh, "{t:?}");
+        }
+        // The list scrolls down to the rows past them.
+        let areas = crate::widgets::last_scroll_areas();
+        assert_eq!(areas.len(), 1);
+        assert!(areas[0].down && !areas[0].up);
+        // The focus on the first row selects it ("A Zoom" sorts first), and its Config button
+        // is then a button the controller can press.
+        let first = rows.iter().min_by(|a, b| a.rect[1].total_cmp(&b.rect[1])).unwrap();
+        let (x, y) = first.center();
+        assert!(screen.focus_row(f64::from(x), f64::from(y)));
+        assert_eq!(screen.current().map(|e| e.name.as_str()), Some("A Zoom"));
+        assert!(!screen.focus_row(f64::from(lx + lw + 40.0), f64::from(y)));
+        screen.draw(&m, (0, 0), 0, 0);
+        crate::widgets::end_frame(2);
+        let [cx, cy, cw, ch] = g.buttons[2].map(|v| v as f32);
+        assert!(
+            crate::widgets::last()
+                .iter()
+                .any(|w| w.enabled && [w.x, w.y, w.w, w.h] == [cx, cy, cw, ch]),
+        );
     }
 
     #[test]

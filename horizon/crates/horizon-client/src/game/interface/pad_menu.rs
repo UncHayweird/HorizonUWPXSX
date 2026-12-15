@@ -1326,6 +1326,10 @@ impl Game<'_> {
         if let Some(title) = self.title.as_mut().filter(|t| t.focus_selects_row()) {
             title.focus_world_row(target.center(), size);
         }
+        // Sunset: the Mods screen's rows, so the panel and its Config button follow the focus.
+        if self.screen == Screen::Options {
+            self.ui.options.mods_focus_row(target.center());
+        }
     }
 
     /// `AbstractSelectionList.setSelected`: a settings row the focus lands on, or presses, while

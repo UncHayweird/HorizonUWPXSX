@@ -2513,6 +2513,15 @@ impl OptionsUi {
     }
     /// A controller's or the keyboard's focus landed on `rect`: a row of a shell screen's list
     /// that is partly hidden scrolls all into view. How far it moved down, when it moved.
+    /// A controller's focus landed on the Mods screen's row at `at`: it is selected.
+    pub fn mods_focus_row(&mut self, at: (f32, f32)) -> bool {
+        if self.page() != Page::Mods {
+            return false;
+        }
+        self.mods_screen
+            .as_mut()
+            .is_some_and(|p| p.focus_row(f64::from(at.0), f64::from(at.1)))
+    }
     pub fn reveal(&mut self, s: &Settings, size: (f32, f32), rect: [f32; 4]) -> Option<f32> {
         self.shell_mut()?.reveal(s, size, rect)
     }
