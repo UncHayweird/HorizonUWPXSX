@@ -46,7 +46,7 @@ with appleskin_hzn, carryon, bridgingmod) compiled all three into the UWP exe an
 hunger overlay and Carry On's chest pickup work; the game saves and returns to the launcher.
 Freecam+ (the user's) has a `[[native.mixin]]`, so build 34 left it out.
 
-## Native mods that change the game's code (2026-12-15, CI not yet run with them)
+## Build 41: native mods that change the game's code (2026-12-15, CI passed; console test next)
 
 User: "all mods need support". `xbox/native-gen` now also builds mods with
 `[[native.mixin]]`, `[[native.module]]` and `[[native.bridge]]`: it builds horizon-mixins (the
@@ -57,8 +57,10 @@ module), applies the mods' edits to a staged copy of `horizon/`, copies the chan
 changes. Then `cargo check` of the game: each error is traced to the mod whose code it is on
 (that line, with neighbours, against the mod's sources), that mod is left out, and it checks
 again. Local trial with all 54 such registry mods on Rust 1.99.1: 28 compile in together
-(Freecam+ included); the rest are left out with reasons (see NATIVE-MODS.md). Next: a CI run
-naming `freecam_plus`, then the console test. Still refused: `[[native.state]]`,
+(Freecam+ included); the rest are left out with reasons (see NATIVE-MODS.md). CI run 41
+(manual: `freecam_plus, appleskin_hzn, carryon, bridgingmod`) passed: the mixin tool built on the
+Windows runner, Freecam+'s edit changed `perspective.rs`, the check passed and all four compiled
+in. Next: the console test of `horizon-port-41`. Still refused: `[[native.state]]`,
 `[[native.loop]]`, `[[internals]]`.
 
 ## Builds 31 and 32: mouse through GameInput, parked

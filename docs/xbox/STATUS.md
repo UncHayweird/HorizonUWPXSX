@@ -123,7 +123,7 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
-## Native mods that change the game's code (2026-12-15, CI not yet run with them)
+## Build 41: native mods that change the game's code (2026-12-15, CI passed; console test next)
 
 `xbox/native-gen` applies `[[native.mixin]]`, `[[native.module]]` and `[[native.bridge]]` edits to
 `horizon/` on the build machine with horizon-mixins (Horizon's pin, Horizon's patch and
@@ -134,6 +134,9 @@ no 26.3 version. Problems found on the way and fixed: Horizon's `../` module pat
 generated module lists (the tool reads neither), targets spelled for older builds, the tool
 dropping `// game-module-…` headers (a module turned private), module files starting with `//!`,
 and the build cache keeping one run's edits in the next (`native-edited.txt`).
+CI run 41 (manual, `freecam_plus, appleskin_hzn, carryon, bridgingmod`) passed: horizon-mixins
+built on the Windows runner, Freecam+'s edit changed `game/interface/perspective.rs`, the check
+passed, all four compiled in and shipped in `horizon-native-mods/`.
 
 ## Build 34 (2026-12-15, passed): native mods compiled in by CI
 
