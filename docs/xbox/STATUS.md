@@ -149,6 +149,12 @@ console lists the mouse to this app but withholds its input. Next test: the pack
 set to App instead of Game in Dev Home (Bandit may run as an App), to see whether the mouse then
 reaches the CoreWindow or GameInput.
 
+App type test (user, 2026-12-15): with the package set to App, the game ran (launcher and the
+game's title screen), and the mouse still did nothing. **Mouse parked again.** The GameInput
+reader stays in (it costs a few log lines and would work if the console ever passes mouse input),
+and so does build 32's probe, which logs at most 6 changes of each kind. How Bandit's USB-mouse
+build gets the mouse is unknown; its public README doesn't say.
+
 ## Build 31 (2026-12-14): the mouse through GameInput
 
 The user reports a USB mouse works in Bandit Launcher on the same console; its README says its
