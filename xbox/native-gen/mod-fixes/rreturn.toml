@@ -1,0 +1,284 @@
+# RReturn (GPL-3.0-only, by Reset171) rewinds the game to a checkpoint: it copies Horizon's state
+# field by field into snapshots (in memory and in checkpoint files) and puts it back on a rollback.
+# Horizon has since given some of that state a new shape; the fix captures and restores the new
+# shapes, so a rewind restores what it did before:
+# - Scheduled functions are a TimerQueue now (functions::Scheduled is gone). The snapshot clones the
+#   queue, as it cloned the Vec. Checkpoint files keep their [id, time, seq] rows (from
+#   TimerQueue::iter); loading sorts them by (time, seq) and schedules them in that order, as
+#   Horizon's load_schedule fills the queue, so the pin build's checkpoints still load in order.
+# - Block entities, hoppers and comparator outputs are FxHashMaps: so are the level snapshot's.
+# - SavedBody gained `impulse` (a wind charge's impact point). The snapshot takes it the way it takes
+#   the body's other values: from the live body (kept whole in `motion`), else from the guest's
+#   pending body (`loaded_body`), kept in a new in-memory field, `loaded_impulse`. The guest's
+#   player compound can differ from it: a hand-over import of "position" without "all" keeps the
+#   imported body's impulse and the local compound. A rewind gives that impulse to the pending
+#   body it leaves the guest, as SavedBody::of and Horizon's save do, and to a live body restored
+#   from a snapshot without one (the pin reset it there, but restored the pending body's motion
+#   and fall). With neither (a snapshot read from disk, or a guest with no body at all) it takes
+#   the snapshot's player compound's (save::saved_impulse, as Horizon's player load does, and
+#   Horizon's save keeps the file's when there is no body). For a disk snapshot, that compound is
+#   the checkpoint's player file, which Horizon's save wrote from the live or pending body just
+#   before the copy. A pin checkpoint's has none and gives the default, as at the pin. Checkpoint
+#   files do not change. The stand-in body of a guest with no body at capture (its impulse is
+#   never read) has a new body's default.
+# - Guest.dimension is an interned LevelName: the snapshot keeps the name as a String (same files).
+# - Creatures.cat_tick is cat.next_tick (CatSpawner), the same countdown.
+# - Progress gained a cache, `memo`: progress read from a checkpoint file has none, as
+#   Progress::from_json gives (in memory the snapshot keeps it with the criteria it goes with).
+# - guest_block_sounds is guest_level_sounds; save_after_guest_turn is a Vec<DeferredSaveAll>. A
+#   rollback empties both, as before: emptying the Vec drops a pending guest /save-all and its
+#   reply, as clearing the flag did (the pin also sent that reply only after the save).
+# - AdvState.last_inventory is an Option (None: nothing seen, which 0 meant).
+# - make_streaming takes `same_world`: the rewind reopens the world it is in, so it passes the save
+#   it replaces, as Horizon does for another level of an open world (levels.rs). That gives the new
+#   save the old one's tables, which the mod copied itself before, its palette budget and provenance.
+# - The dragon fight's crystals_placed is gone (worldgen places the spike crystals now): an old
+#   checkpoint's is ignored. The key is still written, as !needs_scan, only for a pin build that
+#   reads this build's checkpoint. With the key missing, the pin reads false and puts back the spike
+#   crystals players destroyed. At the pin, the crystals were placed before the arena's first scan
+#   (and the active-portal fallback set both flags), so a scanned arena had them. An arena this
+#   build generated has them too. (The pin re-places only the crystals missing from their spikes.)
+# - respawn_crystals are RespawnCrystal (a UUID, or a position from older files): a UUID is written
+#   as Horizon writes it (four ints), a position as the pin wrote it (three doubles); reading takes
+#   both, so a pin checkpoint's positions load as RespawnCrystal::At, which Horizon matches by
+#   position as the pin did. A pin build reading this build's checkpoint drops the UUID entries
+#   (a UUID has no position to write in their place).
+version = "0.1.2"
+why = "Horizon changed the shape of state RReturn snapshots: scheduled functions, hash maps, saved bodies, level names, the cat spawner, advancement progress, guest turn queues, make_streaming and the dragon fight's respawn crystals"
+
+[[edit]]
+file = "src/runtime.rs"
+old = "    pub motion: Option<horizon_client::motion::PlayerMotion>,"
+new = '''
+    pub motion: Option<horizon_client::motion::PlayerMotion>,
+    pub loaded_impulse: Option<horizon_world::living_fall::ImpulseContext>,'''
+
+[[edit]]
+file = "src/runtime.rs"
+old = "    pub block_entities: HashMap<(i32, i32, i32), BlockEntity>,"
+new = "    pub block_entities: FxHashMap<(i32, i32, i32), BlockEntity>,"
+
+[[edit]]
+file = "src/runtime.rs"
+old = "    pub comparator_outputs: HashMap<BlockPos, i32>,"
+new = "    pub comparator_outputs: FxHashMap<BlockPos, i32>,"
+
+[[edit]]
+file = "src/runtime.rs"
+old = "    pub hoppers: HashMap<(i32, i32, i32), HopperState>,"
+new = "    pub hoppers: FxHashMap<(i32, i32, i32), HopperState>,"
+
+[[edit]]
+file = "src/runtime.rs"
+old = "    pub scheduled_events: Vec<super::super::functions::Scheduled>,"
+new = "    pub scheduled_events: super::super::functions::TimerQueue,"
+
+[[edit]]
+file = "src/runtime.rs"
+old = '''
+                        food_tick_timer: 0,
+                        ticks_frozen: 0,
+                    });'''
+new = '''
+                        food_tick_timer: 0,
+                        ticks_frozen: 0,
+                        impulse: Default::default(),
+                    });'''
+
+[[edit]]
+file = "src/runtime.rs"
+old = "                    dimension: g.dimension.clone(),"
+new = "                    dimension: g.dimension.as_str().to_owned(),"
+
+[[edit]]
+file = "src/runtime.rs"
+old = "                    motion: motion.cloned(),"
+new = '''
+                    motion: motion.cloned(),
+                    loaded_impulse: g.loaded_body.map(|b| b.impulse),'''
+
+[[edit]]
+file = "src/runtime.rs"
+old = "        cat_tick: game.creatures.cat_tick,"
+new = "        cat_tick: game.creatures.cat.next_tick,"
+
+[[edit]]
+file = "src/runtime.rs"
+old = "            .map(|s| serde_json::json!([s.id, s.time, s.seq]))"
+new = "            .map(|(id, time, seq)| serde_json::json!([id, time, seq]))"
+
+[[edit]]
+file = "src/runtime.rs"
+old = "                Progress { criteria }"
+new = "                Progress { criteria, memo: None }"
+
+[[edit]]
+file = "src/runtime.rs"
+old = "                motion: None,"
+new = '''
+                motion: None,
+                loaded_impulse: None,'''
+
+[[edit]]
+file = "src/runtime.rs"
+old = '''
+    let mut scheduled_events = Vec::new();
+    if let Some(arr) = meta["scheduled_events"].as_array() {
+        for row in arr {
+            if let Some(a) = row.as_array()
+                && a.len() == 3
+                && let (Some(id), Some(time), Some(seq)) =
+                    (a[0].as_str(), a[1].as_i64(), a[2].as_u64())
+            {
+                scheduled_events.push(super::super::functions::Scheduled {
+                    id: id.to_owned(),
+                    time,
+                    seq,
+                });
+            }
+        }
+    }'''
+new = '''
+    let mut scheduled_rows: Vec<(i64, u64, &str)> = Vec::new();
+    if let Some(arr) = meta["scheduled_events"].as_array() {
+        for row in arr {
+            if let Some(a) = row.as_array()
+                && a.len() == 3
+                && let (Some(id), Some(time), Some(seq)) =
+                    (a[0].as_str(), a[1].as_i64(), a[2].as_u64())
+            {
+                scheduled_rows.push((time, seq, id));
+            }
+        }
+    }
+    scheduled_rows.sort_by_key(|&(time, seq, _)| (time, seq));
+    let mut scheduled_events = super::super::functions::TimerQueue::default();
+    for (time, _, id) in scheduled_rows {
+        scheduled_events.schedule(id, time);
+    }'''
+
+[[edit]]
+file = "src/runtime.rs"
+old = "    let mut disk_comparator_outputs = HashMap::new();"
+new = "    let mut disk_comparator_outputs = FxHashMap::default();"
+
+[[edit]]
+file = "src/runtime.rs"
+old = '''
+    let mut disk_hoppers: HashMap<(i32, i32, i32), super::super::machines::HopperState> =
+        HashMap::new();'''
+new = '''
+    let mut disk_hoppers: FxHashMap<(i32, i32, i32), super::super::machines::HopperState> =
+        FxHashMap::default();'''
+
+[[edit]]
+file = "src/runtime.rs"
+old = "    let mut block_entities = HashMap::new();"
+new = "    let mut block_entities = FxHashMap::default();"
+
+[[edit]]
+file = "src/runtime.rs"
+old = "            m.impulse = Default::default();"
+new = '''
+            m.impulse = gs
+                .loaded_impulse
+                .unwrap_or_else(|| horizon_client::save::saved_impulse(gs.saved.as_ref()));'''
+
+[[edit]]
+file = "src/runtime.rs"
+old = "                        g.dimension = gs.dimension.clone();"
+new = "                        g.dimension = gs.dimension.as_str().into();"
+
+[[edit]]
+file = "src/runtime.rs"
+old = '''
+                        invulnerable: false,
+                        invulnerable_time: 0,
+                    });'''
+new = '''
+                        invulnerable: false,
+                        invulnerable_time: 0,
+                        impulse: gs
+                            .motion
+                            .as_ref()
+                            .map(|m| m.impulse)
+                            .or(gs.loaded_impulse)
+                            .unwrap_or_else(|| {
+                                horizon_client::save::saved_impulse(gs.saved.as_ref())
+                            }),
+                    });'''
+
+[[edit]]
+file = "src/runtime.rs"
+old = "    game.guest_block_sounds.clear();"
+new = "    game.guest_level_sounds.clear();"
+
+[[edit]]
+file = "src/runtime.rs"
+old = "    game.save_after_guest_turn = false;"
+new = "    game.save_after_guest_turn.clear();"
+
+[[edit]]
+file = "src/runtime.rs"
+old = "    game.adv.last_inventory = 0;"
+new = "    game.adv.last_inventory = None;"
+
+[[edit]]
+file = "src/runtime.rs"
+old = "    game.creatures.cat_tick = snap.cat_tick;"
+new = "    game.creatures.cat.next_tick = snap.cat_tick;"
+
+[[edit]]
+file = "src/runtime.rs"
+old = '''
+            game.res.biomes().clone(),
+            None,
+        ) {'''
+new = '''
+            game.res.biomes().clone(),
+            None,
+            Some(&game.save),
+        ) {'''
+
+[[edit]]
+file = "src/ext/dragon_ext.rs"
+old = "        let crystals: Vec<Tag> = self.respawn_crystals.iter().map(|v| pack_vec3(*v)).collect();"
+new = '''
+        let crystals: Vec<Tag> = self
+            .respawn_crystals
+            .iter()
+            .map(|c| match c {
+                RespawnCrystal::Uuid(u) => Tag::IntArray(u.to_vec()),
+                RespawnCrystal::At(p) => pack_vec3(*p),
+            })
+            .collect();'''
+
+[[edit]]
+file = "src/ext/dragon_ext.rs"
+old = "            (\"crystals_placed\", Tag::Byte(i8::from(self.crystals_placed))),"
+new = "            (\"crystals_placed\", Tag::Byte(i8::from(!self.needs_scan))),"
+
+[[edit]]
+file = "src/ext/dragon_ext.rs"
+old = '''
+        f.crystals_placed = get_bool(tag.get("crystals_placed")).unwrap_or(false);
+'''
+new = ""
+
+[[edit]]
+file = "src/ext/dragon_ext.rs"
+old = '''
+            f.respawn_crystals = list
+                .iter()
+                .filter_map(|t| unpack_vec3(Some(t)))
+                .collect();'''
+new = '''
+            f.respawn_crystals = list
+                .iter()
+                .filter_map(|t| match t {
+                    Tag::IntArray(u) if u.len() == 4 => {
+                        Some(RespawnCrystal::Uuid([u[0], u[1], u[2], u[3]]))
+                    }
+                    _ => unpack_vec3(Some(t)).map(RespawnCrystal::At),
+                })
+                .collect();'''
