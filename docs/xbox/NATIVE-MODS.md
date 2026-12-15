@@ -69,10 +69,11 @@ exactly once), and prints `mod fixes: <id>: Sunset's fix applied (...)`. A newer
 mod gets no fix, since its author may have updated it; the fix then needs looking at again. Each
 file says what changed and why, and the mod's licence still ships with it.
 
-Tried on 2026-12-15 with every registry mod that changes the game's code (54): 28 compile in
-together, Freecam+ among them. 20 don't fit (functions they change are gone or rewritten, or
-edit kinds the tool refuses), 4 don't compile against Sunset's Horizon (they call game code that
-is now private or takes other arguments), 2 need one of those, and 1 has no 26.3 version.
+Tried on 2026-12-15 with every registry mod that changes the game's code (54): 52 compile in
+together, eight of them with Sunset's fixes (gyro, spider_man, flair, bodymotion,
+ironfurnaces_foundry, eternity_world_map, minimap_worldmap_waypoints_reworked, rreturn). Living
+Hands has no 26.3 version, and the Minimap mod and its fork Trailgrid Maps add the same game
+modules, so only one of the two is in (the Minimap mod when both are named).
 
 ## How it works
 
