@@ -131,7 +131,7 @@ struct Fetching {
     progress: Arc<::sunset_launcher::jars::Progress>,
     /// How many jars it downloads.
     count: usize,
-    done: Receiver<Result<Vec<Missed>, Missed>>,
+    done: Receiver<Result<Vec<Missed>, Box<Missed>>>,
 }
 
 /// What the Browse tab knows of Horizon's registry.

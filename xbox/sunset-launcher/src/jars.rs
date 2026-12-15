@@ -297,7 +297,7 @@ pub fn fetch<R: Read>(
     store: &Path,
     progress: &Progress,
     open: impl Fn(&str) -> Result<(R, Option<u64>), String>,
-) -> Result<Vec<Missed>, Missed> {
+) -> Result<Vec<Missed>, Box<Missed>> {
     let mut missed = Vec::new();
     for (n, url) in sources {
         *progress.current.lock().unwrap_or_else(|e| e.into_inner()) = n.owners();
@@ -313,7 +313,7 @@ pub fn fetch<R: Read>(
                 why,
             };
             if n.required {
-                return Err(m);
+                return Err(Box::new(m));
             }
             missed.push(m);
         }
@@ -330,10 +330,10 @@ pub fn get<R: Read>(
     progress: &Progress,
     post: impl Fn(&str, &str) -> Result<String, String>,
     open: impl Fn(&str) -> Result<(R, Option<u64>), String>,
-) -> Result<Vec<Missed>, Missed> {
+) -> Result<Vec<Missed>, Box<Missed>> {
     let (mut found, mut missed) = sources(needed, post);
     if let Some(i) = missed.iter().position(|m| m.needed.required) {
-        return Err(missed.swap_remove(i));
+        return Err(Box::new(missed.swap_remove(i)));
     }
     found.sort_by_key(|(n, _)| !n.required);
     missed.extend(fetch(&found, store, progress, open)?);
@@ -346,7 +346,7 @@ pub fn get_all(
     needed: &[Needed],
     store: &Path,
     progress: &Progress,
-) -> Result<Vec<Missed>, Missed> {
+) -> Result<Vec<Missed>, Box<Missed>> {
     get(
         needed,
         store,
