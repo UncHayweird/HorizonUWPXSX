@@ -791,3 +791,21 @@ fn a_mod_drawing_in_the_shared_mod_image_is_noticed() {
     assert!(uses_mod_image("host.mod_image(1024, 1024, &atlas)"));
     assert!(!uses_mod_image("fn image(&self) -> Image { todo!() }"));
 }
+
+#[test]
+fn a_mod_needing_an_original_jar_is_left_out() {
+    let base = "id = \"teacher\"\nname = \"Teacher\"\nversion = \"0.1.0\"\napi = \"0.2\"\n\
+                side = \"both\"\ncapabilities = [\"registries\"]\nnamespaces = [\"teacher_de\"]\n\
+                [native]\ngame = \"26.3\"\n\
+                horizon = \"8f83e5c85ae3b9a117f742e8d91170c5c9080a06\"\n\
+                mixins = \"e59da9094f0c2fdda6c627fe9eff22dec6a906f0\"\n";
+    let plain = horizon_mod_package::manifest::Manifest::parse(base).unwrap();
+    assert_eq!(refusal(&plain), None);
+    let jar = format!(
+        "{base}[[jar]]\nid = \"teacher_de\"\nversion = \"0.6.2\"\nsha512 = \"{}\"\n",
+        "ab".repeat(64)
+    );
+    let needs = horizon_mod_package::manifest::Manifest::parse(&jar).unwrap();
+    let why = refusal(&needs).expect("left out");
+    assert!(why.contains("`teacher_de` 0.6.2 jar"), "{why}");
+}

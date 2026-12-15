@@ -46,6 +46,17 @@ pub fn refusal(m: &Manifest) -> Option<String> {
     let Some(native) = &m.native else {
         return Some("isn't a native mod".into());
     };
+    // Horizon won't start with a built-in mod whose original Java jar (an asset and data layer
+    // it never runs) isn't in its jar folder, and the console has no way to get one: a PC
+    // launcher downloads it from Modrinth, or the player supplies it.
+    if let Some(jar) = m.jar.first() {
+        return Some(format!(
+            "it needs the original `{}` {} jar for its assets, which the console can't get, and \
+             Horizon won't start without it",
+            jar.id(),
+            jar.version()
+        ));
+    }
     let edits = [
         (native.state.is_empty(), "[[native.state]]"),
         (native.r#loop.is_empty(), "[[native.loop]]"),
