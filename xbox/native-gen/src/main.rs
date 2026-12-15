@@ -543,10 +543,18 @@ fn private_items(
                     if !text.contains(&format!("as {strukt}")) {
                         continue;
                     }
+                    // Its crate's `crates/<crate>/src` folder, by the path's parts (Windows
+                    // writes `\`).
                     let Some(src) = path
-                        .to_string_lossy()
-                        .split_once("/src/")
-                        .map(|(c, _)| PathBuf::from(format!("{c}/src/")))
+                        .ancestors()
+                        .find(|a| {
+                            a.file_name().is_some_and(|n| n == "src")
+                                && a.parent()
+                                    .and_then(Path::parent)
+                                    .and_then(Path::file_name)
+                                    .is_some_and(|n| n == "crates")
+                        })
+                        .map(Path::to_path_buf)
                     else {
                         continue;
                     };

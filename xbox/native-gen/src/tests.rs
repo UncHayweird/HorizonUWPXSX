@@ -757,6 +757,31 @@ fn a_mod_fix_applies_whole_to_its_own_version_only() {
 }
 
 #[test]
+fn a_mod_fix_ignores_line_endings() {
+    // A Windows checkout gives the fix file `\r\n` inside its multi-line texts.
+    let fixes = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/a.rs"), "fn f() {\n    a();\n}\n").unwrap();
+    std::fs::write(dir.path().join("src/b.rs"), "fn g() {\r\n    b();\r\n}\r\n").unwrap();
+    std::fs::write(
+        fixes.path().join("m.toml"),
+        "version = \"1.0.0\"\r\nwhy = \"w\"\r\n\
+         [[edit]]\r\nfile = \"src/a.rs\"\r\nold = '''\r\n    a();\r\n}'''\r\nnew = '''\r\n    a(1);\r\n}'''\r\n\
+         [[edit]]\r\nfile = \"src/b.rs\"\r\nold = '''\r\n    b();\r\n}'''\r\nnew = '''\r\n    b(2);\r\n}'''\r\n",
+    )
+    .unwrap();
+    assert!(matches!(
+        fixes::apply(fixes.path(), "m", "1.0.0", dir.path()),
+        Ok(fixes::Applied::Done { .. })
+    ));
+    let a = std::fs::read_to_string(dir.path().join("src/a.rs")).unwrap();
+    let b = std::fs::read_to_string(dir.path().join("src/b.rs")).unwrap();
+    assert_eq!(a, "fn f() {\n    a(1);\n}\n");
+    assert_eq!(b.replace("\r\n", "\n"), "fn g() {\n    b(2);\n}\n");
+}
+
+#[test]
 fn a_mod_drawing_in_the_shared_mod_image_is_noticed() {
     use crate::mixins::uses_mod_image;
     assert!(uses_mod_image(

@@ -65,7 +65,8 @@ Some mods only miss by a line or two: a game function gained an argument, a fiel
 a function's body moved to a helper. For those, Sunset carries a fix in
 `xbox/native-gen/mod-fixes/<id>.toml`: exact text edits of the mod's source or manifest, for one
 version of the mod. The build applies all of a fix's edits or none (each old text must be found
-exactly once), and prints `mod fixes: <id>: Sunset's fix applied (...)`. A newer version of the
+exactly once; line endings don't count, since the Windows build's checkout gives the fix files
+`\r\n`), and prints `mod fixes: <id>: Sunset's fix applied (...)`. A newer version of the
 mod gets no fix, since its author may have updated it; the fix then needs looking at again. Each
 file says what changed and why, and the mod's licence still ships with it.
 

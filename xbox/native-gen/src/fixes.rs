@@ -3,7 +3,8 @@
 //! (a function that gained an argument, a field whose type changed). Each is a file
 //! `xbox/native-gen/mod-fixes/<id>.toml`, for one version of the mod: exact text edits of its
 //! unpacked source, each old text found exactly once. Another version of the mod gets none
-//! (its author may have updated it); a fix that doesn't match is not applied at all.
+//! (its author may have updated it); a fix that doesn't match is not applied at all. Line
+//! endings don't count: a Windows checkout gives the fix files `\r\n`, and a mod may have them.
 //!
 //! ```toml
 //! version = "1.2.0"
@@ -70,16 +71,18 @@ pub fn apply(fixes: &Path, id: &str, version: &str, dir: &Path) -> Result<Applie
         let current = match texts.iter().position(|(f, _)| *f == edit.file) {
             Some(n) => texts[n].1.clone(),
             None => fs::read_to_string(dir.join(&edit.file))
-                .map_err(|e| format!("{}: {e}", edit.file))?,
+                .map_err(|e| format!("{}: {e}", edit.file))?
+                .replace("\r\n", "\n"),
         };
-        let found = current.matches(&edit.old).count();
+        let (old, new) = (edit.old.replace("\r\n", "\n"), edit.new.replace("\r\n", "\n"));
+        let found = current.matches(&old).count();
         if found != 1 {
             return Err(format!(
                 "Sunset's fix doesn't match it: {} has the text it changes {found} times",
                 edit.file
             ));
         }
-        let changed = current.replacen(&edit.old, &edit.new, 1);
+        let changed = current.replacen(&old, &new, 1);
         match texts.iter().position(|(f, _)| *f == edit.file) {
             Some(n) => texts[n].1 = changed,
             None => texts.push((edit.file.clone(), changed)),
