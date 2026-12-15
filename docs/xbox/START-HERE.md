@@ -32,7 +32,7 @@ open is closed:
   back starts afresh at the title with nothing lost. Closed: don't spend more on it.
 - Horizon's boot screen is replaced by the splash colour on Xbox (build 25).
 
-## Build 34: native mods built in CI
+## Build 34 (passed 2026-12-15): native mods built in CI
 
 The xbox-horizon workflow compiles the native mods a run names (workflow input "Native mods to
 build in", plus `xbox/native-mods.txt`) into the app: guide and details in
@@ -41,8 +41,11 @@ registry and lists them in `xbox/native-mods` (empty in the repo); mods that edi
 code (`[[native.mixin]]` etc.) are left out with the reason. The launcher's MODS shows them as
 BUILT IN. Tested on Linux: appleskin_hzn, centered_crosshair, carryon and bridgingmod compile
 together against `0d80655`; accurate_placement (a mixin) is left out. CI run 34 (a manual run
-with appleskin_hzn, carryon, bridgingmod) compiled all three into the UWP exe and packed them;
-waiting on the console test.
+with appleskin_hzn, carryon, bridgingmod) compiled all three into the UWP exe and packed them.
+**Passed on the console (2026-12-15):** MODS lists them BUILT IN; the game loads them, AppleSkin's
+hunger overlay and Carry On's chest pickup work; the game saves and returns to the launcher.
+Freecam+ (the user's) has a `[[native.mixin]]`, so it is left out: next step for natives is
+mixin mods (Horizon's launcher patches the game's source with horizon-mixins first).
 
 ## Builds 31 and 32: mouse through GameInput, parked
 

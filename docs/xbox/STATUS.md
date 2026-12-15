@@ -123,7 +123,7 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
-## Build 34 (2026-12-15): native mods compiled in by CI
+## Build 34 (2026-12-15, passed): native mods compiled in by CI
 
 A run of xbox-horizon can name registry native mods (input "Native mods to build in", or
 `xbox/native-mods.txt`); `xbox/native-gen` fetches and checks them, unpacks their source into
@@ -133,7 +133,11 @@ exe; the launcher's MODS shows them as BUILT IN. Mods that edit the game's own c
 Guide: [NATIVE-MODS.md](NATIVE-MODS.md). On Linux, appleskin_hzn, centered_crosshair, carryon and
 bridgingmod compiled together against `0d80655` (each made for another Horizon commit).
 CI run 34 (manual, `appleskin_hzn, carryon, bridgingmod`) compiled all three into the UWP exe
-and packed `horizon-native-mods/` beside it. Console test pending.
+and packed `horizon-native-mods/` beside it. **Passed on the console:** MODS lists the three as
+BUILT IN, the game starts with them (content from 5 mods), AppleSkin's hunger overlay and Carry
+On's chest pickup work, the world saves and the game returns to the launcher. Seen once, harmless:
+`could not open …\game\horizon-mods: Access is denied` in the game (likely the in-game Mods
+page opening the folder).
 
 ## Build 32 (2026-12-15): what GameInput sees
 
