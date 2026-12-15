@@ -123,6 +123,18 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
+## Native mods that change the game's code (2026-12-15, CI not yet run with them)
+
+`xbox/native-gen` applies `[[native.mixin]]`, `[[native.module]]` and `[[native.bridge]]` edits to
+`horizon/` on the build machine with horizon-mixins (Horizon's pin, Horizon's patch and
+`xbox/native-gen/mixins-sunset.patch`), then checks the game compiles and leaves out the mod each
+error comes from. Local trial, all 54 such registry mods, Rust 1.99.1: 28 compile in together,
+Freecam+ included; 20 don't fit `0d80655`, 4 don't compile against it, 2 need one of those, 1 has
+no 26.3 version. Problems found on the way and fixed: Horizon's `../` module paths and
+generated module lists (the tool reads neither), targets spelled for older builds, the tool
+dropping `// game-module-…` headers (a module turned private), module files starting with `//!`,
+and the build cache keeping one run's edits in the next (`native-edited.txt`).
+
 ## Build 34 (2026-12-15, passed): native mods compiled in by CI
 
 A run of xbox-horizon can name registry native mods (input "Native mods to build in", or

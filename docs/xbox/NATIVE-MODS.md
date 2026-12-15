@@ -53,6 +53,11 @@ own Horizon instead and leaves out the ones that don't fit:
 A mod that fits can still act differently than on the PC, since the game around its edits is
 newer. If one misbehaves, build again without it.
 
+Tried on 2026-12-15 with every registry mod that changes the game's code (54): 28 compile in
+together, Freecam+ among them. 20 don't fit (functions they change are gone or rewritten, or
+edit kinds the tool refuses), 4 don't compile against Sunset's Horizon (they call game code that
+is now private or takes other arguments), 2 need one of those, and 1 has no 26.3 version.
+
 ## How it works
 
 - `xbox/native-gen` (run by the workflow's "Choose native mods" step) syncs Horizon's signed

@@ -44,8 +44,22 @@ together against `0d80655`; accurate_placement (a mixin) is left out. CI run 34 
 with appleskin_hzn, carryon, bridgingmod) compiled all three into the UWP exe and packed them.
 **Passed on the console (2026-12-15):** MODS lists them BUILT IN; the game loads them, AppleSkin's
 hunger overlay and Carry On's chest pickup work; the game saves and returns to the launcher.
-Freecam+ (the user's) has a `[[native.mixin]]`, so it is left out: next step for natives is
-mixin mods (Horizon's launcher patches the game's source with horizon-mixins first).
+Freecam+ (the user's) has a `[[native.mixin]]`, so build 34 left it out.
+
+## Native mods that change the game's code (2026-12-15, CI not yet run with them)
+
+User: "all mods need support". `xbox/native-gen` now also builds mods with
+`[[native.mixin]]`, `[[native.module]]` and `[[native.bridge]]`: it builds horizon-mixins (the
+PC launcher's tool) from Horizon's pin with Horizon's patch plus `xbox/native-gen/mixins-sunset.patch`
+(follow `#[path = "../…"]` modules; match `Game::f` to `Game<'_>::f` and methods moved to another
+module), applies the mods' edits to a staged copy of `horizon/`, copies the changed files back
+(module headers and generated `include!`s restored) and adds each mod's crate to the crates it
+changes. Then `cargo check` of the game: each error is traced to the mod whose code it is on
+(that line, with neighbours, against the mod's sources), that mod is left out, and it checks
+again. Local trial with all 54 such registry mods on Rust 1.99.1: 28 compile in together
+(Freecam+ included); the rest are left out with reasons (see NATIVE-MODS.md). Next: a CI run
+naming `freecam_plus`, then the console test. Still refused: `[[native.state]]`,
+`[[native.loop]]`, `[[internals]]`.
 
 ## Builds 31 and 32: mouse through GameInput, parked
 
