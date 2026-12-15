@@ -32,7 +32,7 @@ open is closed:
   back starts afresh at the title with nothing lost. Closed: don't spend more on it.
 - Horizon's boot screen is replaced by the splash colour on Xbox (build 25).
 
-## Build 33: native mods built in CI
+## Build 34: native mods built in CI
 
 The xbox-horizon workflow compiles the native mods a run names (workflow input "Native mods to
 build in", plus `xbox/native-mods.txt`) into the app: guide and details in
@@ -40,7 +40,9 @@ build in", plus `xbox/native-mods.txt`) into the app: guide and details in
 registry and lists them in `xbox/native-mods` (empty in the repo); mods that edit the game's own
 code (`[[native.mixin]]` etc.) are left out with the reason. The launcher's MODS shows them as
 BUILT IN. Tested on Linux: appleskin_hzn, centered_crosshair, carryon and bridgingmod compile
-together against `0d80655`; accurate_placement (a mixin) is left out. Not yet on the console.
+together against `0d80655`; accurate_placement (a mixin) is left out. CI run 34 (a manual run
+with appleskin_hzn, carryon, bridgingmod) compiled all three into the UWP exe and packed them;
+waiting on the console test.
 
 ## Builds 31 and 32: mouse through GameInput, parked
 
@@ -93,7 +95,7 @@ Store release needs Mojang's permission first; data-only mods fit, downloaded co
        one** by uploading to `LocalState\game\horizon-mods\`.
      - WebAssembly mods: same folder, wasmtime; untested. Fix first: `wasm module cache disabled:
        …\game\.horizon-cache/wasm: Access is denied`.
-     - Native mods: built into the package in CI (build 33, [NATIVE-MODS.md](NATIVE-MODS.md)).
+     - Native mods: built into the package in CI (build 34, [NATIVE-MODS.md](NATIVE-MODS.md)).
        Not loading downloaded native code at runtime. Later: mods with `[[native.mixin]]` and
        friends (Horizon's launcher patches the game's source for those: `horizon-mixins`).
      - Horizon's in-game Mods page and Browse Mods are behind `horizon-extras`, which ground rule
@@ -132,6 +134,11 @@ Store release needs Mojang's permission first; data-only mods fit, downloaded co
    (a relay app on a PC, or a touchpad web page the app serves to a phone browser). A LAN relay
    of our own would fit what builds 31 and 32 found. Copy nothing from Bandit (no code, names,
    ports or formats). Not started: the user picks when.
+   Then (2026-12-15) the user confirmed Bandit takes the USB mouse directly, nothing else
+   running. Microsoft's answers (Q&A 40325, 505382): a UWP app can't enable hardware mouse
+   support itself; only titles Microsoft put on its list get it. Bandit likely matches that
+   list by package identity; we won't borrow another app's identity. Choices put to the user:
+   our own phone touchpad over Wi-Fi, or park the mouse.
 5. **Online sign-in**: waiting on Mojang approving the user's Azure app ([AZURE-SETUP.md](AZURE-SETUP.md)).
    Start only when the user says it's approved.
 6. **Series S and Xbox One.**
