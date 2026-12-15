@@ -66,6 +66,100 @@ type Release = unsafe extern "system" fn(*mut c_void) -> u32;
 type GetCurrentReading =
     unsafe extern "system" fn(*mut c_void, u32, *mut c_void, *mut *mut c_void) -> HRESULT;
 type GetMouseState = unsafe extern "system" fn(*mut c_void, *mut c_void) -> u8;
+type GetTimestamp = unsafe extern "system" fn(*mut c_void) -> u64;
+type GetDevice = unsafe extern "system" fn(*mut c_void, *mut *mut c_void);
+type GetRawReport = unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> u8;
+type GetRawDataSize = unsafe extern "system" fn(*mut c_void) -> usize;
+type GetRawData = unsafe extern "system" fn(*mut c_void, usize, *mut c_void) -> usize;
+type GetDeviceInfo = unsafe extern "system" fn(*mut c_void) -> *const u8;
+type DeviceCallback = unsafe extern "system" fn(u64, *mut c_void, *mut c_void, u64, u32, u32);
+type RegisterDeviceCallback = unsafe extern "system" fn(
+    *mut c_void,
+    *mut c_void,
+    u32,
+    u32,
+    u32,
+    *mut c_void,
+    DeviceCallback,
+    *mut u64,
+) -> HRESULT;
+
+/// Version 0 slots for the build-32 probe (what GameInput sees on the console).
+const GET_TIMESTAMP_V0: usize = 5;
+const GET_DEVICE_V0: usize = 6;
+const GET_RAW_REPORT_V0: usize = 7;
+const REGISTER_DEVICE_CALLBACK_V0: usize = 9;
+/// `IGameInputDevice::GetDeviceInfo`.
+const GET_DEVICE_INFO: usize = 3;
+/// `IGameInputRawDeviceReport::GetRawDataSize` and `GetRawData`.
+const GET_RAW_DATA_SIZE: usize = 5;
+const GET_RAW_DATA: usize = 6;
+/// Every kind of input GameInput names (version 0).
+const ALL_KINDS: u32 = 0x010f_113f;
+/// `GameInputDeviceAnyStatus`, `GameInputBlockingEnumeration`.
+const ANY_STATUS: u32 = 0x00ff_ffff;
+const BLOCKING_ENUMERATION: u32 = 2;
+/// The kinds the probe watches, and how many changes of each it logs.
+const PROBED: [(u32, &str); 6] = [
+    (0x0000_0001, "raw report"),
+    (0x0000_0010, "keyboard"),
+    (KIND_MOUSE, "mouse"),
+    (0x0000_000e, "controller"),
+    (0x0004_0000, "gamepad"),
+    (0x0100_0000, "ui navigation"),
+];
+const PROBE_LOGS: u32 = 6;
+
+/// One line about a device GameInput lists: its USB ids, HID usage and what input it gives.
+///
+/// # Safety
+/// `device` is a live version 0 `IGameInputDevice`.
+unsafe fn describe(device: *mut c_void) -> String {
+    unsafe {
+        let info: GetDeviceInfo = std::mem::transmute(slot(device, GET_DEVICE_INFO));
+        let info = info(device);
+        if info.is_null() {
+            return "no device info".into();
+        }
+        let u16_at = |at: usize| u16::from_le_bytes([*info.add(at), *info.add(at + 1)]);
+        let u32_at = |at: usize| {
+            u32::from_le_bytes([
+                *info.add(at),
+                *info.add(at + 1),
+                *info.add(at + 2),
+                *info.add(at + 3),
+            ])
+        };
+        format!(
+            "vendor {:04x} product {:04x}, HID usage {:#x}/{:#x}, family {}, input kinds {:#x}",
+            u16_at(4),
+            u16_at(6),
+            u16_at(12),
+            u16_at(14),
+            u32_at(96) as i32,
+            u32_at(104)
+        )
+    }
+}
+
+/// GameInput's device callback: each device it lists, at the start and as they come and go.
+unsafe extern "system" fn device_seen(
+    _token: u64,
+    _context: *mut c_void,
+    device: *mut c_void,
+    _timestamp: u64,
+    current: u32,
+    previous: u32,
+) {
+    if device.is_null() {
+        return;
+    }
+    // SAFETY: GameInput passes a live device for the length of the call.
+    let about = unsafe { describe(device) };
+    diagnostics::line(format_args!(
+        "mouse probe: device {device:p}: {about}; status {previous:#x} -> {current:#x}"
+    ));
+}
 
 /// The function in slot `index` of a COM object's virtual table.
 ///
@@ -127,6 +221,10 @@ pub(super) struct Mouse {
     version: u8,
     last: Option<Totals>,
     readings: u64,
+    /// Build 32's probe: the last timestamp of each `PROBED` kind, and how many changes it logged.
+    probe_seen: [u64; PROBED.len()],
+    probe_logged: [u32; PROBED.len()],
+    probe_started: bool,
 }
 
 impl Mouse {
@@ -169,6 +267,9 @@ impl Mouse {
                         version,
                         last: None,
                         readings: 0,
+                        probe_seen: [0; PROBED.len()],
+                        probe_logged: [0; PROBED.len()],
+                        probe_started: false,
                     });
                 }
             }
@@ -180,11 +281,14 @@ impl Mouse {
     /// The change since the last call, from the newest mouse reading; `None` when there is no
     /// mouse or it didn't move.
     pub(super) fn poll(&mut self) -> Option<Change> {
+        if self.version == 0 {
+            self.probe();
+        }
         let now = self.read()?;
         if self.last.is_none() {
             diagnostics::line(format_args!(
-                "mouse: first reading from GameInput (buttons {:#b}, wheel {})",
-                now.buttons, now.wheel_y
+                "mouse: first reading from GameInput (position {}, {}, buttons {:#b}, wheel {})",
+                now.x, now.y, now.buttons, now.wheel_y
             ));
         }
         let change = change(self.last, now);
@@ -196,6 +300,88 @@ impl Mouse {
             }
         }
         change
+    }
+
+    /// Build 32: says in the log which devices GameInput lists and which kinds of reading
+    /// change, so a mouse that never moves the pointer can be found (another kind, another
+    /// device, or nothing at all).
+    fn probe(&mut self) {
+        // SAFETY: `game_input` is a live version 0 IGameInput; each reading, device and report
+        // it returns is released here, and the callback only reads its device.
+        unsafe {
+            if !self.probe_started {
+                self.probe_started = true;
+                let register: RegisterDeviceCallback =
+                    std::mem::transmute(slot(self.game_input, REGISTER_DEVICE_CALLBACK_V0));
+                let mut token = 0u64;
+                let result = register(
+                    self.game_input,
+                    null_mut(),
+                    ALL_KINDS,
+                    ANY_STATUS,
+                    BLOCKING_ENUMERATION,
+                    null_mut(),
+                    device_seen,
+                    &mut token,
+                );
+                diagnostics::line(format_args!(
+                    "mouse probe: device list asked for: {}",
+                    match result.ok() {
+                        Ok(()) => "done (devices above, if any)".to_string(),
+                        Err(e) => format!("failed: {e}"),
+                    }
+                ));
+            }
+            let current: GetCurrentReading =
+                std::mem::transmute(slot(self.game_input, GET_CURRENT_READING));
+            for (i, (kind, name)) in PROBED.iter().enumerate() {
+                if self.probe_logged[i] >= PROBE_LOGS {
+                    continue;
+                }
+                let mut reading = null_mut();
+                if current(self.game_input, *kind, null_mut(), &mut reading).is_err()
+                    || reading.is_null()
+                {
+                    continue;
+                }
+                let timestamp: GetTimestamp = std::mem::transmute(slot(reading, GET_TIMESTAMP_V0));
+                let stamp = timestamp(reading);
+                if stamp != self.probe_seen[i] {
+                    self.probe_seen[i] = stamp;
+                    self.probe_logged[i] += 1;
+                    let get_device: GetDevice = std::mem::transmute(slot(reading, GET_DEVICE_V0));
+                    let mut device = null_mut();
+                    get_device(reading, &mut device);
+                    let about = if device.is_null() {
+                        "no device".to_string()
+                    } else {
+                        let about = describe(device);
+                        release(device);
+                        about
+                    };
+                    let mut raw = String::new();
+                    if *kind == 0x1 {
+                        let get_raw: GetRawReport =
+                            std::mem::transmute(slot(reading, GET_RAW_REPORT_V0));
+                        let mut report = null_mut();
+                        if get_raw(reading, &mut report) != 0 && !report.is_null() {
+                            let size: GetRawDataSize =
+                                std::mem::transmute(slot(report, GET_RAW_DATA_SIZE));
+                            let data: GetRawData = std::mem::transmute(slot(report, GET_RAW_DATA));
+                            let mut bytes = vec![0u8; size(report).min(32)];
+                            let n = data(report, bytes.len(), bytes.as_mut_ptr().cast());
+                            bytes.truncate(n.min(bytes.len()));
+                            raw = format!(", bytes {bytes:02x?}");
+                            release(report);
+                        }
+                    }
+                    diagnostics::line(format_args!(
+                        "mouse probe: {name} reading at {stamp} from {about}{raw}"
+                    ));
+                }
+                release(reading);
+            }
+        }
     }
 
     fn read(&mut self) -> Option<Totals> {

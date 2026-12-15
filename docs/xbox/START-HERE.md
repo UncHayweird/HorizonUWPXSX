@@ -32,10 +32,11 @@ open is closed:
   back starts afresh at the title with nothing lost. Closed: don't spend more on it.
 - Horizon's boot screen is replaced by the splash colour on Xbox (build 25).
 
-## Build 31 (under test): the mouse through GameInput
+## Build 32 (under test): what GameInput sees of the mouse
 
-The mouse is read through Microsoft's GameInput API (STATUS.md, Build 31); the game draws its
-pointer over menus. First check: the log's `mouse:` lines.
+Build 31: GameInput loaded and gave one mouse reading that never changed; no pointer. Build 32
+logs every device GameInput lists and every kind of reading that changes (`mouse probe:` lines,
+STATUS.md, Build 32).
 
 ## Build 30 (passed 2026-12-14): Horizon Settings and Mods on Options
 

@@ -123,6 +123,21 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
+## Build 32 (2026-12-15): what GameInput sees
+
+Console test of build 31 (user, USB mouse plugged in, moved and clicked): no pointer. The log:
+`mouse: GameInput version 0 is ready`, then `mouse: first reading from GameInput (buttons 0b0,
+wheel 0)` about 2 s in, and nothing after, though the user moved and clicked the mouse. So
+GameInput loads and has a mouse reading, but it never changes. The controller still took over.
+
+Build 32 adds a probe to `game_input.rs` (version 0 only), logged as `mouse probe:` lines:
+- every device GameInput lists (`RegisterDeviceCallback`, blocking enumeration, any status),
+  with its USB vendor/product, HID usage page/id, family and input kinds, and later arrivals;
+- the first 6 changes of each reading kind (raw report, keyboard, mouse, controller, gamepad,
+  UI navigation), with the device each came from, and the first 32 bytes of a raw report.
+That tells whether the mouse is listed, whether its input arrives under another kind (raw HID
+reports could be decoded by hand), or whether nothing arrives at all.
+
 ## Build 31 (2026-12-14): the mouse through GameInput
 
 The user reports a USB mouse works in Bandit Launcher on the same console; its README says its
