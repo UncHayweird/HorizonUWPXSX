@@ -74,7 +74,12 @@ Tried on 2026-12-15 with every registry mod that changes the game's code (54): 5
 together, eight of them with Sunset's fixes (gyro, spider_man, flair, bodymotion,
 ironfurnaces_foundry, eternity_world_map, minimap_worldmap_waypoints_reworked, rreturn). Living
 Hands has no 26.3 version, and the Minimap mod and its fork Trailgrid Maps add the same game
-modules, so only one of the two is in (the Minimap mod when both are named).
+modules, so only one of the two is in (the Minimap mod when both are named). CI build 44 (the
+console build, made on Windows) got the same 52.
+
+With all of them in, some default keys belong to several mods and set them all off: M (up to
+seven map, schematic and other screens), G, H, N, J, K, V, U, R and F8. Change one in the game's
+Controls settings where a mod registers it there, or leave out the mods you don't use.
 
 ## How it works
 
