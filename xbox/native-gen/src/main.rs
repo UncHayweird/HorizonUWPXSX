@@ -179,12 +179,13 @@ fn main() {
     append_env("GITHUB_OUTPUT", &format!("count={}\n", built.len()));
 }
 
-/// The last line of `text` that says something.
+/// The line of cargo's `text` that says what went wrong: its first error, else its last line.
 fn last_line(text: &str) -> String {
+    let says = |l: &&str| l.starts_with("error") && !l.contains("could not compile");
     let line = text
         .lines()
-        .rev()
-        .find(|l| !l.trim().is_empty())
+        .find(says)
+        .or_else(|| text.lines().rev().find(|l| !l.trim().is_empty()))
         .unwrap_or("");
     line.trim().trim_start_matches("error: ").to_owned()
 }
@@ -561,11 +562,21 @@ fn culprits(
         {
             let file = error.file.replace('\\', "/");
             let file = file.split("horizon/").last().unwrap_or(&file).to_owned();
-            let touched: Vec<&Fetched> = ready
+            // The mods whose own code the line is: the surest sign.
+            let written: Vec<&Fetched> = ready
                 .iter()
                 .filter(|f| mixins::edits_code(&f.manifest))
-                .filter(|f| stage.alone(&f.built.id).contains(&file))
+                .filter(|f| mixins::code_from(&error.code, &stage.bundles.join(&f.built.id)))
                 .collect();
+            let touched: Vec<&Fetched> = if written.is_empty() {
+                ready
+                    .iter()
+                    .filter(|f| mixins::edits_code(&f.manifest))
+                    .filter(|f| stage.alone(&f.built.id).contains(&file))
+                    .collect()
+            } else {
+                written
+            };
             let text = fs::read_to_string(root.join("horizon").join(&file)).unwrap_or_default();
             let names = mixins::names_around(&text, error.line);
             let named: Vec<&&Fetched> = touched

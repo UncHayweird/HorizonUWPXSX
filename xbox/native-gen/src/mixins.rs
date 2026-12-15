@@ -345,6 +345,8 @@ pub struct Place {
     pub file: String,
     pub line: usize,
     pub message: String,
+    /// The source line the error is on, as the compiler quotes it.
+    pub code: String,
 }
 
 /// The errors in `cargo check --message-format=json` output, at their primary spans.
@@ -367,6 +369,7 @@ pub fn errors(json: &str) -> Vec<Place> {
                 file: span["file_name"].as_str().unwrap_or("").to_owned(),
                 line: span["line_start"].as_u64().unwrap_or(0) as usize,
                 message,
+                code: span["text"][0]["text"].as_str().unwrap_or("").to_owned(),
             });
         }
     }
@@ -415,4 +418,32 @@ pub fn names_any(m: &Manifest, names: &[String]) -> bool {
 /// Copies the folder `from` to the new folder `to`.
 pub fn copy_dir(from: &Path, to: &Path) -> Result<(), String> {
     copy_tree(from, to)
+}
+
+/// Rust code without its whitespace and `//` comments, to compare code the tool reformatted.
+pub fn squash(code: &str) -> String {
+    code.lines()
+        .map(|line| match line.find("//") {
+            Some(at) => &line[..at],
+            None => line,
+        })
+        .flat_map(|line| line.chars().filter(|c| !c.is_whitespace()))
+        .collect()
+}
+
+/// Whether the line `code` (from the game's source after the edits) is code from the bundle in
+/// `dir`: a mod's helpers and modules reach the game reformatted but otherwise as written. A
+/// line too short to tell (`}`, `x,`) is from nobody.
+pub fn code_from(code: &str, dir: &Path) -> bool {
+    let line = squash(code);
+    let line = line.trim_end_matches([',', ';', '{']);
+    if line.len() < 8 {
+        return false;
+    }
+    files(dir).is_ok_and(|files| {
+        files.iter().any(|(name, path)| {
+            name.ends_with(".rs")
+                && fs::read_to_string(path).is_ok_and(|text| squash(&text).contains(line))
+        })
+    })
 }

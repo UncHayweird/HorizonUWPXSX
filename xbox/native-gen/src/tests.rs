@@ -150,7 +150,8 @@ fn compile_errors_come_from_cargo_json() {
         [mixins::Place {
             file: "crates/c/src/game.rs".into(),
             line: 42,
-            message: "mismatched types".into()
+            message: "mismatched types".into(),
+            code: String::new()
         }]
     );
 }
@@ -180,4 +181,18 @@ fn inner_doc_comments_become_plain_comments() {
         mixins::plain_docs(text),
         "// About.\n  // More.\nuse a::b;\n/// Outer stays.\nfn f() {}\n"
     );
+}
+
+#[test]
+fn an_error_line_is_traced_to_the_code_a_mod_wrote() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("src")).unwrap();
+    fs::write(
+        dir.path().join("src/helper.rs"),
+        "fn turn(game: &mut Game) {\n    // why\n    let h = game\n        .hud();\n}\n",
+    )
+    .unwrap();
+    assert!(mixins::code_from("    let h = game.hud();", dir.path()));
+    assert!(!mixins::code_from("    let h = game.other();", dir.path()));
+    assert!(!mixins::code_from("    }", dir.path()));
 }
