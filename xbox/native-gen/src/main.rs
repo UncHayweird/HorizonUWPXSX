@@ -565,11 +565,12 @@ fn culprits(
         {
             let file = error.file.replace('\\', "/");
             let file = file.split("horizon/").last().unwrap_or(&file).to_owned();
+            let text = fs::read_to_string(root.join("horizon").join(&file)).unwrap_or_default();
             // The mods whose own code the line is: the surest sign.
             let written: Vec<&Fetched> = ready
                 .iter()
                 .filter(|f| mixins::edits_code(&f.manifest))
-                .filter(|f| mixins::code_from(&error.code, &stage.bundles.join(&f.built.id)))
+                .filter(|f| mixins::code_from(&text, error.line, &stage.bundles.join(&f.built.id)))
                 .collect();
             let touched: Vec<&Fetched> = if written.is_empty() {
                 ready
@@ -580,7 +581,6 @@ fn culprits(
             } else {
                 written
             };
-            let text = fs::read_to_string(root.join("horizon").join(&file)).unwrap_or_default();
             let names = mixins::names_around(&text, error.line);
             let named: Vec<&&Fetched> = touched
                 .iter()

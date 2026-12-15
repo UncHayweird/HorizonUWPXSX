@@ -516,19 +516,31 @@ pub fn squash(code: &str) -> String {
         .collect()
 }
 
-/// Whether the line `code` (from the game's source after the edits) is code from the bundle in
-/// `dir`: a mod's helpers and modules reach the game reformatted but otherwise as written. A
-/// line too short to tell (`}`, `x,`) is from nobody.
-pub fn code_from(code: &str, dir: &Path) -> bool {
-    let line = squash(code);
-    let line = line.trim_end_matches([',', ';', '{']);
-    if line.len() < 8 {
+/// Whether the error on line `line` (1-based) of `text` (a game file after the edits) is in code
+/// from the bundle in `dir`: a mod's helpers and modules reach the game reformatted but
+/// otherwise as written. The line alone, or with a neighbour or two when it is too short to tell
+/// (`}`, `.ready`), has to be in one of the bundle's files.
+pub fn code_from(text: &str, line: usize, dir: &Path) -> bool {
+    let lines: Vec<&str> = text.lines().collect();
+    if line == 0 || line > lines.len() {
         return false;
     }
-    files(dir).is_ok_and(|files| {
-        files.iter().any(|(name, path)| {
-            name.ends_with(".rs")
-                && fs::read_to_string(path).is_ok_and(|text| squash(&text).contains(line))
+    let at = line - 1;
+    let sources: Vec<String> = files(dir)
+        .map(|files| {
+            files
+                .iter()
+                .filter(|(name, _)| name.ends_with(".rs"))
+                .filter_map(|(_, path)| fs::read_to_string(path).ok())
+                .map(|text| squash(&text))
+                .collect()
         })
+        .unwrap_or_default();
+    let windows = [(0, 0), (1, 0), (0, 1), (1, 1), (2, 1), (1, 2), (2, 2)];
+    windows.iter().any(|&(before, after)| {
+        let (from, to) = (at.saturating_sub(before), (at + after).min(lines.len() - 1));
+        let code = squash(&lines[from..=to].join("\n"));
+        let code = code.trim_end_matches([',', ';', '{']);
+        code.len() >= 8 && sources.iter().any(|s| s.contains(code))
     })
 }

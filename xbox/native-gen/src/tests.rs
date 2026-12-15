@@ -192,9 +192,21 @@ fn an_error_line_is_traced_to_the_code_a_mod_wrote() {
         "fn turn(game: &mut Game) {\n    // why\n    let h = game\n        .hud();\n}\n",
     )
     .unwrap();
-    assert!(mixins::code_from("    let h = game.hud();", dir.path()));
-    assert!(!mixins::code_from("    let h = game.other();", dir.path()));
-    assert!(!mixins::code_from("    }", dir.path()));
+    let game = "fn turn(game: &mut Game) {\n    let h = game.hud();\n    let r = lod\n        .ready;\n    }\n";
+    assert!(mixins::code_from(game, 2, dir.path()));
+    assert!(!mixins::code_from(
+        "fn f() {\n    let h = game.other();\n}\n",
+        2,
+        dir.path()
+    ));
+    assert!(!mixins::code_from("}\n", 1, dir.path()));
+    // `.ready` alone is too short; with the line above it is the mod's `let r = lod.ready`.
+    fs::write(
+        dir.path().join("src/lod.rs"),
+        "fn x() { let r = lod.ready; }",
+    )
+    .unwrap();
+    assert!(mixins::code_from(game, 4, dir.path()));
 }
 
 #[test]
