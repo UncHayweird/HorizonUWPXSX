@@ -689,6 +689,9 @@ pub struct Place {
     pub private: Option<(String, String)>,
     /// A crate the code names that its crate doesn't use (E0433, E0432: `unlinked crate`).
     pub unlinked: Option<String>,
+    /// A name the code uses that the compiler can't find (E0599 `no method named`, E0425,
+    /// E0412, E0432, E0433…), and the type the error names it on, if any (its last part).
+    pub missing: Option<(String, Option<String>)>,
 }
 
 /// The errors in `cargo check --message-format=json` output, at their primary spans.
@@ -708,6 +711,11 @@ pub fn errors(json: &str) -> Vec<Place> {
             .unwrap_or_default();
         let private = private_item(&v["message"], &message);
         let unlinked = unlinked_crate(&v["message"]);
+        let missing = if unlinked.is_none() {
+            missing_name(&v["message"], &message)
+        } else {
+            None
+        };
         if let Some(span) = spans.iter().find(|s| s["is_primary"] == true) {
             out.push(Place {
                 file: span["file_name"].as_str().unwrap_or("").to_owned(),
@@ -716,6 +724,7 @@ pub fn errors(json: &str) -> Vec<Place> {
                 code: span["text"][0]["text"].as_str().unwrap_or("").to_owned(),
                 private,
                 unlinked,
+                missing,
             });
         }
     }
@@ -781,6 +790,320 @@ fn unlinked_crate(message: &serde_json::Value) -> Option<String> {
     })
 }
 
+/// The name an error says the code uses but the compiler can't find, with the type it names
+/// it on: "no method named `x` found for struct `T`" (E0599), "cannot find function `x`"
+/// (E0425), "cannot find type `X`" (E0412), "could not find `X` in `m`" (E0433), "unresolved
+/// import `m::X`" (E0432).
+fn missing_name(message: &serde_json::Value, text: &str) -> Option<(String, Option<String>)> {
+    let code = message["code"]["code"].as_str()?;
+    let parts: Vec<&str> = text.split('`').collect();
+    let last = |path: &str| path.rsplit("::").next().map(str::to_owned);
+    match code {
+        "E0599" => {
+            let name = parts.get(1)?.to_string();
+            let owner = parts.get(3).and_then(|ty| type_name(ty));
+            Some((name, owner))
+        }
+        "E0425" | "E0412" | "E0422" | "E0423" | "E0531" | "E0574"
+            if text.starts_with("cannot find") =>
+        {
+            Some((parts.get(1)?.to_string(), None))
+        }
+        "E0433" => {
+            if let Some((_, rest)) = text.split_once("could not find `") {
+                return Some((rest.split('`').next()?.to_owned(), None));
+            }
+            if let Some((_, rest)) = text.split_once("undeclared type `") {
+                return Some((rest.split('`').next()?.to_owned(), None));
+            }
+            None
+        }
+        "E0432" => {
+            if let Some((_, rest)) = text.split_once("no `") {
+                return Some((rest.split('`').next()?.to_owned(), None));
+            }
+            let (_, rest) = text.split_once("unresolved import `")?;
+            Some((last(rest.split('`').next()?)?, None))
+        }
+        _ => None,
+    }
+}
+
+/// The last name of type `ty` as an error writes it (`&mut game::Game<'_>` is `Game`).
+fn type_name(ty: &str) -> Option<String> {
+    let ty = ty.trim().trim_start_matches('&').trim_start();
+    let ty = ty.strip_prefix("mut ").unwrap_or(ty);
+    let ty = ty.strip_prefix("dyn ").unwrap_or(ty);
+    let name = ty.split('<').next()?.rsplit("::").next()?.trim();
+    (!name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_'))
+        .then(|| name.to_owned())
+}
+
+/// An item of a crate's source that Horizon builds only for its tests (`#[cfg(test)]` on it,
+/// or on the `impl` it is in), outside its test modules.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TestOnly {
+    pub name: String,
+    /// The type of the `impl` it is in.
+    pub owner: Option<String>,
+    /// The line (1-based) of the `#[cfg(test)]` that makes it test-only.
+    pub line: usize,
+    /// What its code calls or names: `self.f()` and `Self::f` (with its own `owner`), `T::f`
+    /// (with `T`), and plain `f` or type `T` (no owner).
+    pub calls: Vec<(String, Option<String>)>,
+    /// The same file defines an item by this name (and `impl` type) for the game's own build
+    /// (a `#[cfg(not(test))]` twin): taking the `cfg` off would define it twice.
+    pub twin: bool,
+}
+
+/// The test-only items of `text` ([`TestOnly`]); none when syn can't read it.
+pub fn test_only(text: &str) -> Vec<TestOnly> {
+    let Ok(file) = syn::parse_file(text) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut built = BTreeSet::new();
+    test_only_items(&file.items, &mut out, &mut built);
+    for item in &mut out {
+        item.twin = built.contains(&(item.name.clone(), item.owner.clone()));
+    }
+    out
+}
+
+fn is_test_cfg(attr: &syn::Attribute) -> bool {
+    attr.path().is_ident("cfg")
+        && attr
+            .parse_args::<syn::Meta>()
+            .is_ok_and(|m| matches!(&m, syn::Meta::Path(p) if p.is_ident("test")))
+}
+
+fn test_attr_line(attrs: &[syn::Attribute]) -> Option<usize> {
+    attrs
+        .iter()
+        .find(|a| is_test_cfg(a))
+        .map(|a| a.pound_token.span.start().line)
+}
+
+/// What the code of a test-only item calls or names ([`TestOnly::calls`]).
+struct Calls {
+    owner: Option<String>,
+    out: Vec<(String, Option<String>)>,
+}
+
+impl<'ast> syn::visit::Visit<'ast> for Calls {
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        if let syn::Expr::Path(p) = &*call.receiver
+            && p.path.is_ident("self")
+        {
+            self.out.push((call.method.to_string(), self.owner.clone()));
+        }
+        syn::visit::visit_expr_method_call(self, call);
+    }
+
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        let names: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
+        match names.as_slice() {
+            [name] => self.out.push((name.clone(), None)),
+            [.., ty, name] => {
+                let ty = if ty == "Self" {
+                    self.owner.clone()
+                } else {
+                    Some(ty.clone())
+                };
+                self.out.push((name.clone(), ty));
+                self.out.push((names[names.len() - 2].clone(), None));
+            }
+            _ => {}
+        }
+        syn::visit::visit_path(self, path);
+    }
+}
+
+fn calls_of(
+    owner: &Option<String>,
+    visit: impl FnOnce(&mut Calls),
+) -> Vec<(String, Option<String>)> {
+    let mut calls = Calls {
+        owner: owner.clone(),
+        out: Vec::new(),
+    };
+    visit(&mut calls);
+    calls.out.sort();
+    calls.out.dedup();
+    calls.out
+}
+
+fn use_names(tree: &syn::UseTree, out: &mut Vec<String>) {
+    match tree {
+        syn::UseTree::Path(p) => use_names(&p.tree, out),
+        syn::UseTree::Name(n) => out.push(n.ident.to_string()),
+        syn::UseTree::Rename(r) => out.push(r.rename.to_string()),
+        syn::UseTree::Group(g) => g.items.iter().for_each(|t| use_names(t, out)),
+        syn::UseTree::Glob(_) => {}
+    }
+}
+
+fn test_only_items(
+    items: &[syn::Item],
+    out: &mut Vec<TestOnly>,
+    built: &mut BTreeSet<(String, Option<String>)>,
+) {
+    use syn::visit::Visit;
+    for item in items {
+        match item {
+            syn::Item::Mod(m) => {
+                if test_attr_line(&m.attrs).is_none()
+                    && let Some((_, inner)) = &m.content
+                {
+                    test_only_items(inner, out, built);
+                }
+            }
+            syn::Item::Impl(imp) => {
+                let owner = match &*imp.self_ty {
+                    syn::Type::Path(p) => p.path.segments.last().map(|s| s.ident.to_string()),
+                    _ => None,
+                };
+                let whole = test_attr_line(&imp.attrs);
+                for inner in &imp.items {
+                    let (name, attrs) = match inner {
+                        syn::ImplItem::Fn(f) => (f.sig.ident.to_string(), &f.attrs),
+                        syn::ImplItem::Const(c) => (c.ident.to_string(), &c.attrs),
+                        syn::ImplItem::Type(t) => (t.ident.to_string(), &t.attrs),
+                        _ => continue,
+                    };
+                    match whole.or_else(|| test_attr_line(attrs)) {
+                        Some(line) => out.push(TestOnly {
+                            name,
+                            owner: owner.clone(),
+                            line,
+                            calls: calls_of(&owner, |c| c.visit_impl_item(inner)),
+                            twin: false,
+                        }),
+                        None => {
+                            built.insert((name, owner.clone()));
+                        }
+                    }
+                }
+            }
+            syn::Item::Use(u) => {
+                let mut names = Vec::new();
+                use_names(&u.tree, &mut names);
+                for name in names {
+                    match test_attr_line(&u.attrs) {
+                        Some(line) => out.push(TestOnly {
+                            name,
+                            owner: None,
+                            line,
+                            calls: Vec::new(),
+                            twin: false,
+                        }),
+                        None => {
+                            built.insert((name, None));
+                        }
+                    }
+                }
+            }
+            _ => {
+                let (name, attrs) = match item {
+                    syn::Item::Fn(f) => (f.sig.ident.to_string(), &f.attrs),
+                    syn::Item::Const(c) => (c.ident.to_string(), &c.attrs),
+                    syn::Item::Static(s) => (s.ident.to_string(), &s.attrs),
+                    syn::Item::Struct(s) => (s.ident.to_string(), &s.attrs),
+                    syn::Item::Enum(e) => (e.ident.to_string(), &e.attrs),
+                    syn::Item::Type(t) => (t.ident.to_string(), &t.attrs),
+                    syn::Item::Trait(t) => (t.ident.to_string(), &t.attrs),
+                    syn::Item::Macro(m) => match &m.ident {
+                        Some(ident) => (ident.to_string(), &m.attrs),
+                        None => continue,
+                    },
+                    _ => continue,
+                };
+                match test_attr_line(attrs) {
+                    Some(line) => out.push(TestOnly {
+                        name,
+                        owner: None,
+                        line,
+                        calls: calls_of(&None, |c| c.visit_item(item)),
+                        twin: false,
+                    }),
+                    None => {
+                        built.insert((name, None));
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `text` with the `#[cfg(test)]` on each of `lines` (1-based) taken off; `None` if none was.
+pub fn ungated(text: &str, lines: &BTreeSet<usize>) -> Option<String> {
+    let mut any = false;
+    let mut out = String::with_capacity(text.len());
+    for (n, line) in text.split_inclusive('\n').enumerate() {
+        if !lines.contains(&(n + 1)) {
+            out.push_str(line);
+            continue;
+        }
+        let body = line.trim();
+        if body == "#[cfg(test)]" {
+            any = true;
+            continue;
+        }
+        match line.find("#[cfg(test)]") {
+            Some(at) => {
+                any = true;
+                out.push_str(&line[..at]);
+                out.push_str(line[at + "#[cfg(test)]".len()..].trim_start_matches(' '));
+            }
+            None => out.push_str(line),
+        }
+    }
+    any.then_some(out)
+}
+
+/// `cargo --config` settings that give another workspace the `[patch]` tables of manifest
+/// `cargo` (in folder `dir`), its paths made whole.
+pub fn patch_configs(cargo: &str, dir: &Path) -> Vec<String> {
+    let Ok(doc) = cargo.parse::<DocumentMut>() else {
+        return Vec::new();
+    };
+    let key = |k: &str| toml_edit::Key::new(k).to_string().trim().to_owned();
+    let mut out = Vec::new();
+    let Some(patch) = doc.get("patch").and_then(|p| p.as_table_like()) else {
+        return out;
+    };
+    for (source, table) in patch.iter() {
+        let Some(table) = table.as_table_like() else {
+            continue;
+        };
+        for (name, spec) in table.iter() {
+            let Some(spec) = spec.as_table_like() else {
+                continue;
+            };
+            for (k, v) in spec.iter() {
+                let Some(v) = v.as_value() else {
+                    continue;
+                };
+                let value = match (k, v.as_str()) {
+                    ("path", Some(path)) => {
+                        let whole = dir.join(path);
+                        toml_edit::Value::from(whole.to_string_lossy().replace('\\', "/"))
+                    }
+                    _ => v.clone(),
+                };
+                out.push(format!(
+                    "patch.{}.{}.{}={}",
+                    key(source),
+                    key(name),
+                    key(k),
+                    value.decorated("", "")
+                ));
+            }
+        }
+    }
+    out
+}
+
 /// `text` with the item `name` it defines (a `fn`, `struct`, `enum`, `mod`, `const`, `static`,
 /// `type` or `trait`) made `pub`, wherever it is; `None` if there is none to change. A name
 /// `Struct.field` is that struct's field.
@@ -826,6 +1149,52 @@ pub fn widened(text: &str, name: &str) -> Option<String> {
         })
         .collect();
     any.then_some(out)
+}
+
+/// Whether `text` defines a `struct strukt`.
+pub fn defines_struct(text: &str, strukt: &str) -> bool {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    text.match_indices(&format!("struct {strukt}"))
+        .any(|(at, m)| !text[..at].ends_with(word) && !text[at + m.len()..].starts_with(word))
+}
+
+/// The items `text` imports under the name `name` (`use flat::State as FlatEditor`): each as
+/// the last module of its path and its own name.
+pub fn aliases(text: &str, name: &str) -> Vec<(String, String)> {
+    fn walk(
+        tree: &syn::UseTree,
+        module: Option<String>,
+        name: &str,
+        out: &mut Vec<(String, String)>,
+    ) {
+        match tree {
+            syn::UseTree::Path(p) => walk(&p.tree, Some(p.ident.to_string()), name, out),
+            syn::UseTree::Group(g) => {
+                for t in &g.items {
+                    walk(t, module.clone(), name, out);
+                }
+            }
+            syn::UseTree::Rename(r) if r.rename == name => {
+                if let Some(module) = module {
+                    out.push((module, r.ident.to_string()));
+                }
+            }
+            _ => {}
+        }
+    }
+    let Ok(file) = syn::parse_file(text) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut items: Vec<&syn::Item> = file.items.iter().collect();
+    while let Some(item) = items.pop() {
+        match item {
+            syn::Item::Use(u) => walk(&u.tree, None, name, &mut out),
+            syn::Item::Mod(m) => items.extend(m.content.iter().flat_map(|(_, i)| i)),
+            _ => {}
+        }
+    }
+    out
 }
 
 /// `text` with field `field` of each `struct strukt { … }` it defines made `pub`; `None` if

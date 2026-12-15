@@ -154,6 +154,7 @@ fn compile_errors_come_from_cargo_json() {
             code: String::new(),
             private: None,
             unlinked: None,
+            missing: None,
         }]
     );
 }
@@ -549,4 +550,113 @@ fn a_crate_a_mod_names_is_added_as_horizon_names_it() {
         mixins::with_dependency(&out, "cpal", "\"0.16\"").unwrap(),
         None
     );
+}
+
+#[test]
+fn a_test_only_method_a_mod_calls_is_built_in_with_what_it_uses() {
+    let e0599 = r#"{"reason":"compiler-message","message":{"message":"no method named `hud` found for mutable reference `&mut game::Game<'_>` in the current scope","code":{"code":"E0599"},"level":"error","spans":[{"file_name":"crates/horizon-client/src/game.rs","line_start":8394,"is_primary":true,"label":"method not found","text":[{"text":"let mut hud = game.hud(size);"}]}],"children":[]}}"#;
+    assert_eq!(
+        mixins::errors(e0599)[0].missing,
+        Some(("hud".to_owned(), Some("Game".to_owned())))
+    );
+    let e0425 = r#"{"reason":"compiler-message","message":{"message":"cannot find function `helper` in this scope","code":{"code":"E0425"},"level":"error","spans":[{"file_name":"crates/a/src/lib.rs","line_start":1,"is_primary":true,"text":[{"text":"x"}]}],"children":[]}}"#;
+    assert_eq!(
+        mixins::errors(e0425)[0].missing,
+        Some(("helper".to_owned(), None))
+    );
+    let e0432 = r#"{"reason":"compiler-message","message":{"message":"unresolved import `crate::game::functions::Scheduled`","code":{"code":"E0432"},"level":"error","spans":[{"file_name":"crates/a/src/lib.rs","line_start":1,"is_primary":true,"label":"no `Scheduled` in `game::functions`","text":[{"text":"x"}]}],"children":[]}}"#;
+    assert_eq!(
+        mixins::errors(e0432)[0].missing,
+        Some(("Scheduled".to_owned(), None))
+    );
+
+    let text = "\
+impl Game<'_> {
+    #[cfg(test)]
+    fn hud(&mut self, size: [u32; 2]) -> Batch {
+        self.batch_for(size)
+    }
+    #[cfg(test)] fn batch_for(&self, size: [u32; 2]) -> Batch { Batch::new(size) }
+    fn kept(&self) {}
+}
+#[cfg(test)]
+use crate::other::Thing;
+#[cfg(test)]
+mod tests {
+    #[cfg(test)]
+    fn hud() {}
+}
+impl Cache {
+    #[cfg(test)]
+    fn new() -> Self { Cache }
+    #[cfg(not(test))]
+    fn new() -> Self { Cache }
+}
+";
+    let found = mixins::test_only(text);
+    let names: Vec<(&str, Option<&str>, usize)> = found
+        .iter()
+        .map(|t| (t.name.as_str(), t.owner.as_deref(), t.line))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("hud", Some("Game"), 2),
+            ("batch_for", Some("Game"), 6),
+            ("Thing", None, 9),
+            ("new", Some("Cache"), 17)
+        ]
+    );
+    assert!(
+        found[0]
+            .calls
+            .contains(&("batch_for".to_owned(), Some("Game".to_owned())))
+    );
+    assert!(
+        found[1]
+            .calls
+            .contains(&("new".to_owned(), Some("Batch".to_owned())))
+    );
+    assert!(!found[0].twin && found[3].twin);
+    let out = mixins::ungated(text, &[2, 6].into_iter().collect()).unwrap();
+    assert!(out.starts_with("impl Game<'_> {\n    fn hud("), "{out}");
+    assert!(
+        out.contains("\n    fn batch_for(&self, size: [u32; 2]) -> Batch {"),
+        "{out}"
+    );
+    assert!(
+        out.contains("#[cfg(test)]\nuse crate::other::Thing;"),
+        "{out}"
+    );
+    assert_eq!(mixins::ungated(text, &[7].into_iter().collect()), None);
+}
+
+#[test]
+fn the_mods_crate_is_checked_with_horizons_patched_crates() {
+    let cargo = "[workspace]\nmembers = []\n\n[patch.crates-io]\n# why\nnaga = { path = \"third_party/naga\" }\n\
+        winit = { git = \"https://example.com/winit\", rev = \"abc\" }\n";
+    let out = mixins::patch_configs(cargo, Path::new("/w/horizon"));
+    assert_eq!(
+        out,
+        [
+            "patch.crates-io.naga.path=\"/w/horizon/third_party/naga\"",
+            "patch.crates-io.winit.git=\"https://example.com/winit\"",
+            "patch.crates-io.winit.rev=\"abc\"",
+        ]
+    );
+}
+
+#[test]
+fn a_struct_horizon_imports_under_another_name_is_found_by_it() {
+    let title = "mod flat;\nmod buffet;\npub use flat::{FlatLayer, FlatSettings, State as FlatEditor};\npub use buffet::State as BuffetEditor;\n";
+    assert_eq!(
+        mixins::aliases(title, "FlatEditor"),
+        [("flat".to_owned(), "State".to_owned())]
+    );
+    assert_eq!(
+        mixins::aliases(title, "BuffetEditor"),
+        [("buffet".to_owned(), "State".to_owned())]
+    );
+    assert!(mixins::defines_struct("pub struct State {\n", "State"));
+    assert!(!mixins::defines_struct("pub struct StateOf {\n", "State"));
 }

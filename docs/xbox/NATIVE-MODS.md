@@ -89,13 +89,18 @@ is now private or takes other arguments), 2 need one of those, and 1 has no 26.3
   `sunset-native-mods` instead (`src/list.rs`, with the crate's own dependencies) and installed
   in the render places' slots as the game starts (`xbox/native-gen/src/copies.rs`).
 - Then `cargo check` of the game and of `xbox/native-mods` with the chosen mods (on the build
-  machine's own target, which fails the same way and is quicker). An error is traced to a mod by
-  its file: the mod's own crate, or a game file its edits change (named items around the error
-  narrow it down). That mod is left out, the edits are undone and applied again without it.
-  Two kinds of error are Sunset's newer Horizon rather than the mod, and are fixed instead: an
-  item or field a mod's code uses that Horizon has made private since is made `pub`, and a
+  machine's own target, which fails the same way and is quicker). `xbox/native-mods` is checked
+  with Horizon's patched crates and lock file, as the build compiles it. An error is traced to a
+  mod by its file: the mod's own crate, or a game file its edits change (named items around the
+  error narrow it down). That mod is left out, the edits are undone and applied again without
+  it. Three kinds of error are Sunset's newer Horizon rather than the mod, and are fixed
+  instead: an item or field a mod's code uses that Horizon has made private since is made `pub`
+  (also when Horizon imports its type under another name, as `title.rs` does `FlatEditor`); a
   library a mod's code uses in a game crate that Horizon moved to another crate is added to it
-  as that other crate names it.
+  as that other crate names it; and a function a mod calls or edits that Horizon now builds
+  only for its tests (`Game::hud`, `Game::hud_layers`) has its `#[cfg(test)]` taken off, with
+  the test-only functions it calls in turn (never one with a twin for the game's own build).
+  If such a function then doesn't compile, the mods that needed it are left out.
 - With mods named, the build drops `--locked`: their crates aren't in Horizon's lock file.
 - `horizon/target/native-edited.txt` lists the files the run changed, so the next run's cache
   rebuilds them even when it doesn't change them (`xbox/tools/ci_mtimes.py`).

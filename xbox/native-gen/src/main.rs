@@ -100,16 +100,49 @@ fn main() {
     // Crates a mod's code names in a game crate that this build's Horizon doesn't have it use
     // (Horizon moved it to another crate since): added after each round's edits.
     let mut linked: Vec<(PathBuf, String, String)> = Vec::new();
+    // Game items a mod's code calls that this build's Horizon builds only for its tests: built
+    // in before each round's edits (and the tool's copy of Horizon made again when they change),
+    // with the mods that called them.
+    let mut ungate: Vec<Ungate> = Vec::new();
+    let mut ungated_by: Vec<String> = Vec::new();
     let mut replaced = copies::Replaced::default();
     for round in 1.. {
-        let (mut originals, copied, retry) =
-            edit_game(&root, &mut stage, &mut ready, &mut left_out);
+        let mut originals = Originals::new();
+        if !ready.is_empty() {
+            apply_ungate(&ungate, &mut originals);
+        }
+        let mut wanted = Vec::new();
+        let (edits, copied, retry) = edit_game(
+            &root,
+            &mut stage,
+            &mut ready,
+            &mut left_out,
+            &ungate,
+            &mut wanted,
+        );
+        originals.extend(edits);
         replaced = copied;
         if retry {
+            if !wanted.is_empty() {
+                for (item, id) in wanted {
+                    if !ungate.contains(&item) {
+                        ungate.push(item);
+                    }
+                    if !ungated_by.contains(&id) {
+                        ungated_by.push(id);
+                    }
+                }
+                // The tool's copy of Horizon has to have them too.
+                stage = None;
+            }
             restore(originals);
             continue;
         }
-        for (path, name) in &widen {
+        // With no mods left, Horizon stays as it is.
+        if ready.is_empty() {
+            restore(std::mem::take(&mut originals));
+        }
+        for (path, name) in widen.iter().filter(|_| !ready.is_empty()) {
             remember(&mut originals, path.clone());
             if let Some(text) = fs::read_to_string(path)
                 .ok()
@@ -118,7 +151,7 @@ fn main() {
                 let _ = fs::write(path, text);
             }
         }
-        for (cargo, name, spec) in &linked {
+        for (cargo, name, spec) in linked.iter().filter(|_| !ready.is_empty()) {
             remember(&mut originals, cargo.clone());
             if let Ok(Some(text)) = fs::read_to_string(cargo)
                 .map_err(|e| e.to_string())
@@ -140,39 +173,62 @@ fn main() {
             }
             Err(errors) => errors,
         };
-        // Private items first: that's this build's Horizon, not the mod.
+        // Private, moved and test-only items first: that's this build's Horizon, not the mod.
         if let Ok(places) = &errors
             && round < 16
         {
-            let more = private_items(&root, places, &widen);
-            if !more.is_empty() {
-                for (path, name) in &more {
-                    let shown = path
-                        .strip_prefix(&root)
-                        .unwrap_or(path)
-                        .display()
-                        .to_string();
-                    println!(
-                        "check: `{name}` ({shown}) is private; a mod's code calls it: made pub"
-                    );
-                }
-                widen.extend(more);
-                restore(originals);
-                continue;
+            let private = private_items(&root, places, &widen);
+            for (path, name) in &private {
+                let shown = path
+                    .strip_prefix(&root)
+                    .unwrap_or(path)
+                    .display()
+                    .to_string();
+                println!("check: `{name}` ({shown}) is private; a mod's code calls it: made pub");
             }
-            let more = unlinked_crates(&root, places, &linked);
-            if !more.is_empty() {
-                for (cargo, name, _) in &more {
-                    let shown = cargo
-                        .parent()
-                        .and_then(|d| d.file_name())
-                        .unwrap_or_default();
-                    println!(
-                        "check: {} doesn't use `{name}`; a mod's code does: added",
-                        shown.to_string_lossy()
-                    );
+            let unlinked = unlinked_crates(&root, places, &linked);
+            for (cargo, name, _) in &unlinked {
+                let shown = cargo
+                    .parent()
+                    .and_then(|d| d.file_name())
+                    .unwrap_or_default();
+                println!(
+                    "check: {} doesn't use `{name}`; a mod's code does: added",
+                    shown.to_string_lossy()
+                );
+            }
+            let tests = test_only_items(&root, places, &ungate, &originals);
+            for (path, name, _) in &tests {
+                let shown = path
+                    .strip_prefix(&root)
+                    .unwrap_or(path)
+                    .display()
+                    .to_string();
+                println!(
+                    "check: `{name}` ({shown}) is built only for Horizon's tests; a mod's code \
+                     calls it: built in"
+                );
+            }
+            if !tests.is_empty() {
+                let calls: Vec<mixins::Place> = places
+                    .iter()
+                    .filter(|p| p.missing.is_some())
+                    .cloned()
+                    .collect();
+                for (id, _) in culprits(&root, &mut stage, &ready, &calls).unwrap_or_default() {
+                    if !ungated_by.contains(&id) {
+                        ungated_by.push(id);
+                    }
                 }
-                linked.extend(more);
+            }
+            if !private.is_empty() || !unlinked.is_empty() || !tests.is_empty() {
+                widen.extend(private);
+                linked.extend(unlinked);
+                if !tests.is_empty() {
+                    ungate.extend(tests);
+                    // The tool's copy of Horizon has to have them too.
+                    stage = None;
+                }
                 restore(originals);
                 continue;
             }
@@ -194,6 +250,41 @@ fn main() {
                 (!named.is_empty()).then_some(named)
             }
             _ => None,
+        };
+        // An error in a file whose test-only items were built in, that no mod's code explains:
+        // those items don't compile in this build, so the mods that called them are left out.
+        let blamed = match (blamed, &errors) {
+            (None, Ok(places)) if !ungate.is_empty() && !ungated_by.is_empty() => {
+                let files: Vec<PathBuf> = ungate
+                    .iter()
+                    .filter_map(|(p, _, _)| p.canonicalize().ok())
+                    .collect();
+                let inside = places.iter().any(|p| {
+                    let path = Path::new(&p.file);
+                    let path = if path.is_absolute() {
+                        path.to_path_buf()
+                    } else {
+                        root.join("horizon").join(path)
+                    };
+                    path.canonicalize().is_ok_and(|p| files.contains(&p))
+                });
+                if inside {
+                    let why = places
+                        .first()
+                        .map(|p| p.message.clone())
+                        .unwrap_or_default();
+                    let blamed: Vec<(String, String)> = ungated_by
+                        .drain(..)
+                        .map(|id| (id, format!("the test-only game code it calls: {why}")))
+                        .collect();
+                    ungate.clear();
+                    stage = None;
+                    Some(blamed)
+                } else {
+                    None
+                }
+            }
+            (blamed, _) => blamed,
         };
         restore(originals);
         match blamed {
@@ -375,13 +466,53 @@ fn private_items(
     for (file, name) in places.iter().filter_map(|p| p.private.clone()) {
         // A field: the files that define its struct.
         if file.is_empty() {
-            for path in rust_files(&crates) {
-                let item = (path, name.clone());
-                let found = fs::read_to_string(&item.0)
-                    .ok()
-                    .and_then(|text| mixins::widened(&text, &name));
+            let files = rust_files(&crates);
+            let mut any = false;
+            for path in &files {
+                let item = (path.clone(), name.clone());
+                let text = fs::read_to_string(path).unwrap_or_default();
+                if text.contains("struct") {
+                    any |= mixins::defines_struct(&text, name.split('.').next().unwrap_or(""));
+                }
+                let found = mixins::widened(&text, &name);
                 if found.is_some() && !widen.contains(&item) && !out.contains(&item) {
                     out.push(item);
+                }
+            }
+            // A struct the error names by another name Horizon gives it (`pub use
+            // flat::State as FlatEditor`): the files of that module.
+            if !any && let Some((strukt, field)) = name.split_once('.') {
+                for path in &files {
+                    let text = fs::read_to_string(path).unwrap_or_default();
+                    if !text.contains(&format!("as {strukt}")) {
+                        continue;
+                    }
+                    let Some(src) = path
+                        .to_string_lossy()
+                        .split_once("/src/")
+                        .map(|(c, _)| PathBuf::from(format!("{c}/src/")))
+                    else {
+                        continue;
+                    };
+                    for (module, original) in mixins::aliases(&text, strukt) {
+                        let named = format!("{original}.{field}");
+                        for candidate in files.iter().filter(|f| {
+                            f.starts_with(&src)
+                                && (f.file_stem().is_some_and(|s| *s == *module)
+                                    || (f.file_stem().is_some_and(|s| s == "mod")
+                                        && f.parent()
+                                            .and_then(|d| d.file_name())
+                                            .is_some_and(|d| *d == *module)))
+                        }) {
+                            let item = (candidate.clone(), named.clone());
+                            let found = fs::read_to_string(candidate)
+                                .ok()
+                                .and_then(|text| mixins::widened(&text, &named));
+                            if found.is_some() && !widen.contains(&item) && !out.contains(&item) {
+                                out.push(item);
+                            }
+                        }
+                    }
                 }
             }
             continue;
@@ -405,8 +536,184 @@ fn private_items(
     out
 }
 
-/// The `.rs` files under `crates/*/src/` of `dir` (Horizon's `crates` folder).
-fn rust_files(dir: &Path) -> Vec<PathBuf> {
+/// Takes `#[cfg(test)]` off the items of `ungate` (file, name, the type of its `impl`), from
+/// the files as they are before a round's edits.
+fn apply_ungate(ungate: &[Ungate], originals: &mut Originals) {
+    let files: BTreeSet<&PathBuf> = ungate.iter().map(|(p, _, _)| p).collect();
+    for path in files {
+        let Ok(text) = fs::read_to_string(path) else {
+            continue;
+        };
+        let lines: BTreeSet<usize> = mixins::test_only(&text)
+            .into_iter()
+            .filter(|t| {
+                ungate
+                    .iter()
+                    .any(|(p, name, owner)| p == path && *name == t.name && *owner == t.owner)
+            })
+            .map(|t| t.line)
+            .collect();
+        if let Some(text) = mixins::ungated(&text, &lines) {
+            remember(originals, path.clone());
+            let _ = fs::write(path, text);
+        }
+    }
+}
+
+type Ungate = (PathBuf, String, Option<String>);
+
+/// The items the check's errors say the code can't find that Horizon builds only for its
+/// tests (each as file, name, the type of its `impl`), and the test-only items their code uses
+/// in turn; none already in `ungate`. Read from the files as they were before the round's
+/// edits (`originals`).
+fn test_only_items(
+    root: &Path,
+    places: &[mixins::Place],
+    ungate: &[Ungate],
+    originals: &Originals,
+) -> Vec<Ungate> {
+    let crates = root.join("horizon/crates");
+    let mut out = Vec::new();
+    for place in places {
+        let Some((name, owner)) = &place.missing else {
+            continue;
+        };
+        // The crate the error is in; a mod's own crate may call into any.
+        let file = place.file.replace('\\', "/");
+        let dirs: Vec<PathBuf> = match file.find("crates/") {
+            Some(at) if !file.contains("native-mods/") => {
+                let rest = &file[at + "crates/".len()..];
+                match rest.split('/').next() {
+                    Some(name) => vec![crates.join(name)],
+                    None => continue,
+                }
+            }
+            _ => all_crates(&crates),
+        };
+        for item in test_only_named(&dirs, name, owner.as_deref(), ungate, originals) {
+            if !out.contains(&item) {
+                out.push(item);
+            }
+        }
+    }
+    out
+}
+
+/// The folders of Horizon's crates.
+fn all_crates(crates: &Path) -> Vec<PathBuf> {
+    fs::read_dir(crates)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.join("Cargo.toml").exists())
+        .collect()
+}
+
+/// The test-only items named `name` (of an `impl` of `owner`, if given) in the crates `dirs`,
+/// and the test-only items of the same crate their code uses in turn; none already in
+/// `ungate`. Read from the files as they were before the round's edits (`originals`).
+fn test_only_named(
+    dirs: &[PathBuf],
+    name: &str,
+    owner: Option<&str>,
+    ungate: &[Ungate],
+    originals: &Originals,
+) -> Vec<Ungate> {
+    let read = |path: &Path| -> Option<String> {
+        match originals.iter().find(|(p, _)| p == path) {
+            Some((_, Some(bytes))) => String::from_utf8(bytes.clone()).ok(),
+            Some((_, None)) => None,
+            None => fs::read_to_string(path).ok(),
+        }
+    };
+    let mut out: Vec<Ungate> = Vec::new();
+    for dir in dirs {
+        let mut items: Vec<(PathBuf, mixins::TestOnly)> = Vec::new();
+        for path in rust_files_in(&dir.join("src")) {
+            let Some(text) = read(&path) else { continue };
+            if text.contains("cfg(test)") {
+                items.extend(
+                    mixins::test_only(&text)
+                        .into_iter()
+                        .map(|t| (path.clone(), t)),
+                );
+            }
+        }
+        let mut queue: Vec<&(PathBuf, mixins::TestOnly)> = items
+            .iter()
+            .filter(|(_, t)| t.name == name && (owner.is_none() || t.owner.as_deref() == owner))
+            .collect();
+        while let Some((path, item)) = queue.pop() {
+            let entry = (path.clone(), item.name.clone(), item.owner.clone());
+            // One with a twin for the game's own build would then be defined twice.
+            if item.twin || ungate.contains(&entry) || out.contains(&entry) {
+                continue;
+            }
+            out.push(entry);
+            // The test-only items its own code calls are needed too: its type's by that name,
+            // another type's it names, or a plain one of its own file.
+            queue.extend(items.iter().filter(|(p, t)| {
+                item.calls.iter().any(|(name, owner)| {
+                    t.name == *name
+                        && match owner {
+                            Some(owner) => t.owner.as_ref() == Some(owner),
+                            None => t.owner.is_none() && p == path,
+                        }
+                })
+            }));
+        }
+    }
+    out
+}
+
+/// The test-only items a tool error says it can't find as a target (`E_TARGET_NOT_FOUND`: "no
+/// source function 'horizon_client::game::Game::hud_layers'"), as [`test_only_named`] finds
+/// them in the crate the path starts with.
+fn test_only_target(
+    root: &Path,
+    error: &str,
+    ungate: &[Ungate],
+    originals: &Originals,
+) -> Vec<Ungate> {
+    if !error.contains("E_TARGET_NOT_FOUND") {
+        return Vec::new();
+    }
+    let Some((_, rest)) = error.split_once("no source function '") else {
+        return Vec::new();
+    };
+    let Some(path) = rest.split('\'').next() else {
+        return Vec::new();
+    };
+    let mut parts: Vec<String> = path
+        .split("::")
+        .map(|p| p.split('<').next().unwrap_or(p).trim().to_owned())
+        .collect();
+    let Some(name) = parts.pop() else {
+        return Vec::new();
+    };
+    let owner = parts
+        .last()
+        .filter(|p| p.starts_with(|c: char| c.is_uppercase()))
+        .cloned();
+    let Some(lib) = parts.first() else {
+        return Vec::new();
+    };
+    let crates = root.join("horizon/crates");
+    let dirs: Vec<PathBuf> = all_crates(&crates)
+        .into_iter()
+        .filter(|dir| {
+            fs::read_to_string(dir.join("Cargo.toml"))
+                .ok()
+                .and_then(|text| mixins::lib_name(&text).ok())
+                .is_some_and(|l| l == *lib)
+        })
+        .collect();
+    test_only_named(&dirs, &name, owner.as_deref(), ungate, originals)
+}
+
+/// The `.rs` files under `dir`.
+fn rust_files_in(dir: &Path) -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
             let path = entry.path();
@@ -418,8 +725,15 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
         }
     }
     let mut out = Vec::new();
+    walk(dir, &mut out);
+    out
+}
+
+/// The `.rs` files under `crates/*/src/` of `dir` (Horizon's `crates` folder).
+fn rust_files(dir: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        walk(&entry.path().join("src"), &mut out);
+        out.extend(rust_files_in(&entry.path().join("src")));
     }
     out
 }
@@ -551,6 +865,8 @@ fn edit_game(
     stage: &mut Option<Result<Stage, String>>,
     ready: &mut Vec<Fetched>,
     left_out: &mut Vec<(String, String)>,
+    ungate: &[Ungate],
+    wanted: &mut Vec<(Ungate, String)>,
 ) -> (Originals, copies::Replaced, bool) {
     let mut originals = Originals::new();
     if !ready.iter().any(|f| mixins::edits_code(&f.manifest)) {
@@ -598,6 +914,22 @@ fn edit_game(
                     }
                 },
                 Err(error) => match mixins::failed_mod(&tool_said(&error)) {
+                    // A target Horizon builds only for its tests: built in, then tried again.
+                    Some(id)
+                        if code.iter().any(|f| f.built.id == id)
+                            && !test_only_target(root, &error, ungate, &originals).is_empty() =>
+                    {
+                        for item in test_only_target(root, &error, ungate, &originals) {
+                            let shown = item.0.strip_prefix(root).unwrap_or(&item.0).display();
+                            println!(
+                                "game edits: `{}` ({shown}) is built only for Horizon's tests; \
+                                 {id}'s edit targets it: built in",
+                                item.1
+                            );
+                            wanted.push((item, id.clone()));
+                        }
+                        return (originals, Default::default(), true);
+                    }
                     Some(id) if code.iter().any(|f| f.built.id == id) => {
                         failed = Some((id, mixins::reason(&error)));
                     }
@@ -791,6 +1123,17 @@ fn check(root: &Path) -> Result<(), Result<Vec<mixins::Place>, String>> {
             .arg(root.join("xbox/native-mods/Cargo.toml"))
             .arg("--target-dir")
             .arg(target);
+        // As the build compiles it: with Horizon's patched crates (its GLSL front end for the
+        // render crate's shaders) and the versions Horizon's lock file picks.
+        let horizon = root.join("horizon");
+        let manifest = fs::read_to_string(horizon.join("Cargo.toml")).unwrap_or_default();
+        for setting in mixins::patch_configs(&manifest, &horizon) {
+            cmd.arg("--config").arg(setting);
+        }
+        let _ = fs::copy(
+            horizon.join("Cargo.lock"),
+            root.join("xbox/native-mods/Cargo.lock"),
+        );
         let out = cmd.output().map_err(|e| Err(format!("cargo check: {e}")))?;
         if out.status.success() {
             return Ok(());
