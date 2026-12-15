@@ -6,6 +6,7 @@
 //! Mods that edit the game's code are applied to `horizon/` itself, which the build then
 //! compiles: run it on a fresh checkout. `SUNSET_MIXINS_TOOL` may name a horizon-mixins already
 //! built with both patches; otherwise it is built once into `xbox/native-mods/mixins-tool/`.
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -14,7 +15,8 @@ use std::process::Command;
 use horizon_mod_package::index::{self, Index, Kind};
 use sunset_launcher::registry;
 use sunset_native_gen::{
-    Built, ROOT_FROM_MOD, adapt_crate, crate_toml, ids, list_rs, missing, mixins, refusal, unpack,
+    Built, ROOT_FROM_MOD, adapt_crate, copies, crate_toml, ids, list_rs, missing, mixins, refusal,
+    unpack,
 };
 
 const GAME: &str = "26.3";
@@ -95,8 +97,18 @@ fn main() {
     // Game items a mod's code calls that this build's Horizon keeps private (a newer Horizon
     // than the mod's): made `pub` after each round's edits.
     let mut widen: Vec<(PathBuf, String)> = Vec::new();
+    // Crates a mod's code names in a game crate that this build's Horizon doesn't have it use
+    // (Horizon moved it to another crate since): added after each round's edits.
+    let mut linked: Vec<(PathBuf, String, String)> = Vec::new();
+    let mut replaced = copies::Replaced::default();
     for round in 1.. {
-        let mut originals = edit_game(&root, &mut stage, &mut ready, &mut left_out);
+        let (mut originals, copied, retry) =
+            edit_game(&root, &mut stage, &mut ready, &mut left_out);
+        replaced = copied;
+        if retry {
+            restore(originals);
+            continue;
+        }
         for (path, name) in &widen {
             remember(&mut originals, path.clone());
             if let Some(text) = fs::read_to_string(path)
@@ -106,8 +118,17 @@ fn main() {
                 let _ = fs::write(path, text);
             }
         }
+        for (cargo, name, spec) in &linked {
+            remember(&mut originals, cargo.clone());
+            if let Ok(Some(text)) = fs::read_to_string(cargo)
+                .map_err(|e| e.to_string())
+                .and_then(|t| mixins::with_dependency(&t, name, spec))
+            {
+                let _ = fs::write(cargo, text);
+            }
+        }
         let chosen: Vec<Built> = ready.iter().map(|f| f.built.clone()).collect();
-        write_crate(&crate_dir, &chosen);
+        write_crate(&crate_dir, &chosen, &replaced);
         if ready.is_empty() || skip {
             edited = originals.into_iter().map(|(p, _)| p).collect();
             break;
@@ -136,6 +157,22 @@ fn main() {
                     );
                 }
                 widen.extend(more);
+                restore(originals);
+                continue;
+            }
+            let more = unlinked_crates(&root, places, &linked);
+            if !more.is_empty() {
+                for (cargo, name, _) in &more {
+                    let shown = cargo
+                        .parent()
+                        .and_then(|d| d.file_name())
+                        .unwrap_or_default();
+                    println!(
+                        "check: {} doesn't use `{name}`; a mod's code does: added",
+                        shown.to_string_lossy()
+                    );
+                }
+                linked.extend(more);
                 restore(originals);
                 continue;
             }
@@ -192,7 +229,7 @@ fn main() {
         }
     }
 
-    write_crate(&crate_dir, &built);
+    write_crate(&crate_dir, &built, &replaced);
     // The build cache's timestamps would hide these edits from cargo in a later build that
     // doesn't make them (xbox/tools/ci_mtimes.py reads this list and has them rebuilt).
     edited.push(crate_dir.join("Cargo.toml"));
@@ -225,11 +262,15 @@ fn last_line(text: &str) -> String {
 }
 
 /// `xbox/native-mods` naming the mods `built`.
-fn write_crate(crate_dir: &Path, built: &[Built]) {
+fn write_crate(crate_dir: &Path, built: &[Built], replaced: &copies::Replaced) {
     let base =
         fs::read_to_string(crate_dir.join("Cargo.toml")).expect("read xbox/native-mods/Cargo.toml");
-    fs::write(crate_dir.join("Cargo.toml"), crate_toml(&base, built)).expect("write Cargo.toml");
-    fs::write(crate_dir.join("src/list.rs"), list_rs(built)).expect("write src/list.rs");
+    fs::write(
+        crate_dir.join("Cargo.toml"),
+        crate_toml(&base, built, replaced),
+    )
+    .expect("write Cargo.toml");
+    fs::write(crate_dir.join("src/list.rs"), list_rs(built, replaced)).expect("write src/list.rs");
 }
 
 /// Downloads `url` with curl (on the build machines, and it uses the system's certificates),
@@ -332,6 +373,19 @@ fn private_items(
     let crates = root.join("horizon/crates");
     let mut out: Vec<(PathBuf, String)> = Vec::new();
     for (file, name) in places.iter().filter_map(|p| p.private.clone()) {
+        // A field: the files that define its struct.
+        if file.is_empty() {
+            for path in rust_files(&crates) {
+                let item = (path, name.clone());
+                let found = fs::read_to_string(&item.0)
+                    .ok()
+                    .and_then(|text| mixins::widened(&text, &name));
+                if found.is_some() && !widen.contains(&item) && !out.contains(&item) {
+                    out.push(item);
+                }
+            }
+            continue;
+        }
         // Cargo names a workspace file from the workspace's folder.
         let path = Path::new(&file);
         let path = if path.is_absolute() {
@@ -346,6 +400,65 @@ fn private_items(
         let item = (path, name);
         if inside && !widen.contains(&item) && !out.contains(&item) {
             out.push(item);
+        }
+    }
+    out
+}
+
+/// The `.rs` files under `crates/*/src/` of `dir` (Horizon's `crates` folder).
+fn rust_files(dir: &Path) -> Vec<PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                out.push(path);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        walk(&entry.path().join("src"), &mut out);
+    }
+    out
+}
+
+/// The crates a mod's code names in a game crate that the crate doesn't use (`unlinked`), each
+/// as (that crate's manifest, name, how another Horizon crate names it). One no Horizon crate
+/// uses can't be added.
+fn unlinked_crates(
+    root: &Path,
+    places: &[mixins::Place],
+    linked: &[(PathBuf, String, String)],
+) -> Vec<(PathBuf, String, String)> {
+    let horizon = root.join("horizon");
+    let crates = horizon.join("crates");
+    let mut out: Vec<(PathBuf, String, String)> = Vec::new();
+    for place in places {
+        let Some(name) = &place.unlinked else {
+            continue;
+        };
+        let file = place.file.replace('\\', "/");
+        let Some(at) = file.find("crates/") else {
+            continue;
+        };
+        let file = &file[at..];
+        let spec = fs::read_dir(&crates)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| fs::read_to_string(e.path().join("Cargo.toml")).ok())
+            .find_map(|text| mixins::dependency_spec(&text, name));
+        let Some(spec) = spec else {
+            continue;
+        };
+        for dir in mixins::crates_of(&horizon, file) {
+            let cargo = crates.join(&dir).join("Cargo.toml");
+            let item = (cargo, name.clone(), spec.clone());
+            if !linked.contains(&item) && !out.contains(&item) {
+                out.push(item);
+            }
         }
     }
     out
@@ -377,6 +490,8 @@ struct Stage {
     out: PathBuf,
     /// Each mod's edits alone, as [`Stage::alone`] found them: the files they change.
     alone: std::collections::HashMap<String, Vec<String>>,
+    /// The Horizon files whose edits the last round compiled as copies ([`copies`]).
+    copied: Vec<String>,
 }
 
 impl Stage {
@@ -399,6 +514,7 @@ impl Stage {
             bundles: stage.join("mods"),
             out: stage.join("out"),
             alone: Default::default(),
+            copied: Vec::new(),
         })
     }
 
@@ -427,16 +543,18 @@ impl Stage {
 
 /// Applies the game edits of the mods in `ready` that make any to `horizon/`, and makes the
 /// changed crates depend on those mods. A mod whose edits don't apply is left out (with the
-/// mods that need it) and the rest are applied again without it. Returns what it overwrote.
+/// mods that need it) and the rest are applied again without it. Returns what it overwrote,
+/// the copies of edited functions ([`copies`]), and whether to start again (a mod was left
+/// out after the edits were made).
 fn edit_game(
     root: &Path,
     stage: &mut Option<Result<Stage, String>>,
     ready: &mut Vec<Fetched>,
     left_out: &mut Vec<(String, String)>,
-) -> Originals {
+) -> (Originals, copies::Replaced, bool) {
     let mut originals = Originals::new();
     if !ready.iter().any(|f| mixins::edits_code(&f.manifest)) {
-        return originals;
+        return (originals, Default::default(), false);
     }
     let stage = match stage
         .get_or_insert_with(|| Stage::new(root, &root.join("xbox/native-mods/mods/.work")))
@@ -444,7 +562,7 @@ fn edit_game(
         Ok(stage) => stage,
         Err(why) => {
             leave_out(ready, left_out, |f| mixins::edits_code(&f.manifest), why);
-            return originals;
+            return (originals, Default::default(), false);
         }
     };
     let mods_dir = root.join("xbox/native-mods/mods");
@@ -456,7 +574,7 @@ fn edit_game(
             .filter(|f| mixins::edits_code(&f.manifest))
             .collect();
         if code.is_empty() {
-            return originals;
+            return (originals, Default::default(), false);
         }
         let _ = fs::remove_dir_all(&stage.bundles);
         let _ = fs::remove_dir_all(&stage.out);
@@ -476,7 +594,7 @@ fn edit_game(
                     Ok(changed) => break changed,
                     Err(why) => {
                         leave_out(ready, left_out, |f| mixins::edits_code(&f.manifest), &why);
-                        return originals;
+                        return (originals, Default::default(), false);
                     }
                 },
                 Err(error) => match mixins::failed_mod(&tool_said(&error)) {
@@ -486,7 +604,7 @@ fn edit_game(
                     _ => {
                         let why = mixins::reason(&error);
                         leave_out(ready, left_out, |f| mixins::edits_code(&f.manifest), &why);
-                        return originals;
+                        return (originals, Default::default(), false);
                     }
                 },
             }
@@ -499,10 +617,82 @@ fn edit_game(
         .iter()
         .filter(|f| mixins::edits_code(&f.manifest))
         .collect();
+    let mut libs: Vec<(String, &Fetched)> = Vec::new();
+    for f in &code {
+        let mod_cargo = mods_dir.join(&f.built.id).join("Cargo.toml");
+        match fs::read_to_string(&mod_cargo)
+            .map_err(|e| e.to_string())
+            .and_then(|text| mixins::lib_name(&text))
+        {
+            Ok(lib) => libs.push((lib, *f)),
+            Err(why) => {
+                let id = f.built.id.clone();
+                leave_out(ready, left_out, |f| f.built.id == id, &why);
+                return (originals, Default::default(), true);
+            }
+        }
+    }
+    // A file of a crate the mods use keeps the tool's edits as copies ([`copies`]).
+    let names: BTreeSet<String> = libs.iter().map(|(lib, _)| lib.clone()).collect();
+    let mut replaced = copies::Replaced::default();
+    let mut used = BTreeSet::new();
+    let mut in_place = Vec::new();
+    stage.copied.clear();
+    for name in &changed {
+        let staged = fs::read_to_string(stage.export.join(name)).unwrap_or_default();
+        if !copies::is_copied(&staged) {
+            in_place.push(name.clone());
+            continue;
+        }
+        stage.copied.push(name.clone());
+        let made = (|| {
+            let dir = copies::crate_dir(name).ok_or("not a crate's file")?;
+            let cargo = fs::read_to_string(horizon.join("crates").join(dir).join("Cargo.toml"))
+                .map_err(|e| e.to_string())?;
+            let lib = mixins::lib_name(&cargo)?;
+            let module = copies::module_of(name, &lib).ok_or("not a crate's source")?;
+            let edited = fs::read_to_string(out.join(name)).map_err(|e| e.to_string())?;
+            let code = copies::copies(&staged, &edited, &module, &names, &mut used)?;
+            Ok::<_, String>((code, copies::deps(&cargo, dir, &lib)?))
+        })();
+        match made {
+            Ok((text, deps)) => {
+                if !text.is_empty() {
+                    println!("game edits: horizon/{name}: its edited functions compile as copies");
+                    replaced.modules.push((name.clone(), text));
+                    for line in deps {
+                        if !replaced.deps.contains(&line) {
+                            replaced.deps.push(line);
+                        }
+                    }
+                }
+            }
+            Err(why) => {
+                let mut ids: Vec<String> = code.iter().map(|f| f.built.id.clone()).collect();
+                ids.retain(|id| stage.alone(id).contains(name));
+                let why = format!("its game edit doesn't fit this build ({name}: {why})");
+                if ids.is_empty() {
+                    leave_out(ready, left_out, |f| mixins::edits_code(&f.manifest), &why);
+                } else {
+                    leave_out(ready, left_out, |f| ids.contains(&f.built.id), &why);
+                }
+                return (originals, Default::default(), true);
+            }
+        }
+    }
+    replaced.uses = libs
+        .iter()
+        .filter(|(lib, _)| used.contains(lib))
+        .map(|(lib, f)| (lib.clone(), f.built.id.clone()))
+        .collect();
+    let changed = in_place;
     for file in &changed {
         remember(&mut originals, horizon.join(file));
     }
-    let result = mixins::copy_back(&changed, &out, &stage.export, &horizon).and_then(|()| {
+    let copied = mixins::copy_back(&changed, &out, &stage.export, &horizon, &mut |path| {
+        remember(&mut originals, path.to_path_buf())
+    });
+    let result = copied.and_then(|()| {
         let mut crates: Vec<String> = changed
             .iter()
             .flat_map(|file| mixins::crates_of(&stage.export, file))
@@ -510,19 +700,30 @@ fn edit_game(
         crates.sort();
         crates.dedup();
         for name in &crates {
+            // Only the mods the crate's edited files call: a mod that uses a game crate which
+            // uses this one would otherwise close a loop.
+            let texts: Vec<String> = changed
+                .iter()
+                .filter(|file| mixins::crates_of(&stage.export, file).contains(name))
+                .filter_map(|file| fs::read_to_string(out.join(file)).ok())
+                .collect();
+            let used: Vec<&(String, &Fetched)> = libs
+                .iter()
+                .filter(|(lib, _)| texts.iter().any(|text| mixins::mentions(text, lib)))
+                .collect();
+            if used.is_empty() {
+                continue;
+            }
             let cargo = horizon.join("crates").join(name).join("Cargo.toml");
             remember(&mut originals, cargo.clone());
             let mut text =
                 fs::read_to_string(&cargo).map_err(|e| format!("{}: {e}", cargo.display()))?;
-            for f in &code {
-                let mod_cargo = mods_dir.join(&f.built.id).join("Cargo.toml");
-                let lib =
-                    mixins::lib_name(&fs::read_to_string(&mod_cargo).map_err(|e| e.to_string())?)?;
+            for (lib, f) in &used {
                 let path = format!("{MODS_FROM_CRATE}{}", f.built.id);
-                text = mixins::add_dependency(&text, &lib, &f.built.package, &path)?;
+                text = mixins::add_dependency(&text, lib, &f.built.package, &path)?;
             }
             fs::write(&cargo, text).map_err(|e| format!("{}: {e}", cargo.display()))?;
-            println!("game edits: {name} now uses {} mod crates", code.len());
+            println!("game edits: {name} now uses {} mod crates", used.len());
         }
         for file in &changed {
             println!("game edits: changed horizon/{file}");
@@ -538,8 +739,9 @@ fn edit_game(
             |f| mixins::edits_code(&f.manifest),
             &format!("its game edits couldn't be copied in: {why}"),
         );
+        return (originals, Default::default(), false);
     }
-    originals
+    (originals, replaced, false)
 }
 
 /// Leaves out the mods in `ready` that `pick` picks, saying `why`, and the mods that need them.
@@ -627,8 +829,15 @@ fn culprits(
             && let Some(Ok(stage)) = stage.as_mut()
         {
             let file = error.file.replace('\\', "/");
+            // The copies of edited functions sit in `sunset-native-mods` ([`copies`]).
+            let copy = copies::in_copies(&file);
             let file = file.split("horizon/").last().unwrap_or(&file).to_owned();
-            let text = fs::read_to_string(root.join("horizon").join(&file)).unwrap_or_default();
+            let text = if copy {
+                fs::read_to_string(root.join("xbox/native-mods/src/list.rs"))
+            } else {
+                fs::read_to_string(root.join("horizon").join(&file))
+            }
+            .unwrap_or_default();
             // The mods whose own code the line is: the surest sign.
             let written: Vec<&Fetched> = ready
                 .iter()
@@ -639,7 +848,14 @@ fn culprits(
                 ready
                     .iter()
                     .filter(|f| mixins::edits_code(&f.manifest))
-                    .filter(|f| stage.alone(&f.built.id).contains(&file))
+                    .filter(|f| {
+                        let alone = stage.alone(&f.built.id);
+                        if copy {
+                            stage.copied.iter().any(|c| alone.contains(c))
+                        } else {
+                            alone.contains(&file)
+                        }
+                    })
                     .collect()
             } else {
                 written

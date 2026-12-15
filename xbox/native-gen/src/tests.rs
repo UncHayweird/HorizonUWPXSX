@@ -60,13 +60,13 @@ fn crate_lists_each_mod_once() {
     ];
     let base =
         "[package]\nname = \"n\"\n[dependencies]\nmod_api = 1\n# native-gen: mods\nold = 1\n";
-    let toml = crate_toml(base, &mods);
+    let toml = crate_toml(base, &mods, &Default::default());
     assert!(toml.ends_with(
         "# native-gen: mods\nmod_0 = { package = \"mod-a\", path = \"mods/a_mod\" }\n\
          mod_1 = { package = \"mod-b\", path = \"mods/b\" }\n"
     ));
     assert!(!toml.contains("old = 1"));
-    let list = list_rs(&mods);
+    let list = list_rs(&mods, &Default::default());
     assert!(list.contains("mod_api::ModEntry::new(\"b\", mod_1::hooks()),"));
     assert!(
         list.contains(
@@ -153,6 +153,7 @@ fn compile_errors_come_from_cargo_json() {
             message: "mismatched types".into(),
             code: String::new(),
             private: None,
+            unlinked: None,
         }]
     );
 }
@@ -238,15 +239,13 @@ fn a_game_file_keeps_its_module_headers() {
 }
 
 #[test]
-fn a_literal_include_is_written_out_for_the_tool_and_stays_so() {
+fn a_literal_include_is_written_out_for_the_tool_and_goes_back_to_its_file() {
     let dir = tempfile::tempdir().unwrap();
-    let hooks = dir.path().join("crates/game/src/hooks");
+    let game = dir.path().join("game");
+    let hooks = game.join("crates/game/src/hooks");
     fs::create_dir_all(hooks.join("shared")).unwrap();
-    fs::write(
-        hooks.join("mod.rs"),
-        "include!(concat!(env!(\"OUT_DIR\"), \"/hook_modules.rs\"));\nuse a::B;\ninclude!(\"shared.rs\");\nfn after() {}\n",
-    )
-    .unwrap();
+    let own = "include!(concat!(env!(\"OUT_DIR\"), \"/hook_modules.rs\"));\nuse a::B;\ninclude!(\"shared.rs\");\nfn after() {}\n";
+    fs::write(hooks.join("mod.rs"), own).unwrap();
     fs::write(
         hooks.join("shared.rs"),
         "//! Shared.\n#[path = \"shared/book.rs\"]\nmod book;\nfn list_native_mods() {}\n    include!(\"more.rs\");\n",
@@ -256,41 +255,59 @@ fn a_literal_include_is_written_out_for_the_tool_and_stays_so() {
     // Inner attributes can't sit mid-file: such a file stays included.
     fs::write(hooks.join("attrs.rs"), "#![allow(dead_code)]\nfn a() {}\n").unwrap();
     fs::write(
-        dir.path().join("crates/game/src/lib.rs"),
+        game.join("crates/game/src/lib.rs"),
         "include!(\"hooks/attrs.rs\");\n",
     )
     .unwrap();
-    mixins::inline_includes(dir.path()).unwrap();
-    let staged = fs::read_to_string(hooks.join("mod.rs")).unwrap();
+    let staged = dir.path().join("staged");
+    mixins::copy_dir(&game, &staged).unwrap();
+    mixins::inline_includes(&staged).unwrap();
+    let name = "crates/game/src/hooks/mod.rs";
+    let text = fs::read_to_string(staged.join(name)).unwrap();
     assert_eq!(
-        staged,
-        "include!(concat!(env!(\"OUT_DIR\"), \"/hook_modules.rs\"));\nuse a::B;\n// Shared.\n#[path = \"shared/book.rs\"]\nmod book;\nfn list_native_mods() {}\nfn more() {}\nfn after() {}\n"
+        text,
+        "include!(concat!(env!(\"OUT_DIR\"), \"/hook_modules.rs\"));\nuse a::B;\nconst __SUNSET_INCLUDE_BEGIN_0: &str = \"shared.rs\";\n// Shared.\n#[path = \"shared/book.rs\"]\nmod book;\nfn list_native_mods() {}\nconst __SUNSET_INCLUDE_BEGIN_1: &str = \"more.rs\";\nfn more() {}\nconst __SUNSET_INCLUDE_END_1: &str = \"more.rs\";\nconst __SUNSET_INCLUDE_END_0: &str = \"shared.rs\";\nfn after() {}\n"
     );
     assert_eq!(
-        fs::read_to_string(dir.path().join("crates/game/src/lib.rs")).unwrap(),
+        fs::read_to_string(staged.join("crates/game/src/lib.rs")).unwrap(),
         "include!(\"hooks/attrs.rs\");\n"
     );
-    // Back in the game: the generated list's include returns, `book` (the included file's own
-    // module) and the edited function stay.
-    let original_full = staged.clone();
-    let staged = staged.replace(
+    // The tool's input has the generated list written out; its output, an edit in what
+    // `shared.rs` brought.
+    let text = text.replace(
         "include!(concat!(env!(\"OUT_DIR\"), \"/hook_modules.rs\"));\n",
         "#[path = \"hooks/x.rs\"]\nmod x;\n",
     );
-    let edited = staged.replace(
+    fs::write(staged.join(name), &text).unwrap();
+    let out = dir.path().join("out");
+    mixins::copy_dir(&staged, &out).unwrap();
+    let edited = text.replace(
         "fn list_native_mods() {}",
         "fn list_native_mods() { row(); }",
     );
-    let out = mixins::unmaterialize(&original_full, &staged, &edited).unwrap();
+    fs::write(out.join(name), edited).unwrap();
+    let mut remembered = Vec::new();
+    mixins::copy_back(&[name.to_owned()], &out, &staged, &game, &mut |path| {
+        remembered.push(path.to_path_buf())
+    })
+    .unwrap();
+    // Back in the game: `mod.rs` keeps its own text; `shared.rs` has the edit, its module and
+    // its own include; `more.rs` is as it was.
+    assert_eq!(remembered, vec![hooks.join("shared.rs")]);
+    assert_eq!(fs::read_to_string(hooks.join("mod.rs")).unwrap(), own);
+    let shared = fs::read_to_string(hooks.join("shared.rs")).unwrap();
     assert!(
-        out.contains("include!(concat!(env!(\"OUT_DIR\"), \"/hook_modules.rs\"));"),
-        "{out}"
+        shared.contains("row();")
+            && shared.contains("mod book;")
+            && shared.contains("include!(\"more.rs\");")
+            && !shared.contains("__SUNSET")
+            && !shared.contains("fn more"),
+        "{shared}"
     );
-    assert!(
-        !out.contains("mod x;") && !out.contains("include!(\"shared.rs\")"),
-        "{out}"
+    assert_eq!(
+        fs::read_to_string(hooks.join("more.rs")).unwrap(),
+        "fn more() {}"
     );
-    assert!(out.contains("mod book;") && out.contains("row();"), "{out}");
 }
 
 #[test]
@@ -324,4 +341,212 @@ fn a_private_item_a_mod_calls_is_found_and_made_pub() {
         text.replace("pub(super) fn has", "pub fn has")
     );
     assert_eq!(mixins::widened(text, "missing"), None);
+}
+
+#[test]
+fn a_crate_uses_only_the_mods_its_code_names() {
+    assert!(mixins::mentions("fn a() { gamma::run(); }", "gamma"));
+    assert!(mixins::mentions("use gamma::X;", "gamma"));
+    assert!(!mixins::mentions("fn a() { my_gamma::run(); }", "gamma"));
+    assert!(!mixins::mentions(
+        "fn a() { crate::gamma::run(); }",
+        "gamma"
+    ));
+    assert!(!mixins::mentions("fn gamma() {}", "gamma"));
+    assert!(mixins::mentions("let x = ::gamma::run();", "gamma"));
+    assert!(!mixins::mentions("<T as X>::gamma::run();", "gamma"));
+}
+
+#[test]
+fn code_under_a_feature_nothing_turns_on_is_taken_out_for_the_tool() {
+    let manifest = "[package]\nname = \"game\"\n[features]\ndefault = [\"sound\"]\nsound = []\ndigest = []\nbench = []\n";
+    let other = "[dependencies]\ngame = { path = \"../game\", features = [\"bench\"] }\n";
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir_all(dir.path().join("game")).unwrap();
+    fs::create_dir_all(dir.path().join("other")).unwrap();
+    fs::write(dir.path().join("game/Cargo.toml"), manifest).unwrap();
+    fs::write(dir.path().join("other/Cargo.toml"), other).unwrap();
+    let named = cfgs::named_features(&[dir.path()], "").unwrap();
+    let dead = cfgs::dead_features(manifest, &named);
+    assert_eq!(dead, vec!["digest".to_owned()]);
+    let dead: std::collections::BTreeSet<String> = dead.into_iter().collect();
+    let text = "fn command(c: &str) -> u8 {\n    #[cfg(feature = \"digest\")]\n    if c == \"sync\" {\n        return 1;\n    }\n    #[cfg(not(feature = \"digest\"))]\n    let x = 2;\n    #[cfg(feature = \"sound\")]\n    play();\n    #[cfg(any(test, feature = \"digest\"))]\n    check();\n    x\n}\n";
+    let out = cfgs::resolved(text, &dead).unwrap();
+    assert!(
+        !out.contains("sync") && !out.contains("check") && !out.contains("not("),
+        "{out}"
+    );
+    assert!(
+        out.contains("let x = 2;") && out.contains("#[cfg(feature = \"sound\")]"),
+        "{out}"
+    );
+    assert_eq!(cfgs::resolved("fn a() {}", &dead), None);
+}
+
+#[test]
+fn an_edited_render_place_becomes_a_copy_installed_in_its_slot() {
+    let staged = "use glam::Mat4;\npub use wgpu;\npub mod sunset_replaced {\n    pub static world_drawn: () = ();\n}\n/// Docs.\n#[inline(never)]\n#[horizon_mod_api_macros::replaceable]\npub fn world_drawn(world: &mut WorldDrawn<'_>) {\n    let _ = world;\n}\npub fn other() {}\n";
+    let edited = "use glam::Mat4;\npub use wgpu;\npub mod sunset_replaced {\n    pub static world_drawn: () = ();\n}\n/// Docs.\n#[inline(never)]\n#[horizon_mod_api_macros::replaceable]\npub fn world_drawn(world: &mut WorldDrawn<'_>) {\n    {\n        let shader = ::mod_nukes::sky::SHADER;\n        mod_nukes::draw(world, crate::render::needs(), super::x(), format!(\"{}\", mod_nukes::NAME));\n        let d: wgpu::Device = todo!();\n    }\n    let _ = world;\n}\npub fn other() {}\n";
+    let module = vec!["mod_render".to_owned(), "render".to_owned()];
+    let libs: std::collections::BTreeSet<String> = ["mod_nukes".to_owned()].into();
+    let mut used = Default::default();
+    let out = copies::copies(staged, edited, &module, &libs, &mut used).unwrap();
+    assert!(out.contains("use mod_render::render::*;"), "{out}");
+    assert!(
+        out.contains("use glam::Mat4;") && !out.contains("pub use wgpu"),
+        "{out}"
+    );
+    assert!(
+        out.contains("fn world_drawn(world: &mut WorldDrawn<'_>)"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("pub fn world_drawn")
+            && !out.contains("replaceable")
+            && !out.contains("Docs"),
+        "{out}"
+    );
+    assert!(
+        out.contains("crate::list::replaced_mods::mod_nukes::sky::SHADER"),
+        "{out}"
+    );
+    assert!(
+        out.contains("crate::list::replaced_mods::mod_nukes::draw("),
+        "{out}"
+    );
+    // In a macro's tokens, printed with spaces.
+    assert!(
+        out.replace(' ', "")
+            .contains("crate::list::replaced_mods::mod_nukes::NAME"),
+        "{out}"
+    );
+    assert!(
+        out.contains("mod_render::render::needs()") && out.contains("mod_render::x()"),
+        "{out}"
+    );
+    assert!(
+        out.contains("wgpu::Device") && !out.contains("fn other"),
+        "{out}"
+    );
+    assert!(
+        out.contains("let _ = mod_render::render::sunset_replaced::world_drawn.set(world_drawn);"),
+        "{out}"
+    );
+    assert_eq!(used, ["mod_nukes".to_owned()].into());
+    // Nothing changed: no copies.
+    assert_eq!(
+        copies::copies(staged, staged, &module, &libs, &mut Default::default()).unwrap(),
+        ""
+    );
+    // An edit past the slotted functions is refused.
+    let past = edited.replace("pub fn other() {}", "pub fn other() { x(); }");
+    assert!(copies::copies(staged, &past, &module, &libs, &mut Default::default()).is_err());
+    let unslotted = staged.replace("world_drawn: ()", "hand_drawn: ()");
+    assert!(copies::copies(&unslotted, edited, &module, &libs, &mut Default::default()).is_err());
+}
+
+#[test]
+fn a_copied_crate_gives_its_registry_dependencies() {
+    let cargo = "[package]\nname = \"horizon-mod-render\"\n[lib]\nname = \"mod_render\"\n[target.'cfg(not(target_arch = \"wasm32\"))'.dependencies]\nhorizon-client-render = { path = \"../horizon-client-render\", default-features = false }\nwgpu = { version = \"30.0.1\", default-features = false, features = [\"std\"] }\nglam = \"0.30\"\n[dependencies]\nhorizon-mod-api-macros = { path = \"../horizon-mod-api-macros\" }\n";
+    let deps = copies::deps(cargo, "horizon-mod-render", "mod_render").unwrap();
+    assert_eq!(
+        deps,
+        vec![
+            "mod_render = { package = \"horizon-mod-render\", path = \"../../horizon/crates/horizon-mod-render\" }".to_owned(),
+            "wgpu = { version = \"30.0.1\", default-features = false, features = [\"std\"] }".to_owned(),
+            "glam = \"0.30\"".to_owned(),
+        ]
+    );
+    assert_eq!(
+        copies::module_of("crates/horizon-mod-render/src/render.rs", "mod_render"),
+        Some(vec!["mod_render".to_owned(), "render".to_owned()])
+    );
+    assert_eq!(
+        copies::module_of("crates/x/src/a/mod.rs", "x"),
+        Some(vec!["x".to_owned(), "a".to_owned()])
+    );
+    let replaced = copies::Replaced {
+        modules: vec![(
+            "crates/x/src/r.rs".into(),
+            "pub(super) fn install() {}\n".into(),
+        )],
+        uses: vec![("mod_nukes".into(), "nukes".into())],
+        deps: vec!["glam = \"0.30\"".into()],
+    };
+    let mods = vec![Built {
+        id: "nukes".into(),
+        package: "mod-nukes".into(),
+        version: "1.0.0".into(),
+        side: "Client".into(),
+    }];
+    let list = list_rs(&mods, &replaced);
+    assert!(
+        list.contains("    replaced::install();\n    vec![")
+            && list.contains("pub use mod_0 as mod_nukes;"),
+        "{list}"
+    );
+    assert!(
+        list.contains("mod copy_0 {\npub(super) fn install() {}\n}")
+            && list.contains("copy_0::install();"),
+        "{list}"
+    );
+    assert!(
+        crate_toml("[dependencies]\n# native-gen: mods\n", &mods, &replaced)
+            .ends_with("glam = \"0.30\"\n")
+    );
+}
+
+#[test]
+fn a_private_field_a_mod_reads_is_made_pub() {
+    let e0616 = r#"{"reason":"compiler-message","message":{"message":"field `suggestions` of struct `ChatScreen` is private","code":{"code":"E0616"},"level":"error","spans":[{"file_name":"crates/horizon-client/src/game.rs","line_start":9,"is_primary":true,"label":"private field","text":[{"text":"x"}]}],"children":[]}}"#;
+    let places = mixins::errors(e0616);
+    assert_eq!(
+        places[0].private,
+        Some((String::new(), "ChatScreen.suggestions".to_owned()))
+    );
+    let text = "pub struct ChatScreen {\n    pub(crate) suggestions: Vec<String>,\n    open: bool,\n}\nstruct ChatScreenTwo {\n    suggestions: u8,\n}\n";
+    let out = mixins::widened(text, "ChatScreen.suggestions").unwrap();
+    assert!(
+        out.contains("    pub suggestions: Vec<String>,\n    open: bool,"),
+        "{out}"
+    );
+    assert!(
+        out.contains("struct ChatScreenTwo {\n    suggestions: u8,"),
+        "{out}"
+    );
+    assert_eq!(mixins::widened(&out, "ChatScreen.suggestions"), None);
+    let out = mixins::widened(text, "ChatScreen.open").unwrap();
+    assert!(out.contains("    pub open: bool,"), "{out}");
+}
+
+#[test]
+fn a_crate_a_mod_names_is_added_as_horizon_names_it() {
+    let e0433 = r#"{"reason":"compiler-message","message":{"message":"cannot find module or crate `cpal` in this scope","code":{"code":"E0433"},"level":"error","spans":[{"file_name":"crates/horizon-client/src/game/remote.rs","line_start":9,"is_primary":true,"label":"use of unresolved module or unlinked crate `cpal`","text":[{"text":"x"}]}],"children":[]}}"#;
+    assert_eq!(mixins::errors(e0433)[0].unlinked.as_deref(), Some("cpal"));
+    let render = "[package]\nname = \"r\"\n[dependencies]\ncpal = { version = \"0.16\", optional = true }\nlocal = { path = \"../x\" }\n";
+    assert_eq!(
+        mixins::dependency_spec(render, "cpal").as_deref(),
+        Some("{ version = \"0.16\" }")
+    );
+    assert_eq!(mixins::dependency_spec(render, "local"), None);
+    assert_eq!(
+        mixins::dependency_spec(
+            "[target.'cfg(windows)'.dependencies]\ncpal = \"0.16\"\n",
+            "cpal"
+        )
+        .as_deref(),
+        Some("\"0.16\"")
+    );
+    let client = "[package]\nname = \"c\"\n\n[dependencies]\nglam = \"0.30\"\n";
+    let out = mixins::with_dependency(client, "cpal", "{ version = \"0.16\" }")
+        .unwrap()
+        .unwrap();
+    assert!(
+        out.contains("glam = \"0.30\"\ncpal = { version = \"0.16\" }\n"),
+        "{out}"
+    );
+    assert_eq!(
+        mixins::with_dependency(&out, "cpal", "\"0.16\"").unwrap(),
+        None
+    );
 }

@@ -8,6 +8,8 @@
 //! `[[native.bridge]]`) has its edits applied to the game's source first ([`mixins`]). The
 //! kinds this build can't apply yet (`[[native.state]]`, `[[native.loop]]`, `[[internals]]`)
 //! are left out with the reason.
+pub mod cfgs;
+pub mod copies;
 pub mod mixins;
 
 use std::fs;
@@ -194,8 +196,9 @@ pub struct Built {
     pub side: String,
 }
 
-/// `xbox/native-mods/Cargo.toml` (`base`) naming `mods` after [`MARK`], as `mod_0`, `mod_1`, …
-pub fn crate_toml(base: &str, mods: &[Built]) -> String {
+/// `xbox/native-mods/Cargo.toml` (`base`) naming `mods` after [`MARK`], as `mod_0`, `mod_1`, …,
+/// then what the copies of game functions need ([`copies`]).
+pub fn crate_toml(base: &str, mods: &[Built], replaced: &copies::Replaced) -> String {
     let head = base.split(MARK).next().unwrap_or(base);
     let mut out = format!("{head}{MARK}\n");
     for (n, m) in mods.iter().enumerate() {
@@ -204,11 +207,15 @@ pub fn crate_toml(base: &str, mods: &[Built]) -> String {
             m.package, m.id
         );
     }
+    for line in &replaced.deps {
+        out += &format!("{line}\n");
+    }
     out
 }
 
-/// `xbox/native-mods/src/list.rs` for `mods`.
-pub fn list_rs(mods: &[Built]) -> String {
+/// `xbox/native-mods/src/list.rs` for `mods`, with the copies of game functions their mixins
+/// changed ([`copies`]), installed as the list is first read.
+pub fn list_rs(mods: &[Built], replaced: &copies::Replaced) -> String {
     let mut entries = String::new();
     let mut built = String::new();
     for (n, m) in mods.iter().enumerate() {
@@ -226,12 +233,42 @@ pub fn list_rs(mods: &[Built]) -> String {
     } else {
         format!("the {} native mods this build compiles in", mods.len())
     };
+    let mut copies = String::new();
+    let mut install = "";
+    if !replaced.modules.is_empty() {
+        install = "    replaced::install();\n";
+        let uses: String = replaced
+            .uses
+            .iter()
+            .filter_map(|(lib, id)| {
+                let n = mods.iter().position(|m| m.id == *id)?;
+                Some(format!("    pub use mod_{n} as {lib};\n"))
+            })
+            .collect();
+        let mut modules = String::new();
+        let mut calls = String::new();
+        for (n, (from, code)) in replaced.modules.iter().enumerate() {
+            // As printed: indenting it would change its multi-line strings (shaders).
+            modules += &format!(
+                "    /// `horizon/{from}`'s edited functions.\n    mod copy_{n} {{\n{code}}}\n\n"
+            );
+            calls += &format!("        copy_{n}::install();\n");
+        }
+        copies = format!(
+            "\n/// The mods by their own crate names, for [`replaced`].\n\
+             mod replaced_mods {{\n{uses}}}\n\n\
+             /// Game functions the mods' mixins changed in a crate the mods use, compiled here as\n\
+             /// edited and installed in its slots for them (xbox/native-gen/src/copies.rs).\n\
+             #[allow(unused_imports, unused_variables, unused_mut, dead_code, clippy::all)]\n\
+             mod replaced {{\n{modules}    pub(super) fn install() {{\n{calls}    }}\n}}\n"
+        );
+    }
     format!(
         "// Written by xbox/native-gen: {what}.\n\n\
          /// Each compiled-in mod's hooks.\n\
-         pub fn entries() -> Vec<mod_api::ModEntry> {{\n    vec![\n{entries}    ]\n}}\n\n\
+         pub fn entries() -> Vec<mod_api::ModEntry> {{\n{install}    vec![\n{entries}    ]\n}}\n\n\
          /// What each compiled-in mod was built as.\n\
-         pub static BUILT: &[mod_api::__private::native::BuiltMod] = &[\n{built}];\n"
+         pub static BUILT: &[mod_api::__private::native::BuiltMod] = &[\n{built}];\n{copies}"
     )
 }
 

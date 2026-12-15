@@ -19,10 +19,39 @@ pub use wgpu;
 /// Whether a mixin build installed a patched copy of the free function `$function` of this
 /// module. The prebuilt game's staging pass answers it from the function's replacement slot; a
 /// build without replacement slots has no patched functions.
+/// Sunset: a static build answers it from [`sunset_replaced`].
 macro_rules! replaced {
     ($function:ident) => {
-        false
+        sunset_replaced::$function.get().is_some()
     };
+}
+
+/// Sunset: the function to call for `$function`, its copy in [`sunset_replaced`] if one is
+/// installed.
+macro_rules! current {
+    ($function:ident) => {
+        match sunset_replaced::$function.get() {
+            Some(copy) => *copy,
+            None => $function,
+        }
+    };
+}
+
+/// Sunset (a static build, which compiles its native mods into the game): the copies of this
+/// module's replaceable functions that the mods' mixins changed. The mods use this crate, so
+/// their edits can't be made here; `sunset-native-mods` compiles the edited copies and
+/// installs them at start, before the renderer asks. Empty in any other build.
+#[allow(non_upper_case_globals)]
+pub mod sunset_replaced {
+    use super::{CelestialSky, HandDrawn, RenderNeeds, WorldDrawn, WorldViewDrawn, WorldViews};
+    use std::sync::OnceLock;
+
+    pub static world_drawn: OnceLock<fn(&mut WorldDrawn<'_>)> = OnceLock::new();
+    pub static hand_drawn: OnceLock<fn(&mut HandDrawn<'_>)> = OnceLock::new();
+    pub static render_needs: OnceLock<fn(&mut RenderNeeds)> = OnceLock::new();
+    pub static world_views: OnceLock<fn(&mut WorldViews<'_>)> = OnceLock::new();
+    pub static world_view_drawn: OnceLock<fn(&mut WorldViewDrawn<'_>)> = OnceLock::new();
+    pub static celestial_sky: OnceLock<fn(&mut CelestialSky<'_>)> = OnceLock::new();
 }
 
 /// Whether a mixin replaced the raw world draw function.
@@ -170,7 +199,7 @@ pub fn render_needs(needs: &mut RenderNeeds) {
 /// What the mods need this frame ([`render_needs`]).
 pub fn needs() -> RenderNeeds {
     let mut needs = RenderNeeds::default();
-    render_needs(&mut needs);
+    current!(render_needs)(&mut needs);
     needs
 }
 
@@ -394,10 +423,10 @@ pub use horizon_client_render::render_slots::WorldLook;
 /// Install the native render adapters before engine startup.
 pub fn install() {
     use horizon_client_render::render_slots as engine;
-    engine::celestial_sky::install(|| replaced!(celestial_sky).then_some(celestial_sky));
+    engine::celestial_sky::install(|| replaced!(celestial_sky).then_some(current!(celestial_sky)));
     engine::install(engine::Slots {
         world_drawn: |v| {
-            world_drawn(&mut WorldDrawn {
+            current!(world_drawn)(&mut WorldDrawn {
                 device: v.device,
                 queue: v.queue,
                 encoder: &mut *v.encoder,
@@ -426,7 +455,7 @@ pub fn install() {
             })
         },
         hand_drawn: |v| {
-            hand_drawn(&mut HandDrawn {
+            current!(hand_drawn)(&mut HandDrawn {
                 device: v.device,
                 queue: v.queue,
                 encoder: &mut *v.encoder,
@@ -446,14 +475,14 @@ pub fn install() {
                 entity_spans: v.entity_spans,
                 world_depth: v.world_depth,
             };
-            render_needs(&mut needs);
+            current!(render_needs)(&mut needs);
             v.entity_spans = needs.entity_spans;
             v.world_depth = needs.world_depth;
         },
-        world_views: |views| world_views(&mut WorldViews { views }),
+        world_views: |views| current!(world_views)(&mut WorldViews { views }),
         world_views_hooked,
         world_view_drawn: |v| {
-            world_view_drawn(&mut WorldViewDrawn {
+            current!(world_view_drawn)(&mut WorldViewDrawn {
                 id: v.id,
                 parent: v.parent,
                 nesting_depth: v.nesting_depth,

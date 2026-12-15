@@ -12,7 +12,7 @@
 //! [`bundle`] (its tool manifest and sources), run the tool (`apply`, in `main`), copy what it
 //! changed back with [`copy_back`], and make each changed crate depend on the mods' crates
 //! ([`add_dependency`]), since an edit calls its mod by its crate name.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -158,7 +158,54 @@ pub fn export(
         }
     }
     materialize(dest)?;
-    inline_includes(dest)
+    inline_includes(dest)?;
+    settle_cfgs(horizon, dest)
+}
+
+/// Takes the code under features nothing turns on out of the crate sources in `dest` (a copy of
+/// `horizon`): see [`crate::cfgs`]. The repository's `xbox` manifests and the build's
+/// `SUNSET_CHECK_FEATURES` count as naming features too.
+pub fn settle_cfgs(horizon: &Path, dest: &Path) -> Result<(), String> {
+    let xbox = horizon.parent().map(|p| p.join("xbox"));
+    let mut roots = vec![horizon];
+    roots.extend(xbox.as_deref());
+    let extra = std::env::var("SUNSET_CHECK_FEATURES").unwrap_or_default();
+    let named = crate::cfgs::named_features(&roots, &extra)?;
+    let mut dead: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for entry in fs::read_dir(dest.join("crates"))
+        .map_err(|e| e.to_string())?
+        .flatten()
+    {
+        if let Ok(text) = fs::read_to_string(entry.path().join("Cargo.toml")) {
+            let features = crate::cfgs::dead_features(&text, &named);
+            if !features.is_empty() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                dead.insert(name, features.into_iter().collect());
+            }
+        }
+    }
+    if dead.is_empty() {
+        return Ok(());
+    }
+    for (name, path) in files(dest)? {
+        if !(name.starts_with("crates/") && name.contains("/src/") && name.ends_with(".rs")) {
+            continue;
+        }
+        let features: BTreeSet<String> = crates_of(dest, &name)
+            .iter()
+            .filter_map(|c| dead.get(c))
+            .flatten()
+            .cloned()
+            .collect();
+        if features.is_empty() {
+            continue;
+        }
+        let text = fs::read_to_string(&path).map_err(|e| format!("{name}: {e}"))?;
+        if let Some(settled) = crate::cfgs::resolved(&text, &features) {
+            fs::write(&path, settled).map_err(|e| format!("{name}: {e}"))?;
+        }
+    }
+    Ok(())
 }
 
 /// Writes every item-level `include!("file.rs");` of the crates' sources out in place, for the
@@ -174,7 +221,7 @@ pub fn inline_includes(root: &Path) -> Result<(), String> {
             continue;
         }
         let dir = path.parent().ok_or("bad file name")?;
-        if let Some(inlined) = inlined(&text, dir, 0)? {
+        if let Some(inlined) = inlined(&text, dir, 0, &mut 0)? {
             fs::write(&path, inlined).map_err(|e| format!("{name}: {e}"))?;
         }
     }
@@ -182,39 +229,135 @@ pub fn inline_includes(root: &Path) -> Result<(), String> {
 }
 
 /// `text` with its item-level `include!("…");` lines replaced by the files they name (relative
-/// to `dir`), followed into the files' own; `None` when there are none.
-fn inlined(text: &str, dir: &Path, depth: usize) -> Result<Option<String>, String> {
+/// to `dir`), followed into the files' own; `None` when there are none. Each file's text sits
+/// between two marker constants that name it, `next` numbering them, for [`split_includes`]
+/// to put it back in its file after the edit.
+fn inlined(
+    text: &str,
+    dir: &Path,
+    depth: usize,
+    next: &mut usize,
+) -> Result<Option<String>, String> {
     if depth > 8 {
         return Err("include!s nest too deep".into());
     }
     let mut out = String::new();
     let mut any = false;
     for line in text.split_inclusive('\n') {
-        let included = line
+        let named = line
             .trim()
             .strip_prefix("include!(\"")
             .and_then(|rest| rest.strip_suffix("\");"))
-            .filter(|file| file.ends_with(".rs") && !file.contains(".."))
-            .map(|file| dir.join(file))
-            .filter(|file| file.is_file());
-        let Some(file) = included else {
+            .filter(|file| file.ends_with(".rs") && !file.contains("..") && !file.contains('"'))
+            .filter(|file| dir.join(file).is_file());
+        let Some(name) = named else {
             out.push_str(line);
             continue;
         };
+        let file = dir.join(name);
         let body = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
         if body.lines().any(|l| l.trim_start().starts_with("#![")) {
             out.push_str(line);
             continue;
         }
+        let n = *next;
+        *next += 1;
         let body = plain_docs(&body);
-        let body = inlined(&body, file.parent().unwrap_or(dir), depth + 1)?.unwrap_or(body);
+        let body = inlined(&body, file.parent().unwrap_or(dir), depth + 1, next)?.unwrap_or(body);
+        out.push_str(&format!("const {INCLUDE_BEGIN}{n}: &str = \"{name}\";\n"));
         out.push_str(&body);
         if !body.ends_with('\n') {
             out.push('\n');
         }
+        out.push_str(&format!("const {INCLUDE_END}{n}: &str = \"{name}\";\n"));
         any = true;
     }
     Ok(any.then_some(out))
+}
+
+const INCLUDE_BEGIN: &str = "__SUNSET_INCLUDE_BEGIN_";
+const INCLUDE_END: &str = "__SUNSET_INCLUDE_END_";
+
+/// A file's text (as [`inlined`] wrote it and the tool edited it) with each included file's
+/// items, between their markers, taken out again and its `include!` put back: the file's own
+/// text and each included file's (path, text). `None` when it has no markers.
+pub fn split_includes(
+    text: &str,
+    dir: &Path,
+) -> Result<Option<(String, Vec<(PathBuf, String)>)>, String> {
+    if !text.contains(INCLUDE_BEGIN) {
+        return Ok(None);
+    }
+    let file = syn::parse_file(text).map_err(|e| e.to_string())?;
+    let mut files = Vec::new();
+    let items = split_items(file.items, dir, &mut files)?;
+    let own = syn::File { items, ..file };
+    let files = files
+        .into_iter()
+        .map(|(path, items)| {
+            let file = syn::File {
+                shebang: None,
+                attrs: Vec::new(),
+                items,
+            };
+            (path, prettyplease::unparse(&file))
+        })
+        .collect();
+    Ok(Some((prettyplease::unparse(&own), files)))
+}
+
+/// The marker [`inlined`] wrote, if `item` is one: its number and the file it names.
+fn include_marker(item: &syn::Item, prefix: &str) -> Option<(String, String)> {
+    let syn::Item::Const(c) = item else {
+        return None;
+    };
+    let n = c.ident.to_string().strip_prefix(prefix)?.to_owned();
+    let syn::Expr::Lit(syn::ExprLit {
+        lit: syn::Lit::Str(name),
+        ..
+    }) = &*c.expr
+    else {
+        return None;
+    };
+    Some((n, name.value()))
+}
+
+fn split_items(
+    items: Vec<syn::Item>,
+    dir: &Path,
+    files: &mut Vec<(PathBuf, Vec<syn::Item>)>,
+) -> Result<Vec<syn::Item>, String> {
+    let mut out = Vec::new();
+    let mut items = items.into_iter();
+    while let Some(item) = items.next() {
+        let Some((n, name)) = include_marker(&item, INCLUDE_BEGIN) else {
+            out.push(item);
+            continue;
+        };
+        let mut inner = Vec::new();
+        loop {
+            let item = items
+                .next()
+                .ok_or_else(|| format!("{name}: its end marker is gone"))?;
+            if include_marker(&item, INCLUDE_END).is_some_and(|(m, _)| m == n) {
+                break;
+            }
+            inner.push(item);
+        }
+        let path = dir.join(&name);
+        let inner = split_items(inner, path.parent().unwrap_or(dir), files)?;
+        files.push((path, inner));
+        out.push(syn::parse_str(&format!("include!(\"{name}\");")).map_err(|e| e.to_string())?);
+    }
+    Ok(out)
+}
+
+/// Whether two Rust sources hold the same code (comments and layout aside).
+fn same_code(a: &str, b: &str) -> bool {
+    match (syn::parse_file(a), syn::parse_file(b)) {
+        (Ok(a), Ok(b)) => prettyplease::unparse(&a) == prettyplease::unparse(&b),
+        _ => false,
+    }
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
@@ -273,12 +416,14 @@ pub fn changed(before: &Path, out: &Path) -> Result<Vec<String>, String> {
 /// Only Rust sources: a manifest change would undo [`export`]'s edits and isn't expected. A
 /// file whose module list [`export`] wrote out (`staged`, the tool's input) gets its
 /// `include!` back ([`unmaterialize`]): Horizon's build script writes that list itself, with
-/// visibilities the written-out one doesn't have.
+/// visibilities the written-out one doesn't have. The files [`inline_includes`] wrote out go
+/// back to their own files ([`split_includes`]), each changed one passed to `remember` first.
 pub fn copy_back(
     names: &[String],
     out: &Path,
     staged: &Path,
     horizon: &Path,
+    remember: &mut dyn FnMut(&Path),
 ) -> Result<(), String> {
     for name in names {
         if !name.ends_with(".rs") {
@@ -287,26 +432,43 @@ pub fn copy_back(
             ));
         }
         let to = horizon.join(name);
+        let dir = to.parent().unwrap_or(horizon);
         let edited = fs::read_to_string(out.join(name)).map_err(|e| format!("{name}: {e}"))?;
-        // Horizon's file as the export had it before the generated lists: its own includes
-        // written out.
-        let original = fs::read_to_string(&to).and_then(|text| {
-            let dir = to.parent().unwrap_or(horizon);
-            let full = inlined(&text, dir, 0).map_err(std::io::Error::other)?;
-            Ok(full.unwrap_or(text))
-        });
-        let text = match (original, fs::read_to_string(staged.join(name))) {
-            (Ok(original), Ok(staged)) if original != staged => {
-                unmaterialize(&original, &staged, &edited).unwrap_or_else(|why| {
+        let (edited, included) = split_includes(&edited, dir)
+            .map_err(|e| format!("{name}: {e}"))?
+            .unwrap_or((edited, Vec::new()));
+        let staged = match fs::read_to_string(staged.join(name)) {
+            Ok(text) => Some(
+                match split_includes(&text, dir).map_err(|e| format!("{name}: {e}"))? {
+                    Some((own, _)) => own,
+                    None => text,
+                },
+            ),
+            Err(_) => None,
+        };
+        let original = fs::read_to_string(&to).ok();
+        let text = match (&original, staged) {
+            (Some(original), Some(staged)) if *original != staged => {
+                unmaterialize(original, &staged, &edited).unwrap_or_else(|why| {
                     println!("game edits: {name}: {why}; it keeps the written-out list");
                     edited
                 })
             }
             _ => edited,
         };
-        let text = match fs::read_to_string(&to) {
-            Ok(original) => with_headers(&original, &text),
-            Err(_) => text,
+        for (path, text) in included {
+            let before = fs::read_to_string(&path).unwrap_or_default();
+            if same_code(&plain_docs(&before), &text) {
+                continue;
+            }
+            remember(&path);
+            fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        let text = match &original {
+            // Only what it includes changed.
+            Some(original) if same_code(original, &text) => continue,
+            Some(original) => with_headers(original, &text),
+            None => text,
         };
         fs::create_dir_all(to.parent().ok_or("bad file name")?).map_err(|e| e.to_string())?;
         fs::write(&to, text).map_err(|e| format!("{}: {e}", to.display()))?;
@@ -346,8 +508,7 @@ pub fn unmaterialize(original: &str, staged: &str, edited: &str) -> Result<Strin
         .into_iter()
         .filter(|m| !own.contains(m))
         .collect();
-    // A literal `include!("file.rs")` stays written out ([`inline_includes`]): the edit may be
-    // in what it brought.
+    // A literal `include!("file.rs")` is back in `edited` already ([`split_includes`]).
     let includes: Vec<syn::Item> = original
         .items
         .iter()
@@ -413,6 +574,27 @@ pub fn crates_of(horizon: &Path, file: &str) -> Vec<String> {
         }
     }
     out
+}
+
+/// Whether Rust source `text` names crate `lib` in a path (`lib::…`).
+pub fn mentions(text: &str, lib: &str) -> bool {
+    let needle = format!("{lib}::");
+    let ident = |c: char| c.is_alphanumeric() || c == '_';
+    text.match_indices(&needle).any(|(at, _)| {
+        let before = &text[..at];
+        match before.strip_suffix("::") {
+            // `::lib::…` from the crate root, not `a::lib::…`.
+            Some(rest) => !rest
+                .trim_end()
+                .chars()
+                .next_back()
+                .is_some_and(|c| ident(c) || c == '>'),
+            None => !before
+                .chars()
+                .next_back()
+                .is_some_and(|c| ident(c) || c == ':'),
+        }
+    })
 }
 
 /// A crate's library name, from its `Cargo.toml`: `[lib] name`, else the package name with `_`.
@@ -502,8 +684,11 @@ pub struct Place {
     /// The source line the error is on, as the compiler quotes it.
     pub code: String,
     /// For an item a mod's code can't reach (`method `x` is private`, E0624, E0603): where the
-    /// item is defined, as the compiler names the file, and its name.
+    /// item is defined, as the compiler names the file, and its name. For a field (E0616,
+    /// E0451) no file, and `Struct.field`.
     pub private: Option<(String, String)>,
+    /// A crate the code names that its crate doesn't use (E0433, E0432: `unlinked crate`).
+    pub unlinked: Option<String>,
 }
 
 /// The errors in `cargo check --message-format=json` output, at their primary spans.
@@ -522,6 +707,7 @@ pub fn errors(json: &str) -> Vec<Place> {
             .cloned()
             .unwrap_or_default();
         let private = private_item(&v["message"], &message);
+        let unlinked = unlinked_crate(&v["message"]);
         if let Some(span) = spans.iter().find(|s| s["is_primary"] == true) {
             out.push(Place {
                 file: span["file_name"].as_str().unwrap_or("").to_owned(),
@@ -529,6 +715,7 @@ pub fn errors(json: &str) -> Vec<Place> {
                 message,
                 code: span["text"][0]["text"].as_str().unwrap_or("").to_owned(),
                 private,
+                unlinked,
             });
         }
     }
@@ -540,6 +727,17 @@ pub fn errors(json: &str) -> Vec<Place> {
 /// `` `name` ``).
 fn private_item(message: &serde_json::Value, text: &str) -> Option<(String, String)> {
     let code = message["code"]["code"].as_str()?;
+    if matches!(code, "E0616" | "E0451") {
+        // "field `f` of struct `S` is private"
+        let parts: Vec<&str> = text.split('`').collect();
+        if let [_, field, of, strukt, ..] = parts.as_slice()
+            && of.contains("of struct")
+        {
+            let strukt = strukt.split('<').next()?.rsplit("::").next()?;
+            return Some((String::new(), format!("{strukt}.{field}")));
+        }
+        return None;
+    }
     if !matches!(code, "E0624" | "E0603") {
         return None;
     }
@@ -566,9 +764,30 @@ fn private_item(message: &serde_json::Value, text: &str) -> Option<(String, Stri
     Some((file, name))
 }
 
+/// A crate an error says its code names but its crate doesn't use: E0433's and E0432's
+/// "unresolved module or unlinked crate `name`".
+fn unlinked_crate(message: &serde_json::Value) -> Option<String> {
+    let code = message["code"]["code"].as_str()?;
+    if !matches!(code, "E0433" | "E0432") {
+        return None;
+    }
+    let mut texts: Vec<&str> = vec![message["message"].as_str().unwrap_or("")];
+    for span in message["spans"].as_array().into_iter().flatten() {
+        texts.extend(span["label"].as_str());
+    }
+    texts.iter().find_map(|t| {
+        let (_, rest) = t.split_once("unlinked crate `")?;
+        Some(rest.split('`').next()?.to_owned())
+    })
+}
+
 /// `text` with the item `name` it defines (a `fn`, `struct`, `enum`, `mod`, `const`, `static`,
-/// `type` or `trait`) made `pub`, wherever it is; `None` if there is none to change.
+/// `type` or `trait`) made `pub`, wherever it is; `None` if there is none to change. A name
+/// `Struct.field` is that struct's field.
 pub fn widened(text: &str, name: &str) -> Option<String> {
+    if let Some((strukt, field)) = name.split_once('.') {
+        return widened_field(text, strukt, field);
+    }
     const KINDS: [&str; 8] = [
         "fn", "struct", "enum", "mod", "const", "static", "type", "trait",
     ];
@@ -607,6 +826,129 @@ pub fn widened(text: &str, name: &str) -> Option<String> {
         })
         .collect();
     any.then_some(out)
+}
+
+/// `text` with field `field` of each `struct strukt { … }` it defines made `pub`; `None` if
+/// there is none to change.
+pub fn widened_field(text: &str, strukt: &str, field: &str) -> Option<String> {
+    let mut out = String::new();
+    let mut rest = text;
+    let mut any = false;
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    while let Some(at) = rest.find(&format!("struct {strukt}")) {
+        let after = &rest[at + 7 + strukt.len()..];
+        let before_ok = !rest[..at].ends_with(word);
+        if !before_ok || after.starts_with(word) {
+            out.push_str(&rest[..at + 7 + strukt.len()]);
+            rest = after;
+            continue;
+        }
+        // Its body: from its `{` (unless it's a tuple or unit struct) to the matching `}`.
+        let Some(open) = after
+            .find(['{', ';', '('])
+            .filter(|&i| after.as_bytes()[i] == b'{')
+        else {
+            out.push_str(&rest[..at + 7 + strukt.len()]);
+            rest = after;
+            continue;
+        };
+        let body_start = at + 7 + strukt.len() + open + 1;
+        let mut depth = 1;
+        let mut end = body_start;
+        for (i, c) in rest[body_start..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = body_start + i;
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        out.push_str(&rest[..body_start]);
+        for line in rest[body_start..end].split_inclusive('\n') {
+            let body = line.trim_start();
+            let indent = &line[..line.len() - body.len()];
+            let named = |r: &str| {
+                r.trim_start()
+                    .strip_prefix(field)
+                    .is_some_and(|r| r.trim_start().starts_with(':') && !r.starts_with(word))
+            };
+            let restricted = body
+                .strip_prefix("pub(")
+                .and_then(|r| r.split_once(')'))
+                .map(|(_, r)| r);
+            match restricted {
+                Some(r) if named(r) => {
+                    any = true;
+                    out.push_str(&format!("{indent}pub {}", r.trim_start()));
+                }
+                None if !body.starts_with("pub ") && named(body) => {
+                    any = true;
+                    out.push_str(&format!("{indent}pub {body}"));
+                }
+                _ => out.push_str(line),
+            }
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    any.then_some(out)
+}
+
+/// How a manifest names dependency `name` (from `[dependencies]` or a target's), for another
+/// crate to name it the same way: without `optional`. `None` for a path or workspace one.
+pub fn dependency_spec(cargo: &str, name: &str) -> Option<String> {
+    let doc: DocumentMut = cargo.parse().ok()?;
+    let mut found: Vec<&Item> = Vec::new();
+    found.extend(doc.get("dependencies").and_then(|d| d.get(name)));
+    if let Some(targets) = doc.get("target").and_then(|t| t.as_table_like()) {
+        for (_, target) in targets.iter() {
+            found.extend(target.get("dependencies").and_then(|d| d.get(name)));
+        }
+    }
+    let item = found.into_iter().next()?;
+    if let Some(t) = item.as_table_like()
+        && (t.contains_key("path") || t.contains_key("workspace"))
+    {
+        return None;
+    }
+    if let Some(t) = item.as_table_like() {
+        let mut inline = toml_edit::InlineTable::new();
+        for (k, v) in t.iter() {
+            if k != "optional"
+                && let Some(v) = v.as_value()
+            {
+                inline.insert(k, v.clone());
+            }
+        }
+        inline.fmt();
+        return Some(inline.to_string());
+    }
+    Some(item.as_value()?.clone().decorated("", "").to_string())
+}
+
+/// `cargo` with dependency `name = spec` added to `[dependencies]`; `None` if it names one
+/// by that name already.
+pub fn with_dependency(cargo: &str, name: &str, spec: &str) -> Result<Option<String>, String> {
+    let mut doc: DocumentMut = cargo.parse().map_err(|e| format!("Cargo.toml: {e}"))?;
+    if doc.get("dependencies").and_then(|d| d.get(name)).is_some() {
+        return Ok(None);
+    }
+    let value: DocumentMut = format!("{name} = {spec}")
+        .parse()
+        .map_err(|e| format!("{name} = {spec}: {e}"))?;
+    let item = value.get(name).cloned().ok_or("bad dependency")?;
+    let deps = doc
+        .entry("dependencies")
+        .or_insert(toml_edit::table())
+        .as_table_like_mut()
+        .ok_or("[dependencies] isn't a table")?;
+    deps.insert(name, item);
+    Ok(Some(doc.to_string()))
 }
 
 /// The names of the items around line `line` (1-based) of `text`: the innermost `mod name {`

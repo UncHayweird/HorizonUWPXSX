@@ -1,8 +1,34 @@
 diff --git a/crates/horizon-mixins-core/src/bridges.rs b/crates/horizon-mixins-core/src/bridges.rs
-index 39eb329..9d993c3 100644
+index 39eb329..2ca79a9 100644
 --- a/crates/horizon-mixins-core/src/bridges.rs
 +++ b/crates/horizon-mixins-core/src/bridges.rs
-@@ -88,7 +88,15 @@ pub(crate) fn owner<'a>(index: &'a Index, id: &str) -> Result<&'a TypeDefinition
+@@ -53,7 +53,24 @@ pub(crate) fn owner<'a>(index: &'a Index, id: &str) -> Result<&'a TypeDefinition
+             "bridge type is under unresolved cfg",
+         ));
+     }
+-    let matches: Vec<_> = index.types.iter().filter(|t| t.id == id).collect();
++    let mut matches: Vec<_> = index.types.iter().filter(|t| t.id == id).collect();
++    // Sunset: an impl's `Game` named in another module (`use super::Game`) or since moved: the
++    // one struct of that name in the crate.
++    if matches.is_empty()
++        && let (Some((krate, _)), Some((_, name))) = (id.split_once("::"), id.rsplit_once("::"))
++    {
++        matches = index
++            .types
++            .iter()
++            .filter(|t| {
++                t.id.starts_with(&format!("{krate}::"))
++                    && t.id.rsplit_once("::").is_some_and(|(_, n)| n == name)
++            })
++            .collect();
++        if matches.len() > 1 {
++            matches.clear();
++        }
++    }
+     let [ty] = matches.as_slice() else {
+         return Err(Diagnostic::new(
+             if matches.is_empty() {
+@@ -88,7 +105,15 @@ pub(crate) fn owner<'a>(index: &'a Index, id: &str) -> Result<&'a TypeDefinition
              "bridge struct has an unexpanded attribute macro",
          ));
      }
@@ -19,7 +45,7 @@ index 39eb329..9d993c3 100644
          return Err(Diagnostic::new(
              "E_BRIDGE_TARGET",
              "generic bridge owner types are unsupported",
-@@ -103,12 +111,16 @@ pub(crate) fn type_id(module: &str, ty: &Type) -> Result<String> {
+@@ -103,12 +128,16 @@ pub(crate) fn type_id(module: &str, ty: &Type) -> Result<String> {
              "bridge owner must be a concrete struct path",
          ));
      };
@@ -41,7 +67,7 @@ index 39eb329..9d993c3 100644
          return Err(Diagnostic::new(
              "E_BRIDGE_TARGET",
              "generic/qualified owner types are unsupported",
-@@ -289,7 +301,9 @@ pub fn plan(
+@@ -289,7 +318,9 @@ pub fn plan(
              }
              BridgeKind::Invoke => unreachable!(),
          };
@@ -53,7 +79,7 @@ index 39eb329..9d993c3 100644
          (ty.id.clone(), ty.file.clone(), ty.node.clone(), generated)
      };
 diff --git a/crates/horizon-mixins-core/src/index.rs b/crates/horizon-mixins-core/src/index.rs
-index 740c0dc..2154ab7 100644
+index 740c0dc..3eac83c 100644
 --- a/crates/horizon-mixins-core/src/index.rs
 +++ b/crates/horizon-mixins-core/src/index.rs
 @@ -1,4 +1,4 @@
@@ -75,7 +101,26 @@ index 740c0dc..2154ab7 100644
          let Some(name) = a.path().get_ident() else {
              return !tool_attribute(a.path());
          };
-@@ -401,14 +407,31 @@ impl Index {
+@@ -242,6 +248,18 @@ impl Index {
+                 }
+                 let path = target.src_path.as_std_path();
+                 let prefix = target.name.replace('-', "_");
++                // Sunset: a target may name a library by its package (`horizon_mod_render` for
++                // the library `mod_render`).
++                let package_name = package.name.replace('-', "_");
++                if package_name != prefix
++                    && target.kind.contains(&cargo_metadata::TargetKind::Lib)
++                {
++                    index
++                        .crate_aliases
++                        .entry(package_name)
++                        .or_default()
++                        .insert(prefix.clone());
++                }
+                 let aliases = package
+                     .dependencies
+                     .iter()
+@@ -401,14 +419,31 @@ impl Index {
                                  )
                                  .file(file));
                              };
@@ -109,7 +154,7 @@ index 740c0dc..2154ab7 100644
                          } else {
                              let a = module_dir.join(format!("{}.rs", m.ident));
                              let b = module_dir.join(m.ident.to_string()).join("mod.rs");
-@@ -551,15 +574,57 @@ impl Index {
+@@ -551,15 +586,61 @@ impl Index {
          let Some((head, rest)) = target.split_once("::") else {
              return direct;
          };
@@ -126,7 +171,7 @@ index 740c0dc..2154ab7 100644
              .filter(|f| candidates.contains(&f.id))
 -            .collect()
 +            .collect();
-+        if !aliased.is_empty() || target.contains(" as ") || target.starts_with('<') {
++        if !aliased.is_empty() || target.starts_with('<') {
 +            return aliased;
 +        }
 +        // A target written for another build of the game: the same function spelled without its
@@ -142,6 +187,10 @@ index 740c0dc..2154ab7 100644
 +            return loose;
 +        }
 +        let tail = |id: &str| {
++            // `<Type as Trait>::f`, wherever its impl sits.
++            if let Some(at) = id.rfind("::<") {
++                return Some(id[at + 2..].to_owned());
++            }
 +            let parts: Vec<&str> = id.rsplitn(3, "::").collect();
 +            match parts.as_slice() {
 +                [name, owner, _] if owner.starts_with(|c: char| c.is_ascii_uppercase()) => {
@@ -170,26 +219,40 @@ index 740c0dc..2154ab7 100644
      }
      pub fn resolve(&self, target: &str) -> Result<&Function> {
          if self
-@@ -633,6 +698,23 @@ impl Index {
+@@ -633,6 +714,37 @@ impl Index {
          }
      }
  }
 +/// An ID without generic arguments or spaces: `m::Game<'_>::f` is `m::Game::f`.
++/// `id` without spaces and without the generic arguments of its types (`Game<'_>` is `Game`),
++/// a qualified self type's brackets kept (`<GameLevel<'_> as LevelAccess>::f` is
++/// `<GameLevelasLevelAccess>::f`).
 +fn plain(id: &str) -> String {
-+    let mut depth = 0usize;
-+    id.chars()
-+        .filter(|&c| match c {
++    let id: Vec<char> = id.chars().filter(|c| !c.is_whitespace()).collect();
++    let mut out = String::new();
++    // For each open `<`: whether it opens generic arguments (dropped with what they hold).
++    let mut open: Vec<bool> = Vec::new();
++    for (i, &c) in id.iter().enumerate() {
++        let dropping = open.iter().any(|&generic| generic);
++        match c {
 +            '<' => {
-+                depth += 1;
-+                false
++                let after_name = i > 0 && (id[i - 1].is_alphanumeric() || id[i - 1] == '_');
++                let generic = dropping || after_name;
++                if !generic {
++                    out.push(c);
++                }
++                open.push(generic);
 +            }
 +            '>' => {
-+                depth = depth.saturating_sub(1);
-+                false
++                if open.pop() == Some(false) {
++                    out.push(c);
++                }
 +            }
-+            c => depth == 0 && !c.is_whitespace(),
-+        })
-+        .collect()
++            c if !dropping => out.push(c),
++            _ => {}
++        }
++    }
++    out
 +}
  /// The names a function's parameters bind: `self`, each plain parameter and every name a
  /// destructuring pattern such as `(x, z): (f64, f64)` introduces.
