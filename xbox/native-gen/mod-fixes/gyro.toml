@@ -1,0 +1,57 @@
+# Gyro (MIT, CGRLabs) inverts the pitch by changing each of the three reads of `turn_player`'s
+# `yo` the Horizon it was made for had. This Horizon copies `yo` once first (`let mut yo = yo;`,
+# for the `player_turn` hook), and every later read is of that copy: the parameter is read
+# once. Inverting that one read inverts all three, as before. Its helper only reads a setting.
+version = "1.9.0"
+why = "turn_player reads its yo parameter once now"
+
+[[edit]]
+file = "horizon-mod.toml"
+old = '''
+[[native.mixin]]
+id = "invert-y-freecam"
+target = "horizon_client::game::perspective::Game<'_>::turn_player"
+kind = "MODIFY_VARIABLE"
+helper = "src/mixins/invert_y.rs"
+bindings = [
+    { name = "value", ty = "f64", value = "$value" },
+]
+variable = { name = "yo", ordinal = 0, at = "LOAD", parameter = true }
+require = 3
+ordinal = 0
+
+[[native.mixin]]
+id = "invert-y-look"
+target = "horizon_client::game::perspective::Game<'_>::turn_player"
+kind = "MODIFY_VARIABLE"
+helper = "src/mixins/invert_y.rs"
+bindings = [
+    { name = "value", ty = "f64", value = "$value" },
+]
+variable = { name = "yo", ordinal = 0, at = "LOAD", parameter = true }
+require = 3
+ordinal = 1
+
+[[native.mixin]]
+id = "invert-y-rope"
+target = "horizon_client::game::perspective::Game<'_>::turn_player"
+kind = "MODIFY_VARIABLE"
+helper = "src/mixins/invert_y.rs"
+bindings = [
+    { name = "value", ty = "f64", value = "$value" },
+]
+variable = { name = "yo", ordinal = 0, at = "LOAD", parameter = true }
+require = 3
+ordinal = 2'''
+new = '''
+[[native.mixin]]
+id = "invert-y"
+target = "horizon_client::game::perspective::Game<'_>::turn_player"
+kind = "MODIFY_VARIABLE"
+helper = "src/mixins/invert_y.rs"
+bindings = [
+    { name = "value", ty = "f64", value = "$value" },
+]
+variable = { name = "yo", ordinal = 0, at = "LOAD", parameter = true }
+require = 1
+ordinal = 0'''

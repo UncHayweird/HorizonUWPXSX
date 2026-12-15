@@ -1,0 +1,20 @@
+# Spider-Man (MIT, wyddy7) runs its code right after the player's state is sent, in
+# tick_remote_player and tick_local_player. Horizon has since moved both bodies, that call
+# included, into tick_remote_player_body and tick_local_player_body (remote/tick.rs), which the
+# old names only call: the same call, now in the body functions.
+version = "0.2.8"
+why = "the player tick's bodies moved to *_body functions"
+
+[[edit]]
+file = "horizon-mod.toml"
+old = """target = "horizon_client::game::remote::Game<'_>::tick_remote_player"
+selector = "self.remote_send_state\""""
+new = """target = "horizon_client::game::remote::Game<'_>::tick_remote_player_body"
+selector = "self.remote_send_state\""""
+
+[[edit]]
+file = "horizon-mod.toml"
+old = """target = "horizon_client::game::remote::Game<'_>::tick_local_player"
+selector = "self.remote_send_state\""""
+new = """target = "horizon_client::game::remote::Game<'_>::tick_local_player_body"
+selector = "self.remote_send_state\""""

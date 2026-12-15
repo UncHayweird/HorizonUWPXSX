@@ -143,6 +143,13 @@ fn tokens(item: &dyn ToTokens) -> String {
 /// `stream` with each path that starts at `crate`, `self` or `super` (of `module`) or at a
 /// mod's library (in `libs`) written from outside: from the copied crate, and from
 /// [`MODS_PATH`]. Macro bodies too.
+/// Keywords that may stand before a path that starts with `::`.
+const KEYWORDS: [&str; 28] = [
+    "as", "async", "await", "box", "break", "const", "continue", "dyn", "else", "for", "if",
+    "impl", "in", "let", "loop", "match", "move", "mut", "pub", "ref", "return", "static", "type",
+    "unsafe", "use", "where", "while", "yield",
+];
+
 pub fn paths(
     stream: TokenStream,
     module: &[String],
@@ -173,7 +180,8 @@ pub fn paths(
             |k: usize| matches!(out.get(k), Some(TokenTree::Punct(p)) if p.as_char() == ':');
         let leading = n >= 2 && colons(n - 2) && colons(n - 1);
         let first = if leading {
-            !matches!(out.get(n.wrapping_sub(3)), Some(TokenTree::Ident(_)))
+            // `if ::lib::f()`: a keyword before the colons doesn't make them a path's.
+            !matches!(out.get(n.wrapping_sub(3)), Some(TokenTree::Ident(i)) if !KEYWORDS.contains(&i.to_string().as_str()))
                 && !matches!(out.get(n.wrapping_sub(3)), Some(TokenTree::Punct(p)) if p.as_char() == '>')
                 && !matches!(out.get(n.wrapping_sub(3)), Some(TokenTree::Group(g)) if g.delimiter() != Delimiter::Brace)
         } else {

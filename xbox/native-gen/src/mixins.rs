@@ -685,7 +685,8 @@ pub struct Place {
     pub code: String,
     /// For an item a mod's code can't reach (`method `x` is private`, E0624, E0603): where the
     /// item is defined, as the compiler names the file, and its name. For a field (E0616,
-    /// E0451) no file, and `Struct.field`.
+    /// E0451) no file, and `Struct.field`; for a private type the code reaches through a public
+    /// field ("type `m::S` is private") no file, and its path (`m::S`).
     pub private: Option<(String, String)>,
     /// A crate the code names that its crate doesn't use (E0433, E0432: `unlinked crate`).
     pub unlinked: Option<String>,
@@ -735,6 +736,16 @@ pub fn errors(json: &str) -> Vec<Place> {
 /// file of the span the compiler says it is defined at, and its name (the message's first
 /// `` `name` ``).
 fn private_item(message: &serde_json::Value, text: &str) -> Option<(String, String)> {
+    // "type `m::S` is private" (no code): a private type reached through a public field or
+    // function. Its path, as the compiler writes it.
+    if message["code"]["code"].is_null()
+        && let Some(path) = text
+            .strip_prefix("type `")
+            .and_then(|r| r.strip_suffix("` is private"))
+    {
+        let path = path.split('<').next()?.trim();
+        return Some((String::new(), path.to_owned()));
+    }
     let code = message["code"]["code"].as_str()?;
     if matches!(code, "E0616" | "E0451") {
         // "field `f` of struct `S` is private"

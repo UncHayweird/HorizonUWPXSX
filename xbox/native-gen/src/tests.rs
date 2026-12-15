@@ -660,3 +660,72 @@ fn a_struct_horizon_imports_under_another_name_is_found_by_it() {
     assert!(mixins::defines_struct("pub struct State {\n", "State"));
     assert!(!mixins::defines_struct("pub struct StateOf {\n", "State"));
 }
+
+#[test]
+fn a_private_type_a_mod_reaches_through_a_field_is_made_pub() {
+    let json = r#"{"reason":"compiler-message","message":{"message":"type `horizon_client_lib::chat::SuggestionList` is private","code":null,"level":"error","spans":[{"file_name":"crates/horizon-client/src/game.rs","line_start":5,"is_primary":true,"label":"private type","text":[{"text":"x"}]}],"children":[]}}"#;
+    assert_eq!(
+        mixins::errors(json)[0].private,
+        Some((
+            String::new(),
+            "horizon_client_lib::chat::SuggestionList".to_owned()
+        ))
+    );
+}
+
+#[test]
+fn a_mod_crate_after_a_keyword_is_reached_through_the_list() {
+    let libs: std::collections::BTreeSet<String> =
+        ["mod_big_nukes".to_owned()].into_iter().collect();
+    let mut used = std::collections::BTreeSet::new();
+    let code: proc_macro2::TokenStream = "if ::mod_big_nukes::sky::needs_depth() { a::b(); }"
+        .parse()
+        .unwrap();
+    let out = copies::paths(code, &["mod_render".to_owned()], &libs, &mut used).to_string();
+    assert!(
+        out.contains("if crate :: list :: replaced_mods :: mod_big_nukes :: sky"),
+        "{out}"
+    );
+    assert!(out.contains("a :: b"), "{out}");
+    assert!(used.contains("mod_big_nukes"));
+}
+
+#[test]
+fn a_mod_fix_applies_whole_to_its_own_version_only() {
+    let fixes = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(dir.path().join("src/a.rs"), "f(a, b);\ng(a);\n").unwrap();
+    std::fs::write(
+        fixes.path().join("m.toml"),
+        "version = \"1.0.0\"\nwhy = \"f gained c\"\n\
+         [[edit]]\nfile = \"src/a.rs\"\nold = \"f(a, b)\"\nnew = \"f(a, c, b)\"\n\
+         [[edit]]\nfile = \"src/a.rs\"\nold = \"g(a)\"\nnew = \"g(a, c)\"\n",
+    )
+    .unwrap();
+    assert_eq!(
+        fixes::apply(fixes.path(), "other", "1.0.0", dir.path()).unwrap(),
+        fixes::Applied::None
+    );
+    assert_eq!(
+        fixes::apply(fixes.path(), "m", "1.1.0", dir.path()).unwrap(),
+        fixes::Applied::OtherVersion("1.0.0".to_owned())
+    );
+    assert_eq!(
+        fixes::apply(fixes.path(), "m", "1.0.0", dir.path()).unwrap(),
+        fixes::Applied::Done {
+            why: "f gained c".to_owned(),
+            manifest: false
+        }
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("src/a.rs")).unwrap(),
+        "f(a, c, b);\ng(a, c);\n"
+    );
+    // Applied again: its old texts are gone, so nothing changes.
+    assert!(fixes::apply(fixes.path(), "m", "1.0.0", dir.path()).is_err());
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("src/a.rs")).unwrap(),
+        "f(a, c, b);\ng(a, c);\n"
+    );
+}

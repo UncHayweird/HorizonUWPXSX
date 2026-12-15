@@ -1,0 +1,15 @@
+# Iron Furnaces: Foundry (Apache-2.0) lays out its own furnaces' screens by their block. Horizon's
+# open screen now has `block: Option<String>`: None for a menu that isn't a block's. Such a
+# screen is never one of this mod's, so it is left alone, as any other block's screen is.
+version = "0.3.3"
+why = "an open screen's block is optional now"
+
+[[edit]]
+file = "src/mixins/screen_data.rs"
+old = "|| !iron_furnaces_horizon::ui::owns(&screen.block)"
+new = "|| !screen.block.as_deref().is_some_and(iron_furnaces_horizon::ui::owns)"
+
+[[edit]]
+file = "src/mixins/screen_data.rs"
+old = "iron_furnaces_horizon::ui::layout(&screen.block, &data)"
+new = "iron_furnaces_horizon::ui::layout(screen.block.as_deref().unwrap_or_default(), &data)"

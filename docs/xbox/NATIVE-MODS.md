@@ -46,12 +46,23 @@ own Horizon instead and leaves out the ones that don't fit:
   leaves out each mod an error comes from, then checks again.
 - Mods that change the game's code with `[[native.state]]`, `[[native.loop]]` or `[[internals]]`
   (in their `horizon-mod.toml`): not supported yet.
+- Two mods that add game modules with the same names (Trailgrid Maps is a fork of the Minimap
+  mod and adds the same four): only the first one listed is built in. The other comes back by
+  itself if the first is left out for another reason.
 - Mods that need another mod you didn't name (add it to the list), or a mod that was left out.
 - Mods whose `Cargo.toml` needs code from outside their package or from git.
 - Ids that aren't native mods in the registry, or have no version for 26.3.
 
 A mod that fits can still act differently than on the PC, since the game around its edits is
 newer. If one misbehaves, build again without it.
+
+Some mods only miss by a line or two: a game function gained an argument, a field changed type,
+a function's body moved to a helper. For those, Sunset carries a fix in
+`xbox/native-gen/mod-fixes/<id>.toml`: exact text edits of the mod's source or manifest, for one
+version of the mod. The build applies all of a fix's edits or none (each old text must be found
+exactly once), and prints `mod fixes: <id>: Sunset's fix applied (...)`. A newer version of the
+mod gets no fix, since its author may have updated it; the fix then needs looking at again. Each
+file says what changed and why, and the mod's licence still ships with it.
 
 Tried on 2026-12-15 with every registry mod that changes the game's code (54): 28 compile in
 together, Freecam+ among them. 20 don't fit (functions they change are gone or rewritten, or
@@ -87,18 +98,21 @@ is now private or takes other arguments), 2 need one of those, and 1 has no 26.3
 - Edits to `horizon-mod-render`'s render places (`world_drawn`, `render_needs`, …) can't be made
   in that crate, since the mods use it. Their edited copies are compiled into
   `sunset-native-mods` instead (`src/list.rs`, with the crate's own dependencies) and installed
-  in the render places' slots as the game starts (`xbox/native-gen/src/copies.rs`).
+  in the render places' slots as the game starts (`xbox/native-gen/src/copies.rs`). A mod's
+  own crate path in those copies (`::mod_big_nukes::…`, also after `if` or `return`) is reached
+  through the list.
 - Then `cargo check` of the game and of `xbox/native-mods` with the chosen mods (on the build
   machine's own target, which fails the same way and is quicker). `xbox/native-mods` is checked
   with Horizon's patched crates and lock file, as the build compiles it. An error is traced to a
   mod by its file: the mod's own crate, or a game file its edits change (named items around the
   error narrow it down). That mod is left out, the edits are undone and applied again without
   it. Three kinds of error are Sunset's newer Horizon rather than the mod, and are fixed
-  instead: an item or field a mod's code uses that Horizon has made private since is made `pub`
-  (also when Horizon imports its type under another name, as `title.rs` does `FlatEditor`); a
+  instead: an item, field or type a mod's code uses that Horizon has made private since is made
+  `pub` (also when Horizon imports its type under another name, as `title.rs` does `FlatEditor`,
+  and a private type the mod only reaches through a public field, as `SuggestionList`); a
   library a mod's code uses in a game crate that Horizon moved to another crate is added to it
   as that other crate names it; and a function a mod calls or edits that Horizon now builds
-  only for its tests (`Game::hud`, `Game::hud_layers`) has its `#[cfg(test)]` taken off, with
+  only for its tests (`Game::hud`) has its `#[cfg(test)]` taken off, with
   the test-only functions it calls in turn (never one with a twin for the game's own build).
   If such a function then doesn't compile, the mods that needed it are left out.
 - With mods named, the build drops `--locked`: their crates aren't in Horizon's lock file.

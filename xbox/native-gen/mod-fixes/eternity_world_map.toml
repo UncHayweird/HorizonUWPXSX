@@ -1,0 +1,39 @@
+# Eternity World Map (MIT) draws onto the HUD as the game's own HUD layers finish: an edit at
+# the return of Game::hud_layers, which built the HUD batch then. Horizon now fills the batch it
+# is given instead, in hud_layers_into (hud_layers is left as a test-only wrapper the game never
+# calls): the same edit at hud_layers_into's returns, on the batch it filled.
+version = "0.1.2"
+why = "the HUD layers fill a given batch now (hud_layers_into)"
+
+[[edit]]
+file = "horizon-mod.toml"
+old = '''
+target = "horizon_client::game::Game::hud_layers"
+kind = "RETURN"
+helper = "src/mixins/hud_layers.rs"
+bindings = [
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+  { name = "batch", ty = "HudBatch", value = "$value" },
+]'''
+new = '''
+target = "horizon_client::game::Game::hud_layers_into"
+kind = "RETURN"
+helper = "src/mixins/hud_layers.rs"
+bindings = [
+  { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
+  { name = "batch", ty = "&mut HudBatch", value = "&mut *batch" },
+  { name = "value", ty = "()", value = "$value" },
+]'''
+
+[[edit]]
+file = "src/mixins/hud_layers.rs"
+old = '''
+fn on_hud_layers(game: &mut Game<'_>, mut batch: HudBatch) -> HudBatch {
+    crate::game::eternity_world_map_bridge::on_hud_layers(game, &mut batch);
+    batch
+}'''
+new = '''
+fn on_hud_layers(game: &mut Game<'_>, batch: &mut HudBatch, value: ()) {
+    crate::game::eternity_world_map_bridge::on_hud_layers(game, batch);
+    value
+}'''

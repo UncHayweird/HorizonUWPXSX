@@ -1,0 +1,16 @@
+# Flair (MIT) draws the player in its preview as Horizon's own inventory preview did. Horizon's
+# render_with and render_layers have since gained `worn: &WornArmor` (armour worn by a mob's
+# model) before the armour layers; Horizon's own player previews pass the default, which a
+# player's model ignores (its armour comes through the layers).
+version = "2.0.1"
+why = "render_with and render_layers gained a worn-armour argument"
+
+[[edit]]
+file = "src/preview.rs"
+old = "render_with(&m, 1.0, camera, &lookup, FULL_LIGHT, game.res.mob_data(), &armor, &mut verts)"
+new = "render_with(&m, 1.0, camera, &lookup, FULL_LIGHT, game.res.mob_data(), &Default::default(), &armor, &mut verts)"
+
+[[edit]]
+file = "src/preview.rs"
+old = "render_layers(&m, 1.0, camera, &lookup, FULL_LIGHT, game.res.mob_data(), &armor, None, &mut verts)"
+new = "render_layers(&m, 1.0, camera, &lookup, FULL_LIGHT, game.res.mob_data(), &Default::default(), &armor, None, &mut verts)"

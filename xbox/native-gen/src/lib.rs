@@ -10,6 +10,7 @@
 //! are left out with the reason.
 pub mod cfgs;
 pub mod copies;
+pub mod fixes;
 pub mod mixins;
 
 use std::fs;

@@ -15,8 +15,8 @@ use std::process::Command;
 use horizon_mod_package::index::{self, Index, Kind};
 use sunset_launcher::registry;
 use sunset_native_gen::{
-    Built, ROOT_FROM_MOD, adapt_crate, copies, crate_toml, ids, list_rs, missing, mixins, refusal,
-    unpack,
+    Built, ROOT_FROM_MOD, adapt_crate, copies, crate_toml, fixes, ids, list_rs, missing, mixins,
+    refusal, unpack,
 };
 
 const GAME: &str = "26.3";
@@ -83,6 +83,7 @@ fn main() {
         match place(&f, &mods_dir) {
             Ok(package_name) => {
                 f.built.package = package_name;
+                fix(&root, &mods_dir, &mut f);
                 ready.push(f);
             }
             Err(why) => left_out.push((f.built.id, why)),
@@ -106,7 +107,22 @@ fn main() {
     let mut ungate: Vec<Ungate> = Vec::new();
     let mut ungated_by: Vec<String> = Vec::new();
     let mut replaced = copies::Replaced::default();
+    // Mods that add the same game modules as another mod still in: each waits for that one to
+    // be left out ([`module_rival`]).
+    let mut held: Vec<(Fetched, String)> = Vec::new();
     for round in 1.. {
+        let back: Vec<usize> = (0..held.len())
+            .filter(|&i| !ready.iter().any(|f| f.built.id == held[i].1))
+            .collect();
+        for i in back.into_iter().rev() {
+            let (f, rival) = held.remove(i);
+            println!(
+                "game edits: {rival} was left out, so {} is tried again",
+                f.built.id
+            );
+            left_out.retain(|(id, _)| *id != f.built.id);
+            ready.push(f);
+        }
         let mut originals = Originals::new();
         if !ready.is_empty() {
             apply_ungate(&ungate, &mut originals);
@@ -119,6 +135,7 @@ fn main() {
             &mut left_out,
             &ungate,
             &mut wanted,
+            &mut held,
         );
         originals.extend(edits);
         replaced = copied;
@@ -162,6 +179,14 @@ fn main() {
         }
         let chosen: Vec<Built> = ready.iter().map(|f| f.built.clone()).collect();
         write_crate(&crate_dir, &chosen, &replaced);
+        // A held mod's rival was left out in this round's edits: try again with it.
+        if held
+            .iter()
+            .any(|(_, rival)| !ready.iter().any(|f| f.built.id == *rival))
+        {
+            restore(originals);
+            continue;
+        }
         if ready.is_empty() || skip {
             edited = originals.into_iter().map(|(p, _)| p).collect();
             break;
@@ -464,6 +489,40 @@ fn private_items(
     let crates = root.join("horizon/crates");
     let mut out: Vec<(PathBuf, String)> = Vec::new();
     for (file, name) in places.iter().filter_map(|p| p.private.clone()) {
+        // A type by its path: the files of its module that define it.
+        if file.is_empty() && !name.contains('.') {
+            let parts: Vec<&str> = name.split("::").collect();
+            let Some((ident, path)) = parts.split_last() else {
+                continue;
+            };
+            let module = path.last();
+            for path in rust_files(&crates) {
+                let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
+                let parent = path
+                    .parent()
+                    .and_then(|d| d.file_name())
+                    .map(|d| d.to_string_lossy().into_owned());
+                let in_module = module.is_none_or(|m| {
+                    stem.as_deref() == Some(m)
+                        || (stem.as_deref() == Some("mod") && parent.as_deref() == Some(m))
+                });
+                if !in_module {
+                    continue;
+                }
+                let item = (path, ident.to_string());
+                let found = fs::read_to_string(&item.0)
+                    .ok()
+                    .filter(|text| {
+                        mixins::defines_struct(text, ident)
+                            || text.contains(&format!("enum {ident}"))
+                    })
+                    .and_then(|text| mixins::widened(&text, ident));
+                if found.is_some() && !widen.contains(&item) && !out.contains(&item) {
+                    out.push(item);
+                }
+            }
+            continue;
+        }
         // A field: the files that define its struct.
         if file.is_empty() {
             let files = rust_files(&crates);
@@ -867,6 +926,7 @@ fn edit_game(
     left_out: &mut Vec<(String, String)>,
     ungate: &[Ungate],
     wanted: &mut Vec<(Ungate, String)>,
+    held: &mut Vec<(Fetched, String)>,
 ) -> (Originals, copies::Replaced, bool) {
     let mut originals = Originals::new();
     if !ready.iter().any(|f| mixins::edits_code(&f.manifest)) {
@@ -942,7 +1002,33 @@ fn edit_game(
             }
         }
         if let Some((id, why)) = failed {
-            leave_out(ready, left_out, |f| f.built.id == id, &why);
+            // Another mod adds game modules by the same names (one is a fork of the other):
+            // only one of them can be built in. This one waits until that one is left out.
+            let rival = why
+                .contains("E_MODULE_CONFLICT")
+                .then(|| module_rival(ready, &id))
+                .flatten();
+            match rival {
+                Some(rival) => {
+                    if let Some(n) = ready.iter().position(|f| f.built.id == id) {
+                        let f = ready.remove(n);
+                        println!(
+                            "game edits: {id} adds the same game modules as {rival}; tried \
+                             again if {rival} is left out"
+                        );
+                        left_out.push((
+                            id.clone(),
+                            format!(
+                                "it adds the same game modules as {rival}: only one of them can \
+                                 be built in"
+                            ),
+                        ));
+                        held.push((f, rival));
+                        prune(ready, left_out);
+                    }
+                }
+                None => leave_out(ready, left_out, |f| f.built.id == id, &why),
+            }
         }
     };
     let code: Vec<&Fetched> = ready
@@ -1074,6 +1160,56 @@ fn edit_game(
         return (originals, Default::default(), false);
     }
     (originals, replaced, false)
+}
+
+/// Applies Sunset's fix for mod `f` ([`fixes`]) to its unpacked source, and reads its manifest
+/// again if the fix changed it. A fix that doesn't apply leaves the mod as it is.
+fn fix(root: &Path, mods_dir: &Path, f: &mut Fetched) {
+    let id = f.built.id.clone();
+    let dir = mods_dir.join(&id);
+    match fixes::apply(
+        &root.join("xbox/native-gen/mod-fixes"),
+        &id,
+        &f.built.version,
+        &dir,
+    ) {
+        Ok(fixes::Applied::None) => {}
+        Ok(fixes::Applied::OtherVersion(v)) => println!(
+            "mod fixes: {id}: Sunset's fix is for its version {v}, not {}: not applied",
+            f.built.version
+        ),
+        Ok(fixes::Applied::Done { why, manifest }) => {
+            println!("mod fixes: {id}: Sunset's fix applied ({why})");
+            if manifest {
+                match fs::read_to_string(dir.join("horizon-mod.toml"))
+                    .map_err(|e| e.to_string())
+                    .and_then(|t| horizon_mod_package::manifest::Manifest::parse(&t))
+                {
+                    Ok(manifest) => f.manifest = manifest,
+                    Err(why) => println!("mod fixes: {id}: its fixed manifest: {why}"),
+                }
+            }
+        }
+        Err(why) => println!("mod fixes: {id}: {why}: not applied"),
+    }
+}
+
+/// The mod in `ready` that adds a game module (same file, same name) that mod `id` adds too.
+fn module_rival(ready: &[Fetched], id: &str) -> Option<String> {
+    let modules = |f: &Fetched| -> Vec<(String, String)> {
+        f.manifest
+            .native
+            .iter()
+            .flat_map(|n| &n.module)
+            .map(|m| (m.file.clone(), m.name.clone()))
+            .collect()
+    };
+    let mine = modules(ready.iter().find(|f| f.built.id == id)?);
+    ready
+        .iter()
+        .filter(|f| f.built.id != id)
+        .find(|f| modules(f).iter().any(|m| mine.contains(m)))
+        .map(|f| f.built.id.clone())
 }
 
 /// Leaves out the mods in `ready` that `pick` picks, saying `why`, and the mods that need them.
