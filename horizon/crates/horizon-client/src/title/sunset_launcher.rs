@@ -19,6 +19,7 @@ use crate::mod_browser::Listing;
 use crate::mod_registry;
 use crate::widgets::{self, Kind as WidgetKind};
 use ::sunset_launcher::instances::{self, Instance};
+use ::sunset_launcher::jars::Missed;
 use ::sunset_launcher::packs::Folder;
 use ::sunset_launcher::{Kind, ModCheck, Status};
 use horizon_mod_package::index::Index;
@@ -128,7 +129,9 @@ struct Fetching {
     /// The instance PLAY starts once they are saved.
     instance: String,
     progress: Arc<::sunset_launcher::jars::Progress>,
-    done: Receiver<Result<usize, String>>,
+    /// How many jars it downloads.
+    count: usize,
+    done: Receiver<Result<Vec<Missed>, Missed>>,
 }
 
 /// What the Browse tab knows of Horizon's registry.
@@ -379,7 +382,7 @@ impl Launcher {
         else {
             return;
         };
-        if browse.loading.is_some() || browse.installing.is_some() {
+        if browse.loading.is_some() || browse.installing.is_some() || self.fetching() {
             return;
         }
         if listing.installed.as_deref() == Some(listing.version.as_str()) {
@@ -534,6 +537,9 @@ impl Launcher {
     }
 
     pub(super) fn new_instance(&self) {
+        if self.fetching() {
+            return;
+        }
         match instances::create(&self.state, &self.dir()) {
             Ok(name) => {
                 log::info!("Sunset launcher: made instance {name}");
@@ -551,7 +557,7 @@ impl Launcher {
         };
         let busy = {
             let browse = self.browse.borrow();
-            browse.loading.is_some() || browse.installing.is_some() || self.jars.borrow().is_some()
+            browse.loading.is_some() || browse.installing.is_some() || self.fetching()
         };
         if instance.selected || busy {
             return;
@@ -571,7 +577,7 @@ impl Launcher {
     /// PLAY: the selected instance's mods checked and the original jars they need downloaded,
     /// then the app restarts into the game in it.
     pub(super) fn play(&self) {
-        if self.jars.borrow().is_some() {
+        if self.fetching() {
             return;
         }
         self.refresh();
@@ -597,6 +603,7 @@ impl Launcher {
         let progress = Arc::new(::sunset_launcher::jars::Progress::default());
         let (send, done) = channel();
         let shared = progress.clone();
+        let count = needed.len();
         worker("sunset-jars", move || {
             let _ = send.send(::sunset_launcher::jars::get_all(&needed, &store, &shared));
         });
@@ -604,8 +611,15 @@ impl Launcher {
         *self.jars.borrow_mut() = Some(Fetching {
             instance: name,
             progress,
+            count,
             done,
         });
+    }
+
+    /// Whether PLAY's jar download is running: the instances and their mods stay as they are
+    /// until it ends.
+    fn fetching(&self) -> bool {
+        self.jars.borrow().is_some()
     }
 
     /// Takes the jar download's end: the game starts, or the note says why it can't yet.
@@ -617,21 +631,44 @@ impl Launcher {
                     *self.note.borrow_mut() = Some(fetching.progress.line());
                     return;
                 }
-                Ok(got) => got,
-                Err(TryRecvError::Disconnected) => Err("the download stopped".to_owned()),
+                Ok(got) => Some(got),
+                Err(TryRecvError::Disconnected) => None,
             },
         };
         let Some(fetching) = self.jars.borrow_mut().take() else {
             return;
         };
         match got {
-            Ok(saved) => {
-                log::info!("Sunset launcher: saved {saved} original jar(s) the mods need");
+            Some(Ok(missed)) => {
+                log::info!(
+                    "Sunset launcher: saved {} of the {} original jar(s) the mods need",
+                    fetching.count - missed.len(),
+                    fetching.count
+                );
+                // The game refuses those mods and starts without them; its Mods page says why.
+                for m in &missed {
+                    log::warn!(
+                        "Sunset launcher: {m}. The game leaves {} out.",
+                        m.needed.owners()
+                    );
+                }
+                self.refresh();
+                if !self.may_play() {
+                    self.open_tab(Tab::Mods);
+                    return;
+                }
                 self.start(&fetching.instance);
             }
-            Err(why) => {
-                log::warn!("Sunset launcher: {why}");
-                *self.note.borrow_mut() = Some(format!("{why}. PLAY tries again."));
+            Some(Err(m)) => {
+                log::warn!("Sunset launcher: {m}");
+                *self.note.borrow_mut() = Some(format!(
+                    "Couldn't get the file {} needs. PLAY tries again.",
+                    m.needed.owners()
+                ));
+            }
+            None => {
+                log::warn!("Sunset launcher: the jar download stopped");
+                *self.note.borrow_mut() = Some("The download stopped. PLAY tries again.".into());
             }
         }
     }
@@ -651,6 +688,9 @@ impl Launcher {
     }
 
     pub(super) fn delete(&self, i: usize) {
+        if self.fetching() {
+            return;
+        }
         if self.confirm_delete.get() != Some(i) {
             self.confirm_delete.set(Some(i));
             return;
@@ -674,6 +714,9 @@ impl Launcher {
     }
 
     pub(super) fn toggle(&self, i: usize) {
+        if self.fetching() {
+            return;
+        }
         let Some(c) = self.checks.borrow().get(i).cloned() else {
             return;
         };
@@ -842,7 +885,13 @@ impl Launcher {
         let lines = blocker
             .as_deref()
             .map_or_else(Vec::new, |why| f.wrap(atlas, why, 13.0, 384.0, 4));
-        let card_h = 250.0 + lines.len() as f32 * 20.0 + if note.is_some() { 24.0 } else { 0.0 };
+        let note_lines = note
+            .as_deref()
+            .map_or_else(Vec::new, |note| f.wrap(atlas, note, 13.0, 384.0, 3));
+        let card_h = 250.0
+            + lines.len() as f32 * 20.0
+            + note_lines.len() as f32 * 20.0
+            + if note_lines.is_empty() { 0.0 } else { 4.0 };
         let card = [48.0, 672.0 - card_h, 440.0, card_h];
         f.fill(atlas, batch, card, SHEET);
         f.outline(
@@ -868,9 +917,12 @@ impl Launcher {
             f.text(atlas, batch, l, 76.0, y, 13.0, DUSK);
             y += 20.0;
         }
-        if let Some(note) = &note {
-            f.text(atlas, batch, note, 76.0, y, 13.0, SUN);
-            y += 24.0;
+        for l in &note_lines {
+            f.text(atlas, batch, l, 76.0, y, 13.0, SUN);
+            y += 20.0;
+        }
+        if !note_lines.is_empty() {
+            y += 4.0;
         }
         let button = [76.0, y + 4.0, 384.0, 72.0];
         let (hit, label) = if blocker.is_some() {

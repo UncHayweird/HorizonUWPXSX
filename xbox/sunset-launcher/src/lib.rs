@@ -233,12 +233,20 @@ pub fn play_blocker(checks: &[ModCheck], game_dir: &Path) -> Option<String> {
 /// The original jars the built-in and switched-on mods need that `store` (the game's jar
 /// folder, `<home>/jars`) doesn't hold: Horizon won't start without a built-in mod's.
 pub fn needed_jars(checks: &[ModCheck], store: &Path) -> Vec<jars::Needed> {
-    let packages: Vec<(String, Package)> = checks
+    let packages: Vec<(String, Package, bool)> = checks
         .iter()
         .filter(|c| (c.on && c.kind != Kind::Native && c.can_turn_on()) || c.status == Status::BuiltIn)
-        .filter_map(|c| Package::read(&c.path).ok().map(|p| (c.name.clone(), p)))
+        .filter_map(|c| {
+            let built_in = c.status == Status::BuiltIn;
+            Package::read(&c.path).ok().map(|p| (c.name.clone(), p, built_in))
+        })
         .collect();
-    jars::missing(store, packages.iter().map(|(name, p)| (name.as_str(), &p.manifest)))
+    jars::missing(
+        store,
+        packages
+            .iter()
+            .map(|(name, p, built_in)| (name.as_str(), &p.manifest, *built_in)),
+    )
 }
 
 /// Switch mod `id` on or off in the game folder's `horizon-mods.txt`, keeping its other lines.

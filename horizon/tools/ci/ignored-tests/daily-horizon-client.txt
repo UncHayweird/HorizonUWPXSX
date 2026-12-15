@@ -110,6 +110,7 @@ horizon-client game::mob_zero_damage_tests::two_hits_in_one_tick_each_post_a_dam
 horizon-client game::mods::tests::a_shared_missing_jar_stops_native_load_and_refuses_each_content_mod_row lib daily child-process
 horizon-client game::mods::tests::content_overlay_validates_dependencies_and_orders_layers lib daily child-process
 horizon-client game::mods::tests::native_content_follows_the_build_and_misplaced_content_follows_its_selection lib daily child-process
+horizon-client game::mods::tests::sunsets_launcher_run_starts_without_the_built_in_mods_jars lib daily child-process
 horizon-client game::mounts::tests::a_camel_husk_keeps_itself_once_clicked lib daily game-boot
 horizon-client game::mounts::tests::a_chest_on_a_donkey_or_mule_plays_its_own_sound_at_full_volume lib daily game-boot
 horizon-client game::mounts::tests::feeding_a_mount_draws_from_its_own_random_and_posts_eat lib daily game-boot

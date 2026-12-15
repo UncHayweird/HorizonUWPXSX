@@ -193,7 +193,7 @@ or paste client secrets. No model names in code, docs or commits.
 | 2: CoreWindow host | Done (build 4 passed on the console). |
 | 3: Playable | **Done** (build 7: worlds play at a steady 60 fps, VSync on). |
 | 4: Sound | **Done** (the user heard it on build 7). |
-| 5: Online sign-in (optional) | Waiting on Mojang: the user has applied for approval of their Azure app. Start when they say it's approved. |
+| 5: Online sign-in (optional) | Approved by Mojang (the user, 2026-12-15). The port's own Azure app's client ID is `0f97f63e-7782-4a3c-9eff-f1faa62803af` (a public client ID, not a secret). Start after the all-mods build passes on the console, as the user asked. |
 
 ## Mods on the console (the user asked, 2026-12-12; not started, a new phase)
 

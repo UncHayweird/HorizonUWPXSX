@@ -207,6 +207,7 @@ fn the_jars_switched_on_and_built_in_mods_need_are_listed_once_until_saved() {
     assert_eq!(needed.len(), 1, "{needed:?}");
     assert_eq!(needed[0].sha512, ABC);
     assert_eq!(needed[0].owners.len(), 2);
+    assert!(needed[0].required, "a built-in mod needs it");
     fs::create_dir_all(&store).unwrap();
     fs::write(store.join(format!("{ABC}.jar")), b"abc").unwrap();
     assert!(needed_jars(&checks, &store).is_empty());
@@ -227,33 +228,49 @@ fn modrinth_answers_give_the_file_with_the_asked_hash() {
     assert_eq!(urls.len(), 1);
 }
 
-#[test]
-fn listed_jars_skip_modrinth_and_unknown_ones_name_their_mod() {
-    let lod = jars::LISTED[0].sha512;
-    let need = |sha512: &str, owner: &str| jars::Needed {
+fn need(sha512: &str, owner: &str, required: bool) -> jars::Needed {
+    jars::Needed {
         id: "x".into(),
         version: "1".into(),
         sha512: sha512.into(),
         owners: vec![owner.into()],
-    };
+        required,
+    }
+}
+
+#[test]
+fn listed_jars_skip_modrinth_and_the_others_without_a_source_are_listed() {
+    let lod = jars::LISTED[0].sha512;
     let asked = std::cell::Cell::new(0);
-    let found = jars::sources(&[need(lod, "Teacher")], |_, _| {
+    let (found, missed) = jars::sources(&[need(lod, "Teacher", true)], |_, _| {
         asked.set(asked.get() + 1);
         Err("offline".into())
-    })
-    .unwrap();
+    });
     assert_eq!(asked.get(), 0);
+    assert!(missed.is_empty());
     assert_eq!(found[0].1, jars::LISTED[0].url);
     let answer = format!(r#"{{"{ABC}": {{"files": [{{"hashes": {{"sha512": "{ABC}"}}, "url": "https://cdn.example/a.jar"}}]}}}}"#);
-    let found = jars::sources(&[need(lod, "Teacher"), need(ABC, "Voices")], |url, body| {
-        assert_eq!(url, jars::MODRINTH);
-        assert!(body.contains(ABC) && !body.contains(lod));
-        Ok(answer.clone())
-    })
-    .unwrap();
+    let lonely = "cd".repeat(64);
+    let (found, missed) = jars::sources(
+        &[need(lod, "Teacher", true), need(ABC, "Voices", false), need(&lonely, "Lonely", false)],
+        |url, body| {
+            assert_eq!(url, jars::MODRINTH);
+            assert!(body.contains(ABC) && !body.contains(lod));
+            Ok(answer.clone())
+        },
+    );
+    assert_eq!(found.len(), 2);
     assert_eq!(found[1].1, "https://cdn.example/a.jar");
-    let missing = jars::sources(&[need(&"cd".repeat(64), "Lonely")], |_, _| Ok("{}".into()));
-    assert!(missing.unwrap_err().contains("Lonely needs the original x 1 jar"));
+    assert_eq!(missed.len(), 1);
+    assert!(missed[0].to_string().contains("x 1 jar Lonely needs: it isn't on Modrinth"));
+    // Modrinth unreachable: the listed jar still has its source.
+    let (found, missed) =
+        jars::sources(&[need(lod, "Teacher", true), need(ABC, "Voices", false)], |_, _| {
+            Err("No connection: offline".into())
+        });
+    assert_eq!(found.len(), 1);
+    assert_eq!(missed[0].needed.owners, ["Voices"]);
+    assert!(missed[0].why.contains("Modrinth couldn't be asked: No connection"));
 }
 
 #[test]
@@ -271,18 +288,53 @@ fn a_jar_is_kept_only_when_its_hash_matches() {
 }
 
 #[test]
-fn fetching_saves_each_jar_and_stops_at_a_failure() {
+fn only_a_built_in_mods_jar_must_be_had() {
     let store = tempfile::tempdir().unwrap();
     let progress = jars::Progress::default();
-    let need = jars::Needed { id: "pack_de".into(), version: "1.0".into(), sha512: ABC.into(), owners: vec!["Voices".into()] };
-    jars::fetch(&[(need.clone(), "https://cdn.example/a.jar".into())], store.path(), &progress, |_| {
-        Ok((std::io::Cursor::new(b"abc".to_vec()), Some(3)))
-    })
+    let lonely = "cd".repeat(64);
+    let no_modrinth = |_: &str, _: &str| Ok::<_, String>("{}".to_owned());
+    let opened = std::cell::RefCell::new(Vec::new());
+    let open = |url: &str| {
+        opened.borrow_mut().push(url.to_owned());
+        match url {
+            "https://cdn.example/a.jar" => Ok((std::io::Cursor::new(b"abc".to_vec()), Some(3))),
+            _ => Err("No connection: offline".to_owned()),
+        }
+    };
+    // A switched-on mod's jar with no source doesn't stop the built-in one's download.
+    let answer = format!(r#"{{"{ABC}": {{"files": [{{"hashes": {{"sha512": "{ABC}"}}, "url": "https://cdn.example/a.jar"}}]}}}}"#);
+    let missed = jars::get(
+        &[need(&lonely, "Lonely", false), need(ABC, "Teacher", true)],
+        store.path(),
+        &progress,
+        |_, _| Ok(answer.clone()),
+        open,
+    )
     .unwrap();
+    assert_eq!(missed.len(), 1);
+    assert_eq!(missed[0].needed.owners, ["Lonely"]);
     assert!(store.path().join(format!("{ABC}.jar")).is_file());
-    assert_eq!(progress.line(), "Getting the file Voices needs: 0 of 0 MB");
-    let failed = jars::fetch(&[(need, "https://cdn.example/a.jar".into())], store.path(), &progress, |_| {
-        Err::<(std::io::Cursor<Vec<u8>>, Option<u64>), String>("No connection: offline".into())
-    });
-    assert!(failed.unwrap_err().contains("Voices needs: No connection"));
+    assert_eq!(progress.line(), "Getting the file Teacher needs: 0 of 0 MB");
+    // A built-in mod's jar with no source stops it before anything is downloaded.
+    opened.borrow_mut().clear();
+    let failed = jars::get(
+        &[need(ABC, "Voices", false), need(&lonely, "Teacher", true)],
+        store.path(),
+        &progress,
+        no_modrinth,
+        open,
+    );
+    assert_eq!(failed.unwrap_err().needed.owners, ["Teacher"]);
+    assert!(opened.borrow().is_empty());
+    // A built-in mod's download that fails stops it; another mod's is listed and it goes on.
+    let sources = [
+        (need(&lonely, "Voices", false), "https://cdn.example/gone.jar".to_owned()),
+        (need(ABC, "Pack", false), "https://cdn.example/a.jar".to_owned()),
+    ];
+    let missed = jars::fetch(&sources, store.path(), &progress, open).unwrap();
+    assert_eq!(missed.len(), 1);
+    assert!(missed[0].to_string().contains("Voices needs: No connection"));
+    let required = [(need(&lonely, "Teacher", true), "https://cdn.example/gone.jar".to_owned())];
+    let failed = jars::fetch(&required, store.path(), &progress, open).unwrap_err();
+    assert_eq!(failed.needed.owners, ["Teacher"]);
 }

@@ -4,7 +4,9 @@
 //! and refuses a content mod without one. A PC launcher downloads them from Modrinth by their
 //! hash. The console does the same at PLAY, before the game starts, with [`LISTED`] for jars
 //! Modrinth doesn't have: Sunset's list of their publishers' own downloads. Every file is checked
-//! against the hash its mod pins before it is kept, so only that exact file is ever used.
+//! against the hash its mod pins before it is kept, so only that exact file is ever used. Only a
+//! built-in mod's jar must be had for the game to start; a switched-on mod's that can't be had is
+//! left to the game, which refuses that mod and starts without it.
 use horizon_mod_package::manifest::Manifest;
 use sha2::{Digest, Sha512};
 use std::collections::BTreeMap;
@@ -47,34 +49,64 @@ pub struct Needed {
     pub sha512: String,
     /// The names of the mods that need it.
     pub owners: Vec<String>,
+    /// Whether a built-in mod needs it: the game won't start without it.
+    pub required: bool,
 }
 
 impl Needed {
-    fn owners(&self) -> String {
+    /// The names of the mods that need it, for a line.
+    pub fn owners(&self) -> String {
         self.owners.join(", ")
     }
 }
 
-/// The jars `mods` (each a mod's name and manifest) need that `store` doesn't hold, each once.
+/// A jar that couldn't be had.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Missed {
+    pub needed: Needed,
+    pub why: String,
+}
+
+impl std::fmt::Display for Missed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let n = &self.needed;
+        write!(
+            f,
+            "Couldn't get the original {} {} jar {} needs: {}",
+            n.id,
+            n.version,
+            n.owners(),
+            self.why
+        )
+    }
+}
+
+/// The jars `mods` need that `store` doesn't hold, each once. Each mod comes with its name and
+/// manifest, and whether it is built in (its jars are then [`Needed::required`]).
 pub fn missing<'a>(
     store: &Path,
-    mods: impl IntoIterator<Item = (&'a str, &'a Manifest)>,
+    mods: impl IntoIterator<Item = (&'a str, &'a Manifest, bool)>,
 ) -> Vec<Needed> {
     let mut out: Vec<Needed> = Vec::new();
-    for (name, manifest) in mods {
+    for (name, manifest, built_in) in mods {
         for jar in manifest
             .jar
             .iter()
             .filter(|jar| !jar.cache_path(store).is_file())
         {
             match out.iter_mut().find(|n| n.sha512 == jar.sha512()) {
-                Some(n) if !n.owners.iter().any(|o| o == name) => n.owners.push(name.to_owned()),
-                Some(_) => {}
+                Some(n) => {
+                    n.required |= built_in;
+                    if !n.owners.iter().any(|o| o == name) {
+                        n.owners.push(name.to_owned());
+                    }
+                }
                 None => out.push(Needed {
                     id: jar.id().to_owned(),
                     version: jar.version().to_owned(),
                     sha512: jar.sha512().to_owned(),
                     owners: vec![name.to_owned()],
+                    required: built_in,
                 }),
             }
         }
@@ -123,41 +155,46 @@ pub fn modrinth_urls(answer: &str) -> Result<BTreeMap<String, String>, String> {
 }
 
 /// Where each jar comes from: Sunset's list, else Modrinth (`post` sends a JSON body to an https
-/// address and returns the answer; it is asked only for jars the list lacks). The first jar with
-/// neither is the error.
+/// address and returns the answer; it is asked only for jars the list lacks). Jars with neither,
+/// or that Modrinth couldn't be asked about, are the second list.
 pub fn sources(
     needed: &[Needed],
     post: impl Fn(&str, &str) -> Result<String, String>,
-) -> Result<Vec<(Needed, String)>, String> {
+) -> (Vec<(Needed, String)>, Vec<Missed>) {
     let unlisted: Vec<&str> = needed
         .iter()
         .filter(|n| listed(&n.sha512).is_none())
         .map(|n| n.sha512.as_str())
         .collect();
     let found = if unlisted.is_empty() {
-        BTreeMap::new()
+        Ok(BTreeMap::new())
     } else {
         post(MODRINTH, &modrinth_query(&unlisted))
             .and_then(|answer| modrinth_urls(&answer))
-            .map_err(|why| format!("Couldn't ask Modrinth for the files mods need: {why}"))?
+            .map_err(|why| format!("Modrinth couldn't be asked: {why}"))
     };
-    needed
-        .iter()
-        .map(|n| {
-            let url = listed(&n.sha512)
-                .map(|l| l.url.to_owned())
-                .or_else(|| found.get(&n.sha512.to_ascii_lowercase()).cloned());
-            url.map(|url| (n.clone(), url)).ok_or_else(|| {
-                format!(
-                    "{} needs the original {} {} jar, which isn't on Modrinth or in Sunset's \
-                     list of downloads",
-                    n.owners(),
-                    n.id,
-                    n.version
-                )
-            })
-        })
-        .collect()
+    let (mut get, mut missed) = (Vec::new(), Vec::new());
+    for n in needed {
+        let url = match listed(&n.sha512) {
+            Some(l) => Ok(l.url.to_owned()),
+            None => found.as_ref().map_err(Clone::clone).and_then(|found| {
+                found
+                    .get(&n.sha512.to_ascii_lowercase())
+                    .cloned()
+                    .ok_or_else(|| {
+                        "it isn't on Modrinth or in Sunset's list of downloads".to_owned()
+                    })
+            }),
+        };
+        match url {
+            Ok(url) => get.push((n.clone(), url)),
+            Err(why) => missed.push(Missed {
+                needed: n.clone(),
+                why,
+            }),
+        }
+    }
+    (get, missed)
 }
 
 /// How far a download is, for the launcher to show while it runs.
@@ -185,6 +222,7 @@ impl Progress {
             self.total.load(Ordering::Relaxed),
         );
         match total {
+            _ if name.is_empty() => "Finding the files mods need…".to_owned(),
             0 => format!("Getting the file {name} needs: {} MB", mb(done)),
             _ => format!(
                 "Getting the file {name} needs: {} of {} MB",
@@ -252,36 +290,68 @@ pub fn save_checked(
 }
 
 /// Downloads each jar of `sources` into `store`. `open` starts reading an https address and gives
-/// its length when the host says it. Stops at the first jar that fails, naming its mods.
+/// its length when the host says it. A [`Needed::required`] jar that fails stops it (the error);
+/// the others that fail are listed and it goes on.
 pub fn fetch<R: Read>(
     sources: &[(Needed, String)],
     store: &Path,
     progress: &Progress,
     open: impl Fn(&str) -> Result<(R, Option<u64>), String>,
-) -> Result<(), String> {
+) -> Result<Vec<Missed>, Missed> {
+    let mut missed = Vec::new();
     for (n, url) in sources {
         *progress.current.lock().unwrap_or_else(|e| e.into_inner()) = n.owners();
         progress.done.store(0, Ordering::Relaxed);
         progress.total.store(0, Ordering::Relaxed);
-        let failed = |why: String| {
-            format!(
-                "Couldn't get the original {} {} jar {} needs: {why}",
-                n.id,
-                n.version,
-                n.owners()
-            )
-        };
-        let (body, size) = open(url).map_err(failed)?;
-        progress.total.store(size.unwrap_or(0), Ordering::Relaxed);
-        save_checked(body, &n.sha512, store, progress).map_err(failed)?;
+        let got = open(url).and_then(|(body, size)| {
+            progress.total.store(size.unwrap_or(0), Ordering::Relaxed);
+            save_checked(body, &n.sha512, store, progress)
+        });
+        if let Err(why) = got {
+            let m = Missed {
+                needed: n.clone(),
+                why,
+            };
+            if n.required {
+                return Err(m);
+            }
+            missed.push(m);
+        }
     }
-    Ok(())
+    Ok(missed)
 }
 
-/// What PLAY does before the game starts: finds and downloads each of `needed` into `store`,
-/// over the network ([`crate::registry`]'s https client). Returns how many it saved.
-pub fn get_all(needed: &[Needed], store: &Path, progress: &Progress) -> Result<usize, String> {
-    let sources = sources(needed, crate::registry::post_json)?;
-    fetch(&sources, store, progress, crate::registry::open)?;
-    Ok(sources.len())
+/// Finds and downloads each of `needed` into `store` ([`sources`], then [`fetch`], built-in mods'
+/// jars first). The error is a built-in mod's jar that couldn't be had, before any other is
+/// downloaded when it has no source; the list is the other mods' jars that couldn't be.
+pub fn get<R: Read>(
+    needed: &[Needed],
+    store: &Path,
+    progress: &Progress,
+    post: impl Fn(&str, &str) -> Result<String, String>,
+    open: impl Fn(&str) -> Result<(R, Option<u64>), String>,
+) -> Result<Vec<Missed>, Missed> {
+    let (mut found, mut missed) = sources(needed, post);
+    if let Some(i) = missed.iter().position(|m| m.needed.required) {
+        return Err(missed.swap_remove(i));
+    }
+    found.sort_by_key(|(n, _)| !n.required);
+    missed.extend(fetch(&found, store, progress, open)?);
+    Ok(missed)
+}
+
+/// What PLAY does before the game starts: [`get`] over the network ([`crate::registry`]'s https
+/// client).
+pub fn get_all(
+    needed: &[Needed],
+    store: &Path,
+    progress: &Progress,
+) -> Result<Vec<Missed>, Missed> {
+    get(
+        needed,
+        store,
+        progress,
+        crate::registry::post_json,
+        crate::registry::open,
+    )
 }

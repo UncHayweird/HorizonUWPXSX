@@ -739,6 +739,24 @@ pub(super) fn content_overlay(
     sources: &ModsState,
     jar_store: &std::path::Path,
 ) -> horizon_client::Result<ContentOverlay> {
+    // Sunset (Xbox port): the console's launcher page layers no built-in mod's original jar and
+    // never needs one, since its PLAY downloads them before the game starts; the game still
+    // refuses to start without them.
+    overlay_for_run(
+        root,
+        sources,
+        jar_store,
+        horizon_client::title::sunset_launcher_run(),
+    )
+}
+
+/// [`content_overlay`] for Sunset's launcher run (`launcher_run`) or any other.
+fn overlay_for_run(
+    root: &std::path::Path,
+    sources: &ModsState,
+    jar_store: &std::path::Path,
+    launcher_run: bool,
+) -> horizon_client::Result<ContentOverlay> {
     use horizon_client::mod_content::{self, ContentMod};
     let here = std::env::current_dir().unwrap_or_default();
     let original_base = root.to_owned();
@@ -749,6 +767,7 @@ pub(super) fn content_overlay(
             .native
             .packages()
             .iter()
+            .filter(|_| !launcher_run)
             .map(|p| &p.manifest)
             .chain(sources.selected.iter().map(|p| &p.package.manifest))
             .map(|m| (m.id.as_str(), m.jar.as_slice())),
@@ -856,6 +875,7 @@ pub(super) fn content_overlay(
             content,
             jars: (m.jar.iter())
                 .filter(|jar| jar.needed_on(sources.jar_side))
+                .filter(|_| source.content_only || !launcher_run)
                 .cloned()
                 .collect(),
         };
@@ -3212,6 +3232,77 @@ mod tests {
             assert!(problem.contains(&jar.cache_path(&store).display().to_string()));
         }
         assert!(rows[2].problem.is_none());
+    }
+
+    /// Sunset (Xbox port): the console's launcher run starts without a built-in mod's original
+    /// jar and layers none (its PLAY downloads them); content mods missing one are still refused.
+    #[test]
+    #[ignore = "daily"]
+    fn sunsets_launcher_run_starts_without_the_built_in_mods_jars() {
+        const MODE: &str = "HORIZON_SUNSET_LAUNCHER_JAR_TEST";
+        if std::env::var_os(MODE).is_none() {
+            run_in_child(
+                "game::mods::tests::sunsets_launcher_run_starts_without_the_built_in_mods_jars",
+                MODE,
+            );
+            return;
+        }
+        let f = Fixture::new("sunset-launcher-jars");
+        let sha512 = "9".repeat(128);
+        for id in ["machine_sample", "alpha"] {
+            let mut text = format!(
+                "id='{id}'\nname='{id}'\nversion='0.3.0'\napi='0.2'\nside='both'\ncapabilities=['registries']\n"
+            );
+            let native = id == "machine_sample";
+            if native {
+                text.push_str(&format!(
+                    "[native]\ngame='26.3'\nhorizon='{}'\nmixins='{}'\n",
+                    "a".repeat(40),
+                    "b".repeat(40)
+                ));
+            }
+            text.push_str(&format!(
+                "[[jar]]\nid='original'\nversion='1'\nsha512='{sha512}'\n"
+            ));
+            let code: &[(&str, &[u8])] = if native {
+                &[
+                    ("Cargo.toml", b"[package]\nname='example'\nversion='1'\n"),
+                    ("src/lib.rs", b"pub fn hooks() {}"),
+                ]
+            } else {
+                &[]
+            };
+            std::fs::write(
+                f.0.join(format!("{id}.hmod")),
+                horizon_mod_package::Package::write_files(&text, code).unwrap(),
+            )
+            .unwrap();
+        }
+        let path = f.0.join("alpha.hmod");
+        let sources = ModsState {
+            native: Arc::new(f.runtime()),
+            selected: [horizon_mod_package::selection::SelectedPackage {
+                package: horizon_mod_package::Package::read(&path).unwrap().into(),
+                path,
+            }]
+            .into_iter()
+            .collect(),
+            ..Default::default()
+        };
+        let base = f.0.join("vanilla");
+        let store = f.0.join("jars");
+        std::fs::create_dir_all(&base).unwrap();
+        std::fs::write(base.join("horizon-resources.json"), "{}").unwrap();
+
+        assert!(overlay_for_run(&base, &sources, &store, false).is_err());
+        let overlay = overlay_for_run(&base, &sources, &store, true).unwrap();
+        let loaded: Vec<_> = (overlay.mods.iter())
+            .map(|m| (m.id.as_str(), m.jars.len()))
+            .collect();
+        assert_eq!(loaded, [("machine_sample", 0)]);
+        let refused = sources.refused.lock().unwrap();
+        assert_eq!(refused.len(), 1);
+        assert_eq!(refused[0].owners, ["alpha"]);
     }
 
     #[test]

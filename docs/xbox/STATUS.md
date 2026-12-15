@@ -11,7 +11,7 @@ Last updated: 2026-12-14 (build 24's suspend test: the console ends a suspended 
 | 2: CoreWindow host inside Horizon | **Done.** Build 4 on the Series X: window, DirectX 12 (HDR10, 1920x1080), text, keyboard (Esc) and controller (gilrs sees "Xbox One Game Controller"; A closes the screen) all work. The mouse sends nothing at all, and a UWP app cannot turn it on (see "Phase 3 console test 4"). |
 | 3: Playable on Xbox | **Done.** Build 7 on the Series X: no crash, worlds created and played (an Amplified world too) at a steady 60 fps with VSync, controller play, clean exit (see "Phase 3 console test 3"). Builds 5 and 6 found and fixed the text boxes and the audio-thread crash. |
 | 4: Sound | **Done.** Build 7: the user heard music and sounds (WASAPI through the patched cpal). |
-| 5: Online sign-in (optional) | Waiting on Mojang: the user has applied for approval of their Azure app. |
+| 5: Online sign-in (optional) | Approved by Mojang (the user, 2026-12-15). The port's own Azure app's client ID is `0f97f63e-7782-4a3c-9eff-f1faa62803af` (a public client ID, not a secret). Start after the all-mods build passes on the console, as the user asked. |
 
 ## Goal (from the user, 2026-12-12)
 
@@ -28,7 +28,7 @@ is no JVM. Horizon has its own mods, native and wasm. The game data is also prep
 
 The user wants sign-in, and wants the game files downloaded from Mojang, as Bandit does. Ground
 rule 3 is met by design: the port uses its own Azure app, never Horizon's client ID. Steps are in
-[AZURE-SETUP.md](AZURE-SETUP.md); nothing is registered yet. Ground rule 2 is amended:
+[AZURE-SETUP.md](AZURE-SETUP.md); the app is registered and Mojang approved it (client ID in the table above). Ground rule 2 is amended:
 
 - Game files may be downloaded **only** from Mojang's own servers.
 - Only after sign-in has confirmed that the account owns Java Edition.

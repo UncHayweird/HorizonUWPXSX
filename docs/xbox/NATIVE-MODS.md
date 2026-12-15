@@ -86,7 +86,12 @@ game's jar folder before the game starts (once; it stays there), from Modrinth b
 Horizon's PC launcher does, or, for jars Modrinth doesn't have, from Sunset's list of their
 publishers' own downloads (`xbox/sunset-launcher/src/jars.rs`; Learn or Die's is its official
 GitHub release). Each file is checked against the hash its mod pins before it is kept. The Home
-card shows the download; if it fails, it says why and PLAY tries again. A build leaves out a mod
+card shows the download, and the instances and their mods can't be changed until it ends. Only a
+built-in mod's jar must be had: if it can't be, the card says which mod's and PLAY tries again. A
+switched-on mod's that can't be had doesn't stop PLAY; the game leaves that mod out, as on a PC,
+and the launcher's log says why. The launcher itself starts
+without them (it layers no built-in mod's jar), so a console that has never downloaded one still
+reaches PLAY; the game, as on a PC, won't start without them. A build leaves out a mod
 whose jar is neither on Modrinth nor in the list, since the game couldn't start, and the run's
 page says which jar; its log names where each jar comes from (`jars: ...`). Nothing of a jar is
 in this repository or the app.

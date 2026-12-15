@@ -34,6 +34,13 @@ pub mod preset_editors;
 mod splash;
 // Sunset's launcher page (unofficial Xbox port).
 mod sunset_launcher;
+
+/// Sunset (unofficial Xbox port): whether this run is the console's launcher page rather than a
+/// game. Its PLAY downloads the original jars the built-in mods need, so the content overlay
+/// starts the launcher without them (`game::modding::mods::content_overlay`).
+pub fn sunset_launcher_run() -> bool {
+    sunset_launcher::enabled()
+}
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
