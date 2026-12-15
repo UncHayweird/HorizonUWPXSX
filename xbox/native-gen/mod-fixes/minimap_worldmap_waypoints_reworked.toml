@@ -1,0 +1,34 @@
+# Minimap, Worldmap and Waypoints Reworked (GPL-3.0) reads the far terrain's ready tiles
+# (`Lod.ready`) for its map. Horizon has since stored each tile's 256 columns as one compact
+# `TileColumns` instead of a `Vec<Column>`. The mod only ever reads each column's surface, which
+# `TileColumns::surface(i)` gives the same (None past the end, as `Vec::get`), so it reads
+# that: the same surfaces, the same shared tile (`Arc`), no copy.
+version = "0.7.9"
+why = "the far terrain's tiles are TileColumns now (were Vec<Column>)"
+
+[[edit]]
+file = "src/lod_adapter.rs"
+old = "Arc<Vec<horizon_client::lod::Column>>,"
+new = "Arc<horizon_client::lod::TileColumns>,"
+
+[[edit]]
+file = "src/lod_adapter.rs"
+old = "columns.len() == 256 && columns.iter().any(|column| column.surface.is_some())"
+new = "columns.len() == 256 && (0..columns.len()).any(|i| columns.surface(i).is_some())"
+
+[[edit]]
+file = "src/client.rs"
+old = "(Weak<Vec<horizon_client::lod::Column>>, Instant)"
+new = "(Weak<horizon_client::lod::TileColumns>, Instant)"
+
+[[edit]]
+file = "src/client.rs"
+old = "columns.get(cell)?.surface.map(|surface| surface.biome)"
+new = "columns.surface(cell).map(|surface| surface.biome)"
+
+[[edit]]
+file = "src/client.rs"
+old = """for (i, column) in columns.iter().enumerate() {
+                                let Some(surface) = column.surface else {"""
+new = """for i in 0..columns.len() {
+                                let Some(surface) = columns.surface(i) else {"""

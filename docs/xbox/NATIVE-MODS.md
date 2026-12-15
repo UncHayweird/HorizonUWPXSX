@@ -56,6 +56,11 @@ own Horizon instead and leaves out the ones that don't fit:
 A mod that fits can still act differently than on the PC, since the game around its edits is
 newer. If one misbehaves, build again without it.
 
+Horizon gives all mods together one picture slot for their own images (`horizon/modimage`,
+1024 by 1024): the last mod to draw into it replaces the others' pictures, on a PC too. Eternity
+World Map, Universal Viewer and the two map mods all use it, so the build's summary says when
+more than one of them is in: use one of them at a time.
+
 Some mods only miss by a line or two: a game function gained an argument, a field changed type,
 a function's body moved to a helper. For those, Sunset carries a fix in
 `xbox/native-gen/mod-fixes/<id>.toml`: exact text edits of the mod's source or manifest, for one
@@ -111,10 +116,13 @@ is now private or takes other arguments), 2 need one of those, and 1 has no 26.3
   `pub` (also when Horizon imports its type under another name, as `title.rs` does `FlatEditor`,
   and a private type the mod only reaches through a public field, as `SuggestionList`); a
   library a mod's code uses in a game crate that Horizon moved to another crate is added to it
-  as that other crate names it; and a function a mod calls or edits that Horizon now builds
-  only for its tests (`Game::hud`) has its `#[cfg(test)]` taken off, with
-  the test-only functions it calls in turn (never one with a twin for the game's own build).
-  If such a function then doesn't compile, the mods that needed it are left out.
+  as that other crate names it; and a function a mod's code calls that Horizon now builds
+  only for its tests (`Game::hud`) has its `#[cfg(test)]` taken off, with the test-only
+  functions it calls in turn (never one with a twin for the game's own build). If such a
+  function then doesn't compile, the mods that needed it are left out. A mod whose edit
+  targets a test-only function is left out instead: nothing in the game calls it, so the edit
+  would never run (a mod fix can point the edit at the function the game runs, as Eternity's
+  does).
 - With mods named, the build drops `--locked`: their crates aren't in Horizon's lock file.
 - `horizon/target/native-edited.txt` lists the files the run changed, so the next run's cache
   rebuilds them even when it doesn't change them (`xbox/tools/ci_mtimes.py`).

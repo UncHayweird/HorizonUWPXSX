@@ -1414,3 +1414,12 @@ pub fn code_from(text: &str, line: usize, dir: &Path) -> bool {
         code.len() >= 8 && sources.iter().any(|s| s.contains(code))
     })
 }
+
+/// Whether a mod's source `text` draws into Horizon's one shared mod image (the HUD atlas slot
+/// `horizon/modimage`): by uploading to it or by drawing or patching its sprite.
+pub fn uses_mod_image(text: &str) -> bool {
+    text.contains("MOD_IMAGE_SPRITE")
+        || text.contains("\"horizon/modimage\"")
+        || text.contains(".mod_image(")
+        || text.contains("native_mod_image(")
+}

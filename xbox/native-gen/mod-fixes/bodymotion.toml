@@ -1,10 +1,11 @@
-# Body Motion (romaeboj; MIT-style licence) builds an item stack for its settings tab's icon.
-# Horizon's ItemStack has since gained `stack_id` (where a stack came from); a stack made for
-# drawing has none, as Horizon's own UI stacks (StackId::NONE).
+# Body Motion (romaeboj; MIT-style licence) builds an item stack for its settings tab's icon
+# with a struct literal. Horizon's ItemStack has since gained `stack_id` (where a stack came
+# from); ItemStack::new, which Horizon had then too, makes the same stack (count 1, no damage,
+# no extra data) with a stack id of none, as Horizon's own UI stacks.
 version = "0.3.3"
 why = "ItemStack gained stack_id"
 
 [[edit]]
 file = "src/gui.rs"
 old = "ItemStack { item: item.into(), count: 1, damage: 0, extra: None }"
-new = "ItemStack { item: item.into(), count: 1, damage: 0, extra: None, stack_id: horizon_core::provenance::StackId::NONE }"
+new = "ItemStack::new(item, 1)"

@@ -127,31 +127,17 @@ fn main() {
         if !ready.is_empty() {
             apply_ungate(&ungate, &mut originals);
         }
-        let mut wanted = Vec::new();
         let (edits, copied, retry) = edit_game(
             &root,
             &mut stage,
             &mut ready,
             &mut left_out,
             &ungate,
-            &mut wanted,
             &mut held,
         );
         originals.extend(edits);
         replaced = copied;
         if retry {
-            if !wanted.is_empty() {
-                for (item, id) in wanted {
-                    if !ungate.contains(&item) {
-                        ungate.push(item);
-                    }
-                    if !ungated_by.contains(&id) {
-                        ungated_by.push(id);
-                    }
-                }
-                // The tool's copy of Horizon has to have them too.
-                stage = None;
-            }
             restore(originals);
             continue;
         }
@@ -360,7 +346,18 @@ fn main() {
         let _ = fs::write(marker, list);
     }
 
-    let summary = summary(&built, &left_out);
+    // Horizon has one mod image slot for all mods together; a second mod's picture replaces
+    // the first's. Said in the summary when more than one built-in mod draws into it.
+    let sharing: Vec<String> = built
+        .iter()
+        .filter(|b| {
+            rust_files_in(&root.join("xbox/native-mods/mods").join(&b.id))
+                .iter()
+                .any(|p| fs::read_to_string(p).is_ok_and(|t| mixins::uses_mod_image(&t)))
+        })
+        .map(|b| b.id.clone())
+        .collect();
+    let summary = summary(&built, &left_out, &sharing);
     print!("{summary}");
     append_env("GITHUB_STEP_SUMMARY", &summary);
     append_env("GITHUB_OUTPUT", &format!("count={}\n", built.len()));
@@ -925,7 +922,6 @@ fn edit_game(
     ready: &mut Vec<Fetched>,
     left_out: &mut Vec<(String, String)>,
     ungate: &[Ungate],
-    wanted: &mut Vec<(Ungate, String)>,
     held: &mut Vec<(Fetched, String)>,
 ) -> (Originals, copies::Replaced, bool) {
     let mut originals = Originals::new();
@@ -974,21 +970,22 @@ fn edit_game(
                     }
                 },
                 Err(error) => match mixins::failed_mod(&tool_said(&error)) {
-                    // A target Horizon builds only for its tests: built in, then tried again.
+                    // A target Horizon now builds only for its tests: nothing in the game calls
+                    // it, so the edit would never run (a mod fix can point it at what the game
+                    // calls instead, `mod-fixes/`).
                     Some(id)
                         if code.iter().any(|f| f.built.id == id)
                             && !test_only_target(root, &error, ungate, &originals).is_empty() =>
                     {
-                        for item in test_only_target(root, &error, ungate, &originals) {
-                            let shown = item.0.strip_prefix(root).unwrap_or(&item.0).display();
-                            println!(
-                                "game edits: `{}` ({shown}) is built only for Horizon's tests; \
-                                 {id}'s edit targets it: built in",
-                                item.1
-                            );
-                            wanted.push((item, id.clone()));
-                        }
-                        return (originals, Default::default(), true);
+                        let items = test_only_target(root, &error, ungate, &originals);
+                        failed = Some((
+                            id,
+                            format!(
+                                "its edit targets `{}`, which Horizon now builds only for its \
+                                 tests: the game never runs it",
+                                items[0].1
+                            ),
+                        ));
                     }
                     Some(id) if code.iter().any(|f| f.built.id == id) => {
                         failed = Some((id, mixins::reason(&error)));
@@ -1502,7 +1499,7 @@ fn place(f: &Fetched, mods_dir: &Path) -> Result<String, String> {
     Ok(name)
 }
 
-fn summary(built: &[Built], left_out: &[(String, String)]) -> String {
+fn summary(built: &[Built], left_out: &[(String, String)], sharing: &[String]) -> String {
     let mut out = String::from("## Native mods\n\n");
     if built.is_empty() && left_out.is_empty() {
         return out + "None named: this build compiles no native mods.\n";
@@ -1512,6 +1509,14 @@ fn summary(built: &[Built], left_out: &[(String, String)]) -> String {
     }
     for (id, why) in left_out {
         out += &format!("- left out: **{id}**: {why}\n");
+    }
+    if sharing.len() > 1 {
+        out += &format!(
+            "\nNote: {} all draw their pictures in Horizon's one mod image \
+             (`horizon/modimage`), which every mod shares: the last to draw replaces the others' \
+             (as on a PC). Use one of them at a time.\n",
+            sharing.join(", ")
+        );
     }
     out
 }

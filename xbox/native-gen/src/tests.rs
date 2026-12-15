@@ -729,3 +729,14 @@ fn a_mod_fix_applies_whole_to_its_own_version_only() {
         "f(a, c, b);\ng(a, c);\n"
     );
 }
+
+#[test]
+fn a_mod_drawing_in_the_shared_mod_image_is_noticed() {
+    use crate::mixins::uses_mod_image;
+    assert!(uses_mod_image(
+        "draw.sprite(horizon_client::hud::MOD_IMAGE_SPRITE, src, dst);"
+    ));
+    assert!(uses_mod_image("const SLOT: &str = \"horizon/modimage\";"));
+    assert!(uses_mod_image("host.mod_image(1024, 1024, &atlas)"));
+    assert!(!uses_mod_image("fn image(&self) -> Image { todo!() }"));
+}
