@@ -144,7 +144,7 @@ fn tokens(item: &dyn ToTokens) -> String {
 /// mod's library (in `libs`) written from outside: from the copied crate, and from
 /// [`MODS_PATH`]. Macro bodies too.
 /// Keywords that may stand before a path that starts with `::`.
-const KEYWORDS: [&str; 28] = [
+pub const KEYWORDS: [&str; 28] = [
     "as", "async", "await", "box", "break", "const", "continue", "dyn", "else", "for", "if",
     "impl", "in", "let", "loop", "match", "move", "mut", "pub", "ref", "return", "static", "type",
     "unsafe", "use", "where", "while", "yield",

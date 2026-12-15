@@ -583,12 +583,21 @@ pub fn mentions(text: &str, lib: &str) -> bool {
     text.match_indices(&needle).any(|(at, _)| {
         let before = &text[..at];
         match before.strip_suffix("::") {
-            // `::lib::…` from the crate root, not `a::lib::…`.
-            Some(rest) => !rest
-                .trim_end()
-                .chars()
-                .next_back()
-                .is_some_and(|c| ident(c) || c == '>'),
+            // `::lib::…` from the crate root, not `a::lib::…` (a keyword before it, as in
+            // `match ::lib::f()`, is not a path's).
+            Some(rest) => {
+                let rest = rest.trim_end();
+                let word: String = rest
+                    .chars()
+                    .rev()
+                    .take_while(|&c| ident(c))
+                    .collect::<Vec<_>>()
+                    .into_iter()
+                    .rev()
+                    .collect();
+                (!word.is_empty() && crate::copies::KEYWORDS.contains(&word.as_str()))
+                    || !rest.chars().next_back().is_some_and(|c| ident(c) || c == '>')
+            }
             None => !before
                 .chars()
                 .next_back()

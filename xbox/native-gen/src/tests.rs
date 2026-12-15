@@ -356,6 +356,13 @@ fn a_crate_uses_only_the_mods_its_code_names() {
     assert!(!mixins::mentions("fn gamma() {}", "gamma"));
     assert!(mixins::mentions("let x = ::gamma::run();", "gamma"));
     assert!(!mixins::mentions("<T as X>::gamma::run();", "gamma"));
+    // After a keyword, as spider_man's edit to the camera writes it.
+    assert!(mixins::mentions(
+        "match ::gamma::view::get(yaw, pitch) { _ => {} }",
+        "gamma"
+    ));
+    assert!(mixins::mentions("return ::gamma::run();", "gamma"));
+    assert!(!mixins::mentions("let a = matched::gamma::run();", "gamma"));
 }
 
 #[test]
