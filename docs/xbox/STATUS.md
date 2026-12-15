@@ -123,7 +123,7 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
-## Build 42: the controller reaches the mods in Options > Mods (2026-12-15, CI passed; console test next)
+## Build 42: the controller reaches the mods in Options > Mods (2026-12-15, passed on the console)
 
 Build 41 passed on the console (Freecam+ toggled with U, the world saved), but in Options > Mods the
 D-pad went from the search box straight to Open Mods Folder: the mod rows weren't controller targets,

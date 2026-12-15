@@ -46,7 +46,7 @@ with appleskin_hzn, carryon, bridgingmod) compiled all three into the UWP exe an
 hunger overlay and Carry On's chest pickup work; the game saves and returns to the launcher.
 Freecam+ (the user's) has a `[[native.mixin]]`, so build 34 left it out.
 
-## Build 42: the controller reaches the mods in Options > Mods (2026-12-15, CI passed; console test next)
+## Build 42: the controller reaches the mods in Options > Mods (2026-12-15, passed on the console)
 
 Build 41 passed on the console (Freecam+ toggled with U, the world saved), but in Options > Mods the
 D-pad went from the search box straight to Open Mods Folder: the mod rows weren't controller targets,
