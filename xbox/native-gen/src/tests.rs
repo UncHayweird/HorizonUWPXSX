@@ -134,6 +134,9 @@ fn an_error_is_named_by_the_items_around_it() {
     assert_eq!(mixins::names_around(text, 5), ["helper", "support"]);
     let text = "impl Game<'_> {\n    fn turn_player(&mut self) {\n        fn turn(x: f64) {}\n        oops();\n";
     assert_eq!(mixins::names_around(text, 4), ["turn", "turn_player"]);
+    // A function an edit put inside the one the error is in doesn't hide it.
+    let text = "impl Game<'_> {\n    fn hud_layers_into(&mut self) {\n        fn on_a() {}\n        fn on_b() {}\n        fn on_c() {}\n        self.draw(batch);\n    }\n}\n";
+    assert_eq!(mixins::names_around(text, 6), ["hud_layers_into"]);
 }
 
 #[test]

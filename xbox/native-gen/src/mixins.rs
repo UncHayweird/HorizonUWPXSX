@@ -1344,6 +1344,11 @@ pub fn with_dependency(cargo: &str, name: &str, spec: &str) -> Result<Option<Str
 /// and the nearest functions above it, as a mod's edit names them (a module's `name`, a
 /// row's `id` or its target's last part).
 pub fn names_around(text: &str, line: usize) -> Vec<String> {
+    // The functions and modules that hold the line, innermost first, when the file parses: the
+    // nearest functions above it can be helpers an edit put inside the function the error is in.
+    if let Some(names) = enclosing(text, line).filter(|n| !n.is_empty()) {
+        return names;
+    }
     let lines: Vec<&str> = text.lines().take(line).collect();
     let mut out = Vec::new();
     let mut fns = 0;
@@ -1364,6 +1369,59 @@ pub fn names_around(text: &str, line: usize) -> Vec<String> {
         }
     }
     out
+}
+
+/// The functions and modules of `text` whose bodies hold line `line` (1-based), innermost
+/// first; `None` if it doesn't parse.
+fn enclosing(text: &str, line: usize) -> Option<Vec<String>> {
+    use syn::visit::Visit;
+    struct Holders {
+        line: usize,
+        out: Vec<String>,
+    }
+    impl Holders {
+        fn holds(&self, from: proc_macro2::Span, body: &syn::token::Brace) -> bool {
+            from.start().line <= self.line && self.line <= body.span.close().end().line
+        }
+    }
+    impl<'ast> Visit<'ast> for Holders {
+        fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
+            if self.holds(f.sig.fn_token.span, &f.block.brace_token) {
+                self.out.push(f.sig.ident.to_string());
+            }
+            syn::visit::visit_item_fn(self, f);
+        }
+        fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+            if self.holds(f.sig.fn_token.span, &f.block.brace_token) {
+                self.out.push(f.sig.ident.to_string());
+            }
+            syn::visit::visit_impl_item_fn(self, f);
+        }
+        fn visit_trait_item_fn(&mut self, f: &'ast syn::TraitItemFn) {
+            if let Some(block) = &f.default
+                && self.holds(f.sig.fn_token.span, &block.brace_token)
+            {
+                self.out.push(f.sig.ident.to_string());
+            }
+            syn::visit::visit_trait_item_fn(self, f);
+        }
+        fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+            if let Some((brace, _)) = &m.content
+                && self.holds(m.mod_token.span, brace)
+            {
+                self.out.push(m.ident.to_string());
+            }
+            syn::visit::visit_item_mod(self, m);
+        }
+    }
+    let file = syn::parse_file(text).ok()?;
+    let mut holders = Holders {
+        line,
+        out: Vec::new(),
+    };
+    holders.visit_file(&file);
+    holders.out.reverse();
+    Some(holders.out)
 }
 
 /// Whether `m`'s edits name any of `names`.

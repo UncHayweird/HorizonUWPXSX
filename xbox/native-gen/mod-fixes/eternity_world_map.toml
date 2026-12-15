@@ -1,7 +1,9 @@
 # Eternity World Map (MIT) draws onto the HUD as the game's own HUD layers finish: an edit at
 # the return of Game::hud_layers, which built the HUD batch then. Horizon now fills the batch it
 # is given instead, in hud_layers_into (hud_layers is left as a test-only wrapper the game never
-# calls): the same edit at hud_layers_into's returns, on the batch it filled.
+# calls): the same edit at hud_layers_into's returns, on the batch it filled. The tool passes a
+# helper's arguments in the bindings' order, so the returned value (the function's last
+# expression, which uses the game and the batch) comes first, before they are borrowed again.
 version = "0.1.2"
 why = "the HUD layers fill a given batch now (hud_layers_into)"
 
@@ -20,9 +22,9 @@ target = "horizon_client::game::Game::hud_layers_into"
 kind = "RETURN"
 helper = "src/mixins/hud_layers.rs"
 bindings = [
+  { name = "value", ty = "()", value = "$value" },
   { name = "game", ty = "&mut Game<'_>", value = "&mut *self" },
   { name = "batch", ty = "&mut HudBatch", value = "&mut *batch" },
-  { name = "value", ty = "()", value = "$value" },
 ]'''
 
 [[edit]]
@@ -33,7 +35,7 @@ fn on_hud_layers(game: &mut Game<'_>, mut batch: HudBatch) -> HudBatch {
     batch
 }'''
 new = '''
-fn on_hud_layers(game: &mut Game<'_>, batch: &mut HudBatch, value: ()) {
+fn on_hud_layers(value: (), game: &mut Game<'_>, batch: &mut HudBatch) {
     crate::game::eternity_world_map_bridge::on_hud_layers(game, batch);
     value
 }'''
