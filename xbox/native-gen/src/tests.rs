@@ -214,3 +214,12 @@ fn a_written_out_module_list_goes_back_to_its_include() {
         "{out}"
     );
 }
+
+#[test]
+fn a_game_file_keeps_its_module_headers() {
+    let original = "// game-module-visibility: pub(crate)\n//! Docs.\nfn f() {}\n";
+    assert_eq!(
+        mixins::with_headers(original, "fn f() {\n    g();\n}\n"),
+        "// game-module-visibility: pub(crate)\nfn f() {\n    g();\n}\n"
+    );
+}

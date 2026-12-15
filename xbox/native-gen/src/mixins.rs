@@ -243,10 +243,26 @@ pub fn copy_back(
             }
             _ => edited,
         };
+        let text = match fs::read_to_string(&to) {
+            Ok(original) => with_headers(&original, &text),
+            Err(_) => text,
+        };
         fs::create_dir_all(to.parent().ok_or("bad file name")?).map_err(|e| e.to_string())?;
         fs::write(&to, text).map_err(|e| format!("{}: {e}", to.display()))?;
     }
     Ok(())
+}
+
+/// `edited` with `original`'s `// game-module-…` header lines on top. Horizon's build reads a
+/// game file's module declaration (visibility, cfg, name) from them, and the tool's output has
+/// no comments.
+pub fn with_headers(original: &str, edited: &str) -> String {
+    let headers: String = original
+        .lines()
+        .filter(|line| line.starts_with("// game-module-") && !edited.contains(*line))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    headers + edited
 }
 
 /// `edited` (the tool's output for a file) with the module declarations that `staged` (its

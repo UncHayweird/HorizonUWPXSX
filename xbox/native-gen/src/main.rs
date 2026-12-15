@@ -461,6 +461,9 @@ fn edit_game(
             fs::write(&cargo, text).map_err(|e| format!("{}: {e}", cargo.display()))?;
             println!("game edits: {name} now uses {} mod crates", code.len());
         }
+        for file in &changed {
+            println!("game edits: changed horizon/{file}");
+        }
         println!("game edits: {} files changed", changed.len());
         Ok(())
     });
