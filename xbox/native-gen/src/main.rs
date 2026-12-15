@@ -107,7 +107,7 @@ fn main() {
             }
             Err(errors) => errors,
         };
-        restore(originals);
+        // Blame first: it reads the edited files at the lines the errors name.
         let blamed = match &errors {
             Ok(places) if round < 10 => culprits(&root, &mut stage, &ready, places),
             // Cargo itself refused (a mod's crate needs a newer Rust, a dependency it can't
@@ -125,6 +125,7 @@ fn main() {
             }
             _ => None,
         };
+        restore(originals);
         match blamed {
             Some(blamed) => {
                 for (id, error) in blamed {
