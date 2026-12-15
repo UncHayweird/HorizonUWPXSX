@@ -1631,7 +1631,10 @@ mod tests {
         assert!(areas[0].down && !areas[0].up);
         // The focus on the first row selects it ("A Zoom" sorts first), and its Config button
         // is then a button the controller can press.
-        let first = rows.iter().min_by(|a, b| a.rect[1].total_cmp(&b.rect[1])).unwrap();
+        let first = rows
+            .iter()
+            .min_by(|a, b| a.rect[1].total_cmp(&b.rect[1]))
+            .unwrap();
         let (x, y) = first.center();
         assert!(screen.focus_row(f64::from(x), f64::from(y)));
         assert_eq!(screen.current().map(|e| e.name.as_str()), Some("A Zoom"));
