@@ -138,6 +138,17 @@ Build 32 adds a probe to `game_input.rs` (version 0 only), logged as `mouse prob
 That tells whether the mouse is listed, whether its input arrives under another kind (raw HID
 reports could be decoded by hand), or whether nothing arrives at all.
 
+Console test of build 32 (2026-12-15, two runs). GameInput lists three devices: the controller
+(045e:0b12, family 1), and a mouse (HID 1/2) and a keyboard (HID 1/6) with vendor and product 0000,
+family 3 (HID). The mouse and keyboard entries are the USB mouse's: unplugging it took both away
+(status 7 -> 0) and plugging it back brought them back, with one fresh mouse reading. A USB
+keyboard plugged in later added four keyboard entries, and its keys arrived both through
+GameInput (keyboard readings) and the CoreWindow (`virtual key 37`). The mouse's readings never
+changed while it was moved and clicked; raw reports came only from the controller. So the
+console lists the mouse to this app but withholds its input. Next test: the package's app type
+set to App instead of Game in Dev Home (Bandit may run as an App), to see whether the mouse then
+reaches the CoreWindow or GameInput.
+
 ## Build 31 (2026-12-14): the mouse through GameInput
 
 The user reports a USB mouse works in Bandit Launcher on the same console; its README says its
