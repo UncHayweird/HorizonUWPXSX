@@ -6551,6 +6551,8 @@ dependencies = [
  "horizon-addresses",
  "horizon-mod-package",
  "horizon-release-sign",
+ "serde_json",
+ "sha2 0.10.9",
  "ureq",
  "windows 0.62.2",
 ]
