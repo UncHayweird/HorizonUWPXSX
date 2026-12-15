@@ -175,3 +175,114 @@ fn built_in_native_mods_are_always_on_and_an_instance_copy_is_unused() {
     let Status::Blocked(why) = &copy.status else { panic!() };
     assert!(why.starts_with("Built into this build already"), "{why}");
 }
+
+/// SHA-512 of `abc` (FIPS 180-2's example).
+const ABC: &str = "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f";
+
+fn jar_entry(id: &str, sha512: &str) -> String {
+    format!("[[jar]]\nid = \"{id}\"\nversion = \"1.0\"\nsha512 = \"{sha512}\"\n")
+}
+
+#[test]
+fn the_jars_switched_on_and_built_in_mods_need_are_listed_once_until_saved() {
+    let game = tempfile::tempdir().unwrap();
+    let built = tempfile::tempdir().unwrap();
+    let store = game.path().join("jars");
+    package(game.path(), DIR, "voices", &jar_entry("pack_de", ABC));
+    package(game.path(), DIR, "unused", &jar_entry("other_de", &"cd".repeat(64)));
+    let native = format!(
+        "[native]\ngame = \"26.3\"\nhorizon = \"{}\"\nmixins = \"{}\"\n{}",
+        "8f".repeat(20),
+        "e5".repeat(20),
+        jar_entry("pack_de", ABC)
+    );
+    let teacher = package(built.path(), "", "teacher", &native);
+    fs::write(teacher.join("Cargo.toml"), "[package]\nname = \"mod-teacher\"\nversion = \"1.0.0\"\n")
+        .unwrap();
+    fs::create_dir_all(teacher.join("src")).unwrap();
+    fs::write(teacher.join("src/lib.rs"), "").unwrap();
+    set_on(game.path(), "voices", true).unwrap();
+    let checks = check_with(game.path(), Some(built.path()));
+    let needed = needed_jars(&checks, &store);
+    assert_eq!(needed.len(), 1, "{needed:?}");
+    assert_eq!(needed[0].sha512, ABC);
+    assert_eq!(needed[0].owners.len(), 2);
+    fs::create_dir_all(&store).unwrap();
+    fs::write(store.join(format!("{ABC}.jar")), b"abc").unwrap();
+    assert!(needed_jars(&checks, &store).is_empty());
+}
+
+#[test]
+fn modrinth_answers_give_the_file_with_the_asked_hash() {
+    let other = "ab".repeat(64);
+    let answer = format!(
+        r#"{{"{ABC}": {{"files": [
+            {{"hashes": {{"sha512": "{other}"}}, "url": "https://cdn.example/sources.jar"}},
+            {{"hashes": {{"sha512": "{ABC}"}}, "url": "https://cdn.example/mod.jar"}}]}},
+          "{other}": {{"files": [{{"hashes": {{"sha512": "{other}"}}, "url": "http://cdn.example/plain.jar"}}]}}}}"#
+    );
+    let urls = jars::modrinth_urls(&answer).unwrap();
+    assert_eq!(urls.get(ABC).map(String::as_str), Some("https://cdn.example/mod.jar"));
+    // Only https addresses are kept.
+    assert_eq!(urls.len(), 1);
+}
+
+#[test]
+fn listed_jars_skip_modrinth_and_unknown_ones_name_their_mod() {
+    let lod = jars::LISTED[0].sha512;
+    let need = |sha512: &str, owner: &str| jars::Needed {
+        id: "x".into(),
+        version: "1".into(),
+        sha512: sha512.into(),
+        owners: vec![owner.into()],
+    };
+    let asked = std::cell::Cell::new(0);
+    let found = jars::sources(&[need(lod, "Teacher")], |_, _| {
+        asked.set(asked.get() + 1);
+        Err("offline".into())
+    })
+    .unwrap();
+    assert_eq!(asked.get(), 0);
+    assert_eq!(found[0].1, jars::LISTED[0].url);
+    let answer = format!(r#"{{"{ABC}": {{"files": [{{"hashes": {{"sha512": "{ABC}"}}, "url": "https://cdn.example/a.jar"}}]}}}}"#);
+    let found = jars::sources(&[need(lod, "Teacher"), need(ABC, "Voices")], |url, body| {
+        assert_eq!(url, jars::MODRINTH);
+        assert!(body.contains(ABC) && !body.contains(lod));
+        Ok(answer.clone())
+    })
+    .unwrap();
+    assert_eq!(found[1].1, "https://cdn.example/a.jar");
+    let missing = jars::sources(&[need(&"cd".repeat(64), "Lonely")], |_, _| Ok("{}".into()));
+    assert!(missing.unwrap_err().contains("Lonely needs the original x 1 jar"));
+}
+
+#[test]
+fn a_jar_is_kept_only_when_its_hash_matches() {
+    let store = tempfile::tempdir().unwrap();
+    let progress = jars::Progress::default();
+    let saved = jars::save_checked(&b"abc"[..], ABC, store.path(), &progress).unwrap();
+    assert_eq!(fs::read(&saved).unwrap(), b"abc");
+    assert_eq!(saved.file_name().unwrap().to_string_lossy(), format!("{ABC}.jar"));
+    assert_eq!(progress.done.load(std::sync::atomic::Ordering::Relaxed), 3);
+    let wrong = "ab".repeat(64);
+    assert!(jars::save_checked(&b"abd"[..], &wrong, store.path(), &progress).is_err());
+    let left: Vec<_> = fs::read_dir(store.path()).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left.len(), 1, "only the checked jar stays: {left:?}");
+}
+
+#[test]
+fn fetching_saves_each_jar_and_stops_at_a_failure() {
+    let store = tempfile::tempdir().unwrap();
+    let progress = jars::Progress::default();
+    let need = jars::Needed { id: "pack_de".into(), version: "1.0".into(), sha512: ABC.into(), owners: vec!["Voices".into()] };
+    jars::fetch(&[(need.clone(), "https://cdn.example/a.jar".into())], store.path(), &progress, |_| {
+        Ok((std::io::Cursor::new(b"abc".to_vec()), Some(3)))
+    })
+    .unwrap();
+    assert!(store.path().join(format!("{ABC}.jar")).is_file());
+    assert_eq!(progress.line(), "Getting the file Voices needs: 0 of 0 MB");
+    let failed = jars::fetch(&[(need, "https://cdn.example/a.jar".into())], store.path(), &progress, |_| {
+        Err::<(std::io::Cursor<Vec<u8>>, Option<u64>), String>("No connection: offline".into())
+    });
+    assert!(failed.unwrap_err().contains("Voices needs: No connection"));
+}

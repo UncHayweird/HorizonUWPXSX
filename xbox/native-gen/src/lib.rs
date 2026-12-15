@@ -46,17 +46,6 @@ pub fn refusal(m: &Manifest) -> Option<String> {
     let Some(native) = &m.native else {
         return Some("isn't a native mod".into());
     };
-    // Horizon won't start with a built-in mod whose original Java jar (an asset and data layer
-    // it never runs) isn't in its jar folder, and the console has no way to get one: a PC
-    // launcher downloads it from Modrinth, or the player supplies it.
-    if let Some(jar) = m.jar.first() {
-        return Some(format!(
-            "it needs the original `{}` {} jar for its assets, which the console can't get, and \
-             Horizon won't start without it",
-            jar.id(),
-            jar.version()
-        ));
-    }
     let edits = [
         (native.state.is_empty(), "[[native.state]]"),
         (native.r#loop.is_empty(), "[[native.loop]]"),
@@ -65,6 +54,32 @@ pub fn refusal(m: &Manifest) -> Option<String> {
     edits.iter().find(|(none, _)| !none).map(|(_, table)| {
         format!("it changes the game's own code with {table}, which this build can't do yet")
     })
+}
+
+/// Where the console gets each original Java jar `m` needs (`[[jar]]`: an asset and data layer
+/// Horizon reads, never runs): Sunset's list of downloads, else Modrinth (`on_modrinth` asks it for
+/// a SHA-512). Sunset's launcher downloads them at PLAY. The first jar with neither is why the mod
+/// is left out: Horizon won't start a built-in mod without its jar.
+pub fn jar_sources(m: &Manifest, on_modrinth: impl Fn(&str) -> bool) -> Result<Vec<String>, String> {
+    m.jar
+        .iter()
+        .map(|jar| {
+            let from = match sunset_launcher::jars::listed(jar.sha512()) {
+                Some(listed) => listed.from.to_owned(),
+                None if on_modrinth(jar.sha512()) => "Modrinth".to_owned(),
+                None => {
+                    return Err(format!(
+                        "it needs the original `{}` {} jar, which isn't on Modrinth or in Sunset's \
+                         list of downloads (xbox/sunset-launcher/src/jars.rs), and Horizon won't \
+                         start without it",
+                        jar.id(),
+                        jar.version()
+                    ));
+                }
+            };
+            Ok(format!("`{}` {} from {from}", jar.id(), jar.version()))
+        })
+        .collect()
 }
 
 /// The required mods `m` names that aren't in `built`.

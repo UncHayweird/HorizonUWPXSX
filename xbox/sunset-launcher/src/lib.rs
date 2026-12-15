@@ -7,9 +7,12 @@
 //!   the native mods compiled into this build (`horizon-native-mods/` beside the executable).
 //! - [`play_blocker`]: the reason the game would refuse the switched-on mods at its next start
 //!   (Horizon's loader then quits at once), so the launcher can say so before that happens.
+//! - [`needed_jars`]: the original Java jars the mods need that the game's jar folder lacks,
+//!   which PLAY downloads before the game starts ([`jars`]).
 //! - [`set_on`]: switch a mod on or off in `horizon-mods.txt`.
 //! - [`restart`]: start the game again, as mods are read only at start-up.
 pub mod instances;
+pub mod jars;
 pub mod packs;
 pub mod registry;
 
@@ -225,6 +228,17 @@ pub fn play_blocker(checks: &[ModCheck], game_dir: &Path) -> Option<String> {
     dependencies::resolve_manifests(&manifests, Side::Client, &overrides)
         .err()
         .map(|error| error.to_string())
+}
+
+/// The original jars the built-in and switched-on mods need that `store` (the game's jar
+/// folder, `<home>/jars`) doesn't hold: Horizon won't start without a built-in mod's.
+pub fn needed_jars(checks: &[ModCheck], store: &Path) -> Vec<jars::Needed> {
+    let packages: Vec<(String, Package)> = checks
+        .iter()
+        .filter(|c| (c.on && c.kind != Kind::Native && c.can_turn_on()) || c.status == Status::BuiltIn)
+        .filter_map(|c| Package::read(&c.path).ok().map(|p| (c.name.clone(), p)))
+        .collect();
+    jars::missing(store, packages.iter().map(|(name, p)| (name.as_str(), &p.manifest)))
 }
 
 /// Switch mod `id` on or off in the game folder's `horizon-mods.txt`, keeping its other lines.

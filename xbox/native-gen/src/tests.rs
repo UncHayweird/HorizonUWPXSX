@@ -793,19 +793,31 @@ fn a_mod_drawing_in_the_shared_mod_image_is_noticed() {
 }
 
 #[test]
-fn a_mod_needing_an_original_jar_is_left_out() {
+fn a_mod_needing_an_original_jar_is_built_in_only_when_the_console_can_get_it() {
     let base = "id = \"teacher\"\nname = \"Teacher\"\nversion = \"0.1.0\"\napi = \"0.2\"\n\
                 side = \"both\"\ncapabilities = [\"registries\"]\nnamespaces = [\"teacher_de\"]\n\
                 [native]\ngame = \"26.3\"\n\
                 horizon = \"8f83e5c85ae3b9a117f742e8d91170c5c9080a06\"\n\
                 mixins = \"e59da9094f0c2fdda6c627fe9eff22dec6a906f0\"\n";
+    let manifest = |sha512: &str| {
+        let text = format!(
+            "{base}[[jar]]\nid = \"teacher_de\"\nversion = \"0.6.2\"\nsha512 = \"{sha512}\"\n"
+        );
+        horizon_mod_package::manifest::Manifest::parse(&text).unwrap()
+    };
     let plain = horizon_mod_package::manifest::Manifest::parse(base).unwrap();
     assert_eq!(refusal(&plain), None);
-    let jar = format!(
-        "{base}[[jar]]\nid = \"teacher_de\"\nversion = \"0.6.2\"\nsha512 = \"{}\"\n",
-        "ab".repeat(64)
-    );
-    let needs = horizon_mod_package::manifest::Manifest::parse(&jar).unwrap();
-    let why = refusal(&needs).expect("left out");
+    assert_eq!(jar_sources(&plain, |_| false), Ok(vec![]));
+    // In Sunset's list: no need to ask Modrinth.
+    let listed = sunset_launcher::jars::LISTED[0].sha512;
+    let from = jar_sources(&manifest(listed), |_| panic!("asked Modrinth")).unwrap();
+    assert_eq!(from.len(), 1);
+    assert!(from[0].ends_with(sunset_launcher::jars::LISTED[0].from), "{from:?}");
+    // On Modrinth only.
+    let other = "ab".repeat(64);
+    let from = jar_sources(&manifest(&other), |sha| sha == other).unwrap();
+    assert_eq!(from, vec!["`teacher_de` 0.6.2 from Modrinth".to_owned()]);
+    // Nowhere: left out, naming the jar.
+    let why = jar_sources(&manifest(&other), |_| false).unwrap_err();
     assert!(why.contains("`teacher_de` 0.6.2 jar"), "{why}");
 }

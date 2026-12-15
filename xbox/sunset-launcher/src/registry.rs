@@ -87,22 +87,64 @@ pub fn sync_with(dist_dir: &Path, game_dir: &Path, get: Get) -> Result<u64, Stri
     Ok(pin.size)
 }
 
+/// The https client: redirects stay on https, and a stalled host gives up.
+fn agent() -> ureq::Agent {
+    ureq::AgentBuilder::new()
+        .user_agent(AGENT)
+        .https_only(true)
+        .timeout_connect(std::time::Duration::from_secs(15))
+        .timeout_read(std::time::Duration::from_secs(30))
+        .build()
+}
+
+/// The answer to a request, or why there is none.
+fn answer(url: &str, sent: Result<ureq::Response, ureq::Error>) -> Result<ureq::Response, String> {
+    match sent {
+        Ok(r) => Ok(r),
+        Err(ureq::Error::Status(code, _)) => Err(format!("{url} answered {code}")),
+        Err(ureq::Error::Transport(t)) => Err(format!("No connection: {t}")),
+    }
+}
+
+/// Starts reading `url`'s body over https, with its length when the host gives it.
+pub fn open(url: &str) -> Result<(impl Read + Send + use<>, Option<u64>), String> {
+    if !url.starts_with("https://") {
+        return Err(format!("{url} is not an https address"));
+    }
+    let response = answer(url, agent().get(url).call())?;
+    let size = response
+        .header("Content-Length")
+        .and_then(|n| n.trim().parse().ok());
+    Ok((response.into_reader(), size))
+}
+
+/// Sends the JSON `body` to `url` over https and gives back the answer (at most 4 MiB).
+pub fn post_json(url: &str, body: &str) -> Result<String, String> {
+    if !url.starts_with("https://") {
+        return Err(format!("{url} is not an https address"));
+    }
+    let response = answer(
+        url,
+        agent()
+            .post(url)
+            .set("Content-Type", "application/json")
+            .send_string(body),
+    )?;
+    let mut text = String::new();
+    response
+        .into_reader()
+        .take(4 << 20)
+        .read_to_string(&mut text)
+        .map_err(|e| format!("{url}: {e}"))?;
+    Ok(text)
+}
+
 /// `url`'s body over https, at most `max` bytes.
 pub fn get(url: &str, max: u64) -> Result<Vec<u8>, String> {
     if !url.starts_with("https://") {
         return Err(format!("{url} is not an https address"));
     }
-    let agent = ureq::AgentBuilder::new()
-        .user_agent(AGENT)
-        .https_only(true)
-        .timeout_connect(std::time::Duration::from_secs(15))
-        .timeout_read(std::time::Duration::from_secs(30))
-        .build();
-    let response = match agent.get(url).call() {
-        Ok(r) => r,
-        Err(ureq::Error::Status(code, _)) => return Err(format!("{url} answered {code}")),
-        Err(ureq::Error::Transport(t)) => return Err(format!("No connection: {t}")),
-    };
+    let response = answer(url, agent().get(url).call())?;
     let mut body = Vec::new();
     response
         .into_reader()

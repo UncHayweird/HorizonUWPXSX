@@ -2,9 +2,11 @@
 //! The app starts as the launcher, in a folder of its own with no mods (`LocalState\launcher`, set
 //! by the port's host), and this page takes the title menu's place; Minecraft's menus aren't
 //! reachable from it. PLAY checks the selected instance's mods (`sunset_launcher::check`: Horizon's
-//! loader quits at start-up when the switched-on mods can't load), then restarts the app into that
-//! instance (`sunset_launcher::instances::launch`), where the game builds the mods' content and
-//! opens at Horizon's own title screen. Quitting the game comes back here.
+//! loader quits at start-up when the switched-on mods can't load), downloads the original jars the
+//! mods need that the game's jar folder lacks (`sunset_launcher::jars`: Horizon won't start with a
+//! built-in mod's missing), then restarts the app into that instance
+//! (`sunset_launcher::instances::launch`), where the game builds the mods' content and opens at
+//! Horizon's own title screen. Quitting the game comes back here.
 //!
 //! - Tabs: PLAY, INSTANCES (separate game folders, each with its own mods, worlds and packs),
 //!   MODS (the selected instance's mods: kind, whether it can run, a switch), BROWSE (Horizon's mod
@@ -121,6 +123,14 @@ impl Section {
     }
 }
 
+/// PLAY's download of the original jars the mods need, before the game starts.
+struct Fetching {
+    /// The instance PLAY starts once they are saved.
+    instance: String,
+    progress: Arc<::sunset_launcher::jars::Progress>,
+    done: Receiver<Result<usize, String>>,
+}
+
 /// What the Browse tab knows of Horizon's registry.
 #[derive(Default)]
 struct Browse {
@@ -207,6 +217,8 @@ pub(super) struct Launcher {
     section: Cell<Section>,
     /// The installed pack whose REMOVE was pressed once.
     confirm_remove: RefCell<Option<String>>,
+    /// The jar download PLAY is waiting for.
+    jars: RefCell<Option<Fetching>>,
 }
 
 impl Launcher {
@@ -231,6 +243,7 @@ impl Launcher {
             browse: RefCell::default(),
             section: Cell::new(Section::Mods),
             confirm_remove: RefCell::default(),
+            jars: RefCell::default(),
         };
         launcher.refresh();
         Some(launcher)
@@ -426,6 +439,7 @@ impl Launcher {
 
     /// Takes what the workers finished.
     fn poll(&self) {
+        self.poll_jars();
         let dir = self.dir();
         let section = self.section.get();
         let mut browse = self.browse.borrow_mut();
@@ -537,7 +551,7 @@ impl Launcher {
         };
         let busy = {
             let browse = self.browse.borrow();
-            browse.loading.is_some() || browse.installing.is_some()
+            browse.loading.is_some() || browse.installing.is_some() || self.jars.borrow().is_some()
         };
         if instance.selected || busy {
             return;
@@ -554,14 +568,77 @@ impl Launcher {
         self.refresh();
     }
 
-    /// PLAY: the selected instance's mods checked, then the app restarts into the game in it.
+    /// PLAY: the selected instance's mods checked and the original jars they need downloaded,
+    /// then the app restarts into the game in it.
     pub(super) fn play(&self) {
+        if self.jars.borrow().is_some() {
+            return;
+        }
         self.refresh();
         if !self.may_play() {
             self.open_tab(Tab::Mods);
             return;
         }
         let name = self.instance_name();
+        let store = crate::logging::game_home().join("jars");
+        let needed = ::sunset_launcher::needed_jars(&self.checks.borrow(), &store);
+        if needed.is_empty() {
+            self.start(&name);
+            return;
+        }
+        for n in &needed {
+            log::info!(
+                "Sunset launcher: {} needs the original {} {} jar: downloading it",
+                n.owners.join(", "),
+                n.id,
+                n.version
+            );
+        }
+        let progress = Arc::new(::sunset_launcher::jars::Progress::default());
+        let (send, done) = channel();
+        let shared = progress.clone();
+        worker("sunset-jars", move || {
+            let _ = send.send(::sunset_launcher::jars::get_all(&needed, &store, &shared));
+        });
+        *self.note.borrow_mut() = Some(progress.line());
+        *self.jars.borrow_mut() = Some(Fetching {
+            instance: name,
+            progress,
+            done,
+        });
+    }
+
+    /// Takes the jar download's end: the game starts, or the note says why it can't yet.
+    fn poll_jars(&self) {
+        let got = match self.jars.borrow().as_ref() {
+            None => return,
+            Some(fetching) => match fetching.done.try_recv() {
+                Err(TryRecvError::Empty) => {
+                    *self.note.borrow_mut() = Some(fetching.progress.line());
+                    return;
+                }
+                Ok(got) => got,
+                Err(TryRecvError::Disconnected) => Err("the download stopped".to_owned()),
+            },
+        };
+        let Some(fetching) = self.jars.borrow_mut().take() else {
+            return;
+        };
+        match got {
+            Ok(saved) => {
+                log::info!("Sunset launcher: saved {saved} original jar(s) the mods need");
+                self.start(&fetching.instance);
+            }
+            Err(why) => {
+                log::warn!("Sunset launcher: {why}");
+                *self.note.borrow_mut() = Some(format!("{why}. PLAY tries again."));
+            }
+        }
+    }
+
+    /// Restarts the app into the game in instance `name`.
+    fn start(&self, name: &str) {
+        let name = name.to_owned();
         match instances::launch(&self.state, &name) {
             Ok(()) => {
                 log::info!("Sunset launcher: starting the game in instance {name}");

@@ -16,7 +16,7 @@ use horizon_mod_package::index::{self, Index, Kind};
 use sunset_launcher::registry;
 use sunset_native_gen::{
     Built, ROOT_FROM_MOD, adapt_crate, copies, crate_toml, fixes, ids, list_rs, missing, mixins,
-    refusal, unpack,
+    jar_sources, refusal, unpack,
 };
 
 const GAME: &str = "26.3";
@@ -443,6 +443,13 @@ fn fetch(index: &Index, id: &str, work: &Path) -> Result<Fetched, String> {
     }
     if let Some(why) = refusal(&manifest) {
         return Err(why);
+    }
+    let modrinth = |sha512: &str| {
+        let url = format!("https://api.modrinth.com/v2/version_file/{sha512}?algorithm=sha512");
+        get(&url, 1 << 20).is_ok()
+    };
+    for jar in jar_sources(&manifest, modrinth)? {
+        println!("jars: {id} needs the original {jar}: Sunset's launcher downloads it at PLAY");
     }
     let built = Built {
         id: id.to_owned(),

@@ -77,9 +77,19 @@ Hands has no 26.3 version, and the Minimap mod and its fork Trailgrid Maps add t
 modules, so only one of the two is in (the Minimap mod when both are named). CI build 44 (the
 console build, made on Windows) got the same 52, but wouldn't start on the console: Learn or Die
 needs the original Learn or Die German jar for its voices and phrases, and Horizon won't start a
-built-in mod without its jar. A PC launcher downloads such a jar from Modrinth (this one isn't
-there) or the player supplies it; the console has neither, so the build now leaves out every mod
-with a `[[jar]]` and says which jar it needs. That makes 51.
+built-in mod without its jar.
+
+Some mods need an original Java jar like that (`[[jar]]` in `horizon-mod.toml`): Horizon reads
+assets and data from the exact file the mod pins by its SHA-512 and never runs it. Sunset's
+launcher gets them itself: PLAY downloads each jar the built-in and switched-on mods need into the
+game's jar folder before the game starts (once; it stays there), from Modrinth by its hash as
+Horizon's PC launcher does, or, for jars Modrinth doesn't have, from Sunset's list of their
+publishers' own downloads (`xbox/sunset-launcher/src/jars.rs`; Learn or Die's is its official
+GitHub release). Each file is checked against the hash its mod pins before it is kept. The Home
+card shows the download; if it fails, it says why and PLAY tries again. A build leaves out a mod
+whose jar is neither on Modrinth nor in the list, since the game couldn't start, and the run's
+page says which jar; its log names where each jar comes from (`jars: ...`). Nothing of a jar is
+in this repository or the app.
 
 With all of them in, some default keys belong to several mods and set them all off: M (up to
 seven map, schematic and other screens), G, H, N, J, K, V, U, R and F8. Change one in the game's
