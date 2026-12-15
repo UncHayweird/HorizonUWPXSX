@@ -88,3 +88,96 @@ fn unpack_refuses_entries_outside_the_folder() {
     assert!(unpack(&hmod, &dir.path().join("out")).is_err());
     assert!(!dir.path().join("escape.rs").exists());
 }
+
+#[test]
+fn crates_inside_the_package_are_kept_and_adapted_in_turn() {
+    let text = "[package]\nname = \"m\"\nversion = \"1.0.0\"\n[dependencies]\n\
+        core = { package = \"m-core\", path = \"src/core\" }\n";
+    let (_, out, inner) = adapt_crate(text, "../../../../", "").unwrap();
+    assert!(out.contains("path = \"src/core\""), "{out}");
+    assert_eq!(inner, ["src/core"]);
+    // The inner crate reaches the SDK two folders further up, and so does its path to Horizon.
+    let text = "[package]\nname = \"m-core\"\nversion = \"1.0.0\"\n[dependencies]\n\
+        api = { package = \"horizon-mod-api\", path = \"../../.horizon/sdk/api/crates/horizon-mod-api\" }\n";
+    let (_, out, inner) = adapt_crate(text, "../../../../../../", "src/core").unwrap();
+    assert!(
+        out.contains("path = \"../../../../../../horizon/crates/horizon-mod-api\""),
+        "{out}"
+    );
+    assert!(inner.is_empty());
+}
+
+#[test]
+fn port_crates_leave_an_exported_manifest() {
+    let text = "[dependencies]\na = { path = \"../a\" }\n# keep: path = \"../../../xbox/x\"\n\
+        sunset-launcher = { path = \"../../../xbox/sunset-launcher\" }\n";
+    assert_eq!(
+        mixins::without_port_crates(text),
+        "[dependencies]\na = { path = \"../a\" }\n# keep: path = \"../../../xbox/x\"\n"
+    );
+}
+
+#[test]
+fn a_tool_error_names_its_mod_and_reason() {
+    let error = "{\n  \"code\": \"E_TARGET_NOT_FOUND\",\n  \"message\": \"no source function 'a::b'\",\n  \"mod_id\": \"freecam_plus\"\n}";
+    assert_eq!(mixins::failed_mod(error).as_deref(), Some("freecam_plus"));
+    assert_eq!(
+        mixins::reason(error),
+        "its game edit doesn't fit this build (E_TARGET_NOT_FOUND: no source function 'a::b')"
+    );
+    assert_eq!(mixins::failed_mod("{\"code\": \"E_METADATA\"}"), None);
+}
+
+#[test]
+fn an_error_is_named_by_the_items_around_it() {
+    let text = "mod other {}\nmod support {\n    fn helper() {\n        let x = 1;\n        broken();\n    }\n}\n";
+    assert_eq!(mixins::names_around(text, 5), ["helper", "support"]);
+    let text = "impl Game<'_> {\n    fn turn_player(&mut self) {\n        fn turn(x: f64) {}\n        oops();\n";
+    assert_eq!(mixins::names_around(text, 4), ["turn", "turn_player"]);
+}
+
+#[test]
+fn compile_errors_come_from_cargo_json() {
+    let json = concat!(
+        "{\"reason\":\"compiler-artifact\"}\n",
+        "{\"reason\":\"compiler-message\",\"message\":{\"level\":\"warning\",\"message\":\"w\",\"spans\":[]}}\n",
+        "{\"reason\":\"compiler-message\",\"message\":{\"level\":\"error\",\"message\":\"mismatched types\",",
+        "\"spans\":[{\"is_primary\":false,\"file_name\":\"a.rs\",\"line_start\":1},",
+        "{\"is_primary\":true,\"file_name\":\"crates/c/src/game.rs\",\"line_start\":42}]}}\n",
+    );
+    assert_eq!(
+        mixins::errors(json),
+        [mixins::Place {
+            file: "crates/c/src/game.rs".into(),
+            line: 42,
+            message: "mismatched types".into()
+        }]
+    );
+}
+
+#[test]
+fn a_crate_depends_on_a_mod_by_its_library_name() {
+    let mod_cargo = "[package]\nname = \"mod-freecam-plus\"\nversion = \"2.0.1\"\n";
+    assert_eq!(mixins::lib_name(mod_cargo).unwrap(), "mod_freecam_plus");
+    let named = "[package]\nname = \"x\"\n[lib]\nname = \"mod_x\"\n";
+    assert_eq!(mixins::lib_name(named).unwrap(), "mod_x");
+    let out = mixins::add_dependency(
+        "[package]\nname = \"horizon-client\"\n[dependencies]\nserde = \"1\"\n",
+        "mod_freecam_plus",
+        "mod-freecam-plus",
+        "../../../xbox/native-mods/mods/freecam_plus",
+    )
+    .unwrap();
+    assert!(out.contains(
+        "mod_freecam_plus = { package = \"mod-freecam-plus\", path = \"../../../xbox/native-mods/mods/freecam_plus\" }"
+    ), "{out}");
+}
+
+#[test]
+fn inner_doc_comments_become_plain_comments() {
+    let text = "//! About.\n  //! More.\nuse a::b;\n/// Outer stays.\nfn f() {}\n";
+    assert_eq!(
+        mixins::plain_docs(text),
+        "// About.\n  // More.\nuse a::b;\n/// Outer stays.\nfn f() {}\n"
+    );
+}

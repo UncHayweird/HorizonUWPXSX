@@ -8,6 +8,10 @@ treats the same way), one old fixed time, then the current time to the files tha
 the commit the cache was built from (named in the marker file). Without a usable marker nothing
 is changed, so everything rebuilds as before.
 
+The files the cached build compiled with native mods' edits (xbox/native-gen lists them in
+`native-edited.txt` beside the marker) also count as changed: this checkout has them as
+committed, which the cached build never saw.
+
 Run from the repository root, with the full history checked out:
     python xbox/tools/ci_mtimes.py horizon/target/built-from.txt <folder>...
 """
@@ -31,6 +35,10 @@ def main():
         print(f"No usable cache marker ({base or 'none'}): building everything.")
         return
     changed = set(filter(None, diff.stdout.split("\0")))
+    edited = os.path.join(os.path.dirname(marker), "native-edited.txt")
+    if os.path.exists(edited):
+        changed |= {line.strip() for line in open(edited) if line.strip()}
+        os.remove(edited)
     for name in filter(None, git("ls-files", "-z").stdout.split("\0")):
         if name not in changed and os.path.isfile(name):
             os.utime(name, (OLD, OLD))

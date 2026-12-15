@@ -4,9 +4,12 @@
 //! it in the `sunset-native-mods` crate, which the game's UWP `main` hands to the mod host.
 //! Each mod's package ships beside the game as `horizon-native-mods/<id>`.
 //!
-//! Only mods that use the mod API alone can be built this way. A mod that edits the game's own
-//! code (`[[native.mixin]]` and the like) needs Horizon's PC launcher, which patches the game's
-//! source first; it is left out with the reason.
+//! A mod that edits the game's own code (`[[native.mixin]]`, `[[native.module]]`,
+//! `[[native.bridge]]`) has its edits applied to the game's source first ([`mixins`]). The
+//! kinds this build can't apply yet (`[[native.state]]`, `[[native.loop]]`, `[[internals]]`)
+//! are left out with the reason.
+pub mod mixins;
+
 use std::fs;
 use std::path::Path;
 
@@ -41,17 +44,12 @@ pub fn refusal(m: &Manifest) -> Option<String> {
         return Some("isn't a native mod".into());
     };
     let edits = [
-        (native.mixin.is_empty(), "[[native.mixin]]"),
-        (native.module.is_empty(), "[[native.module]]"),
-        (native.bridge.is_empty(), "[[native.bridge]]"),
         (native.state.is_empty(), "[[native.state]]"),
         (native.r#loop.is_empty(), "[[native.loop]]"),
         (m.internals.is_empty(), "[[internals]]"),
     ];
     edits.iter().find(|(none, _)| !none).map(|(_, table)| {
-        format!(
-            "it changes the game's own code ({table}), which only Horizon's PC launcher can build"
-        )
+        format!("it changes the game's own code with {table}, which this build can't do yet")
     })
 }
 
@@ -69,7 +67,19 @@ pub fn missing<'a>(m: &'a Manifest, built: &[&str]) -> Vec<&'a str> {
 /// (its own workspace, profiles, patches, a library type, dev-dependencies) is dropped. Returns
 /// the package's name and the new text, or why the mod can't be built here.
 pub fn adapt_cargo(text: &str, root: &str) -> Result<(String, String), String> {
+    adapt_crate(text, root, "").map(|(name, text, _)| (name, text))
+}
+
+/// [`adapt_cargo`] for the crate in the package's folder `here` (`""` for the mod's own,
+/// `src/core` for a crate of its own it ships): a path dependency may also be another crate
+/// inside the package. Returns those crates' folders too, for adapting in turn.
+pub fn adapt_crate(
+    text: &str,
+    root: &str,
+    here: &str,
+) -> Result<(String, String, Vec<String>), String> {
     let mut doc: DocumentMut = text.parse().map_err(|e| format!("Cargo.toml: {e}"))?;
+    let mut inner = Vec::new();
     let name = doc
         .get("package")
         .and_then(|p| p.get("name"))
@@ -90,7 +100,7 @@ pub fn adapt_cargo(text: &str, root: &str) -> Result<(String, String), String> {
     }
     for key in ["dependencies", "build-dependencies"] {
         if let Some(deps) = doc.get_mut(key) {
-            fix_deps(deps, root)?;
+            fix_deps(deps, root, here, &mut inner)?;
         }
     }
     if let Some(targets) = doc.get_mut("target").and_then(Item::as_table_like_mut) {
@@ -99,16 +109,21 @@ pub fn adapt_cargo(text: &str, root: &str) -> Result<(String, String), String> {
                 target.remove("dev-dependencies");
                 for key in ["dependencies", "build-dependencies"] {
                     if let Some(deps) = target.get_mut(key) {
-                        fix_deps(deps, root)?;
+                        fix_deps(deps, root, here, &mut inner)?;
                     }
                 }
             }
         }
     }
-    Ok((name, doc.to_string()))
+    Ok((name, doc.to_string(), inner))
 }
 
-fn fix_deps(deps: &mut Item, root: &str) -> Result<(), String> {
+fn fix_deps(
+    deps: &mut Item,
+    root: &str,
+    here: &str,
+    inner: &mut Vec<String>,
+) -> Result<(), String> {
     let Some(deps) = deps.as_table_like_mut() else {
         return Ok(());
     };
@@ -116,12 +131,18 @@ fn fix_deps(deps: &mut Item, root: &str) -> Result<(), String> {
         let Some(dep) = dep.as_table_like_mut() else {
             continue;
         };
-        fix_dep(name.get(), dep, root)?;
+        fix_dep(name.get(), dep, root, here, inner)?;
     }
     Ok(())
 }
 
-fn fix_dep(name: &str, dep: &mut dyn TableLike, root: &str) -> Result<(), String> {
+fn fix_dep(
+    name: &str,
+    dep: &mut dyn TableLike,
+    root: &str,
+    here: &str,
+    inner: &mut Vec<String>,
+) -> Result<(), String> {
     if dep.contains_key("git") {
         return Err(format!(
             "it fetches {name} from git, which this build doesn't do"
@@ -130,16 +151,35 @@ fn fix_dep(name: &str, dep: &mut dyn TableLike, root: &str) -> Result<(), String
     let Some(path) = dep.get("path").and_then(Item::as_str) else {
         return Ok(());
     };
-    let rest = path
-        .trim_start_matches("./")
-        .strip_prefix(SDK)
-        .ok_or_else(|| format!("it needs {name} from {path}, outside its own package"))?;
-    if rest.split('/').any(|part| part == "..") {
+    // Where the path lands inside the package, `/`-separated.
+    let mut at: Vec<&str> = here.split('/').filter(|p| !p.is_empty()).collect();
+    if path.starts_with('/') || path.contains('\\') || path.contains(':') {
+        return Err(format!(
+            "it needs {name} from {path}, outside its own package"
+        ));
+    }
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                at.pop().ok_or_else(|| {
+                    format!("it needs {name} from {path}, outside its own package")
+                })?;
+            }
+            part => at.push(part),
+        }
+    }
+    let at = at.join("/");
+    if let Some(rest) = format!("{at}/").strip_prefix(SDK) {
+        let rest = rest.trim_end_matches('/');
+        dep.insert("path", toml_edit::value(format!("{root}horizon/{rest}")));
+    } else if at.starts_with(".horizon/") || at.is_empty() {
         return Err(format!(
             "it needs {name} from {path}, outside Horizon's SDK"
         ));
+    } else if !inner.contains(&at) {
+        inner.push(at);
     }
-    dep.insert("path", toml_edit::value(format!("{root}horizon/{rest}")));
     Ok(())
 }
 

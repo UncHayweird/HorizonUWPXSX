@@ -13,7 +13,8 @@ launcher's BROWSE tab installs them on the console.
 3. Tap **Actions**, then **xbox-horizon**, then **Run workflow**.
 4. In **Native mods to build in**, type the ids with commas between them, like
    `appleskin_hzn, carryon, bridgingmod`.
-5. Tap **Run workflow**. A build takes 20 to 40 minutes.
+5. Tap **Run workflow**. A build takes 20 to 40 minutes, plus about 10 more with mods named
+   (the build first checks the game compiles with them).
 6. Open the finished run. Its page lists each mod as **compiled in** or **left out**, with why.
 7. Download the `horizon-port-<number>` artifact and install it over the old app, the way you
    install every build. Don't uninstall first: that deletes your worlds.
@@ -35,17 +36,22 @@ To keep the same mods in every build, put their ids in `xbox/native-mods.txt` (o
 
 ## What gets left out
 
-- **Mods that change the game's own code** (`[[native.mixin]]`, `[[native.module]]`,
-  `[[native.bridge]]`, `[[native.state]]`, `[[native.loop]]`, `[[internals]]` in their
-  `horizon-mod.toml`). Horizon's PC launcher builds those by patching the game's source first;
-  Sunset doesn't yet.
-- Mods that need another mod you didn't name (add it to the list).
+Each mod is made for one Horizon commit, and Sunset's Horizon is a newer one (`0d80655`). On a
+PC, Horizon's launcher only builds a mod for its own commit. Sunset tries every mod against its
+own Horizon instead and leaves out the ones that don't fit:
+
+- Mods whose edits to the game's code don't fit Sunset's Horizon: a function they change was
+  removed or rewritten since the mod was made, or the edit is a kind the tool refuses.
+- Mods the game doesn't compile with: the build checks the game with the chosen mods first, and
+  leaves out each mod an error comes from, then checks again.
+- Mods that change the game's code with `[[native.state]]`, `[[native.loop]]` or `[[internals]]`
+  (in their `horizon-mod.toml`): not supported yet.
+- Mods that need another mod you didn't name (add it to the list), or a mod that was left out.
 - Mods whose `Cargo.toml` needs code from outside their package or from git.
 - Ids that aren't native mods in the registry, or have no version for 26.3.
 
-A mod can still fail to compile against Sunset's Horizon (each mod is made for a Horizon commit;
-Sunset is on `0d80655`). Then the build stops and its log names the mod's crate (`mod-<name>`):
-run it again without that mod.
+A mod that fits can still act differently than on the PC, since the game around its edits is
+newer. If one misbehaves, build again without it.
 
 ## How it works
 
@@ -61,5 +67,18 @@ run it again without that mod.
   Horizon's mod host, as a PC launcher's native build does.
 - Each mod's package goes into the app as `horizon-native-mods/<id>` beside the exe. The game
   reads it again as it starts and refuses to start if one is missing or doesn't match.
+- Mods that change the game's code (`[[native.mixin]]`, `[[native.module]]`,
+  `[[native.bridge]]`) go through the same tool as on a PC, horizon-mixins, built on the build
+  machine from the commit Horizon pins, with Horizon's patch and Sunset's
+  (`xbox/native-gen/mixins-sunset.patch`). A PC patches copies of the changed functions into a
+  prebuilt game; Sunset compiles the whole game anyway, so the tool's edits are copied into
+  `horizon/` on the build machine before the build, and the crates they change get each such
+  mod's crate as a dependency. The run's log lists every changed file. Nothing is committed.
+- Then `cargo check` of the game and of `xbox/native-mods` with the chosen mods (on the build
+  machine's own target, which fails the same way and is quicker). An error is traced to a mod by
+  its file: the mod's own crate, or a game file its edits change (named items around the error
+  narrow it down). That mod is left out, the edits are undone and applied again without it.
 - With mods named, the build drops `--locked`: their crates aren't in Horizon's lock file.
+- `horizon/target/native-edited.txt` lists the files the run changed, so the next run's cache
+  rebuilds them even when it doesn't change them (`xbox/tools/ci_mtimes.py`).
 - Each package carries the mod's licence file; the app ships it unchanged.

@@ -1,0 +1,129 @@
+diff --git a/crates/horizon-mixins-core/src/index.rs b/crates/horizon-mixins-core/src/index.rs
+index 740c0dc..4aee189 100644
+--- a/crates/horizon-mixins-core/src/index.rs
++++ b/crates/horizon-mixins-core/src/index.rs
+@@ -1,4 +1,4 @@
+-use crate::{Diagnostic, Result, diagnostic::io, source};
++use crate::{Diagnostic, Result, diagnostic::io};
+ use quote::ToTokens;
+ use std::{
+     collections::{BTreeMap, BTreeSet},
+@@ -401,14 +401,31 @@ impl Index {
+                                 )
+                                 .file(file));
+                             };
+-                            source::relative(Path::new(&value.value()))?;
+                             // #[path] on an external item is relative to the containing source directory.
++                            // `..` is allowed while the module stays inside the workspace.
+                             let base = if parent.is_empty() {
+                                 root.join(file).parent().unwrap().to_path_buf()
+                             } else {
+                                 module_dir.to_path_buf()
+                             };
+-                            base.join(value.value())
++                            let value = value.value();
++                            let mut joined = PathBuf::new();
++                            let mut escapes = value.is_empty() || Path::new(&value).is_absolute();
++                            for part in base.join(&value).components() {
++                                match part {
++                                    std::path::Component::ParentDir => escapes |= !joined.pop(),
++                                    std::path::Component::CurDir => {}
++                                    other => joined.push(other),
++                                }
++                            }
++                            if escapes || !joined.starts_with(root) {
++                                return Err(Diagnostic::new(
++                                    "E_INVALID_PATH",
++                                    "module path escapes its source root",
++                                )
++                                .file(file));
++                            }
++                            joined
+                         } else {
+                             let a = module_dir.join(format!("{}.rs", m.ident));
+                             let b = module_dir.join(m.ident.to_string()).join("mod.rs");
+@@ -551,15 +568,57 @@ impl Index {
+         let Some((head, rest)) = target.split_once("::") else {
+             return direct;
+         };
+-        let candidates: Vec<String> = self
++        let mut candidates: Vec<String> = self
+             .crate_aliases
+             .get(head)
+             .map(|real| real.iter().map(|r| format!("{r}::{rest}")).collect())
+             .unwrap_or_default();
+-        self.functions
++        let aliased: Vec<&Function> = self
++            .functions
+             .iter()
+             .filter(|f| candidates.contains(&f.id))
+-            .collect()
++            .collect();
++        if !aliased.is_empty() || target.contains(" as ") || target.starts_with('<') {
++            return aliased;
++        }
++        // A target written for another build of the game: the same function spelled without its
++        // lifetimes (`Game::f` for `Game<'_>::f`), or moved to another module of its crate since.
++        candidates.push(target.to_owned());
++        let wanted: Vec<String> = candidates.iter().map(|c| plain(c)).collect();
++        let loose: Vec<&Function> = self
++            .functions
++            .iter()
++            .filter(|f| wanted.contains(&plain(&f.id)))
++            .collect();
++        if !loose.is_empty() {
++            return loose;
++        }
++        let tail = |id: &str| {
++            let parts: Vec<&str> = id.rsplitn(3, "::").collect();
++            match parts.as_slice() {
++                [name, owner, _] if owner.starts_with(|c: char| c.is_ascii_uppercase()) => {
++                    Some(format!("{owner}::{name}"))
++                }
++                _ => None,
++            }
++        };
++        let crates: Vec<String> = wanted
++            .iter()
++            .filter_map(|w| w.split_once("::").map(|(c, _)| c.to_owned()))
++            .collect();
++        let Some(want) = tail(&plain(target)) else {
++            return Vec::new();
++        };
++        let moved: Vec<&Function> = self
++            .functions
++            .iter()
++            .filter(|f| {
++                let id = plain(&f.id);
++                id.split_once("::").is_some_and(|(c, _)| crates.iter().any(|w| w == c))
++                    && tail(&id).as_deref() == Some(want.as_str())
++            })
++            .collect();
++        if moved.len() == 1 { moved } else { Vec::new() }
+     }
+     pub fn resolve(&self, target: &str) -> Result<&Function> {
+         if self
+@@ -633,6 +692,23 @@ impl Index {
+         }
+     }
+ }
++/// An ID without generic arguments or spaces: `m::Game<'_>::f` is `m::Game::f`.
++fn plain(id: &str) -> String {
++    let mut depth = 0usize;
++    id.chars()
++        .filter(|&c| match c {
++            '<' => {
++                depth += 1;
++                false
++            }
++            '>' => {
++                depth = depth.saturating_sub(1);
++                false
++            }
++            c => depth == 0 && !c.is_whitespace(),
++        })
++        .collect()
++}
+ /// The names a function's parameters bind: `self`, each plain parameter and every name a
+ /// destructuring pattern such as `(x, z): (f64, f64)` introduces.
+ pub fn parameters(sig: &Signature) -> Result<BTreeSet<String>> {

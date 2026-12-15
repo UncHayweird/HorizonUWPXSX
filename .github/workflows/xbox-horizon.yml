@@ -134,12 +134,15 @@ jobs:
         run: python xbox/tools/ci_mtimes.py horizon/target/built-from.txt "$(rustc --print sysroot)/lib/rustlib/src"
 
       # Fetches and checks the named native mods from Horizon's registry and lists them in
-      # xbox/native-mods (xbox/native-gen); the ones it can't build are left out, with the reason
-      # on the run's page.
+      # xbox/native-mods (xbox/native-gen). Mods that edit the game's code have their edits
+      # applied to horizon/ here (with horizon-mixins, built from its pinned commit). Then a
+      # `cargo check` of the game: a mod it doesn't compile with is left out and the rest
+      # checked again. Every mod left out is on the run's page, with the reason.
       - name: Choose native mods
         id: native
         env:
           NATIVE_MODS: ${{ inputs.native_mods }}
+          SUNSET_CHECK_FEATURES: audio,controllers
         run: |
           if ((-not $env:NATIVE_MODS) -and -not (Test-Path xbox/native-mods.txt)) {
             "count=0" >> $env:GITHUB_OUTPUT

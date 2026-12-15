@@ -2,17 +2,26 @@
 //! `xbox/native-mods.txt` and on the command line into the console build (see the library).
 //! Mods it can't build are left out with the reason; the build goes on without them. Prints a
 //! summary, also to the CI run's page, and the number compiled in as `count` for later steps.
+//!
+//! Mods that edit the game's code are applied to `horizon/` itself, which the build then
+//! compiles: run it on a fresh checkout. `SUNSET_MIXINS_TOOL` may name a horizon-mixins already
+//! built with both patches; otherwise it is built once into `xbox/native-mods/mixins-tool/`.
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use horizon_mod_package::index::{self, Index, Kind};
 use sunset_launcher::registry;
 use sunset_native_gen::{
-    Built, ROOT_FROM_MOD, adapt_cargo, crate_toml, ids, list_rs, missing, refusal, unpack,
+    Built, ROOT_FROM_MOD, adapt_crate, crate_toml, ids, list_rs, missing, mixins, refusal, unpack,
 };
 
 const GAME: &str = "26.3";
+/// Where horizon-mixins comes from (`mixins_tool::REV` names the commit).
+const MIXINS_GIT: &str = "https://github.com/horizon-rust/horizon-mixins";
+/// From a Horizon crate's folder (`horizon/crates/<name>/`) to `xbox/native-mods/mods/`.
+const MODS_FROM_CRATE: &str = "../../../xbox/native-mods/mods/";
 
 struct Fetched {
     built: Built,
@@ -20,9 +29,22 @@ struct Fetched {
     hmod: PathBuf,
 }
 
+/// Run as `--materialize <dir>` by [`edit_game`]: Horizon's function prints a build script's
+/// lines for every file it reads, which a child keeps out of the log.
+const MATERIALIZE: &str = "--materialize";
+
 fn main() {
     let mut args = std::env::args().skip(1);
-    let root = PathBuf::from(args.next().expect("give the repository root"));
+    let first = args.next().expect("give the repository root");
+    if first == MATERIALIZE {
+        let dir = PathBuf::from(args.next().expect("give the folder"));
+        if let Err(why) = horizon_mod_api_gen::materialize_game_modules(&dir) {
+            eprintln!("{why}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    let root = PathBuf::from(first);
     let mut text = fs::read_to_string(root.join("xbox/native-mods.txt")).unwrap_or_default();
     for arg in args {
         text = text + "\n" + &arg;
@@ -53,40 +75,126 @@ fn main() {
             Err(why) => left_out.extend(wanted.iter().map(|id| (id.clone(), why.clone()))),
         }
     }
-    // A mod whose required mods are left out can't start either.
-    loop {
-        let ids: Vec<String> = fetched.iter().map(|f| f.built.id.clone()).collect();
-        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
-        let Some(n) = fetched
-            .iter()
-            .position(|f| !missing(&f.manifest, &ids).is_empty())
-        else {
+    prune(&mut fetched, &mut left_out);
+    let mut ready = Vec::new();
+    for mut f in fetched {
+        match place(&f, &mods_dir) {
+            Ok(package_name) => {
+                f.built.package = package_name;
+                ready.push(f);
+            }
+            Err(why) => left_out.push((f.built.id, why)),
+        }
+    }
+    prune(&mut ready, &mut left_out);
+    // Apply the game edits and check the game compiles; mods it fails on are left out and the
+    // rest tried again.
+    let mut stage = None;
+    let skip = std::env::var("SUNSET_SKIP_CHECK").is_ok_and(|v| v == "1");
+    let mut edited: Vec<PathBuf> = Vec::new();
+    for round in 1.. {
+        let originals = edit_game(&root, &mut stage, &mut ready, &mut left_out);
+        let chosen: Vec<Built> = ready.iter().map(|f| f.built.clone()).collect();
+        write_crate(&crate_dir, &chosen);
+        if ready.is_empty() || skip {
+            edited = originals.into_iter().map(|(p, _)| p).collect();
             break;
+        }
+        let errors = match check(&root) {
+            Ok(()) => {
+                edited = originals.into_iter().map(|(p, _)| p).collect();
+                break;
+            }
+            Err(errors) => errors,
         };
-        let f = fetched.remove(n);
-        let needs = missing(&f.manifest, &ids).join(", ");
-        left_out.push((f.built.id, format!("it needs {needs}: add it to the list")));
+        restore(originals);
+        let blamed = match &errors {
+            Ok(places) if round < 10 => culprits(&root, &mut stage, &ready, places),
+            // Cargo itself refused (a mod's crate needs a newer Rust, a dependency it can't
+            // resolve…): the mods whose packages its message names.
+            Err(text) if round < 10 => {
+                let named: Vec<(String, String)> = ready
+                    .iter()
+                    .filter(|f| {
+                        let p = &f.built.package;
+                        text.contains(&format!("{p}@")) || text.contains(&format!("`{p}`"))
+                    })
+                    .map(|f| (f.built.id.clone(), last_line(text)))
+                    .collect();
+                (!named.is_empty()).then_some(named)
+            }
+            _ => None,
+        };
+        match blamed {
+            Some(blamed) => {
+                for (id, error) in blamed {
+                    let why = format!("it doesn't compile with this build's Horizon: {error}");
+                    leave_out(&mut ready, &mut left_out, |f| f.built.id == id, &why);
+                }
+            }
+            None => {
+                let why = match errors {
+                    Ok(places) => format!(
+                        "the game didn't compile with the chosen mods: {}",
+                        places.first().map(|p| p.message.as_str()).unwrap_or("")
+                    ),
+                    Err(text) => format!("cargo check failed: {}", last_line(&text)),
+                };
+                leave_out(&mut ready, &mut left_out, |_| true, &why);
+            }
+        }
     }
     let mut built = Vec::new();
-    for f in fetched {
-        match place(&f, &mods_dir, &package) {
-            Ok(package_name) => built.push(Built {
-                package: package_name,
-                ..f.built
-            }),
+    for f in ready {
+        // The game reads it again at start, by this name (`runtime::Runtime::load`).
+        let shipped = package.join(&f.built.id);
+        match fs::copy(&f.hmod, &shipped)
+            .map_err(|e| format!("package: {e}"))
+            .and_then(|_| {
+                horizon_mod_package::packages::read_native(&shipped).map_err(|e| e.to_string())
+            }) {
+            Ok(_) => built.push(f.built),
             Err(why) => left_out.push((f.built.id, why)),
         }
     }
 
-    let base =
-        fs::read_to_string(crate_dir.join("Cargo.toml")).expect("read xbox/native-mods/Cargo.toml");
-    fs::write(crate_dir.join("Cargo.toml"), crate_toml(&base, &built)).expect("write Cargo.toml");
-    fs::write(crate_dir.join("src/list.rs"), list_rs(&built)).expect("write src/list.rs");
+    write_crate(&crate_dir, &built);
+    // The build cache's timestamps would hide these edits from cargo in a later build that
+    // doesn't make them (xbox/tools/ci_mtimes.py reads this list and has them rebuilt).
+    edited.push(crate_dir.join("Cargo.toml"));
+    edited.push(crate_dir.join("src/list.rs"));
+    let list: String = edited
+        .iter()
+        .filter_map(|p| p.strip_prefix(&root).ok())
+        .map(|p| format!("{}\n", p.to_string_lossy().replace('\\', "/")))
+        .collect();
+    let marker = root.join("horizon/target/native-edited.txt");
+    if fs::create_dir_all(root.join("horizon/target")).is_ok() {
+        let _ = fs::write(marker, list);
+    }
 
     let summary = summary(&built, &left_out);
     print!("{summary}");
     append_env("GITHUB_STEP_SUMMARY", &summary);
     append_env("GITHUB_OUTPUT", &format!("count={}\n", built.len()));
+}
+
+/// The last line of `text` that says something.
+fn last_line(text: &str) -> String {
+    let line = text
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("");
+    line.trim().trim_start_matches("error: ").to_owned()
+}
+
+/// `xbox/native-mods` naming the mods `built`.
+fn write_crate(crate_dir: &Path, built: &[Built]) {
+    let base =
+        fs::read_to_string(crate_dir.join("Cargo.toml")).expect("read xbox/native-mods/Cargo.toml");
+    fs::write(crate_dir.join("Cargo.toml"), crate_toml(&base, built)).expect("write Cargo.toml");
+    fs::write(crate_dir.join("src/list.rs"), list_rs(built)).expect("write src/list.rs");
 }
 
 /// Downloads `url` with curl (on the build machines, and it uses the system's certificates),
@@ -160,20 +268,445 @@ fn fetch(index: &Index, id: &str, work: &Path) -> Result<Fetched, String> {
     })
 }
 
-/// Unpacks a mod's source for the build and its package for the app. Returns its Cargo name.
-fn place(f: &Fetched, mods_dir: &Path, package: &Path) -> Result<String, String> {
+/// Leaves out each mod whose required mods are left out: it can't start either.
+fn prune(mods: &mut Vec<Fetched>, left_out: &mut Vec<(String, String)>) {
+    loop {
+        let ids: Vec<String> = mods.iter().map(|f| f.built.id.clone()).collect();
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        let Some(n) = mods
+            .iter()
+            .position(|f| !missing(&f.manifest, &ids).is_empty())
+        else {
+            break;
+        };
+        let f = mods.remove(n);
+        let needs = missing(&f.manifest, &ids).join(", ");
+        left_out.push((f.built.id, format!("it needs {needs}: add it to the list")));
+    }
+}
+
+/// What a round of [`edit_game`] wrote into the checkout: each file as it was before (`None`:
+/// it was new), so the next round starts from Horizon's own source again.
+type Originals = Vec<(PathBuf, Option<Vec<u8>>)>;
+
+fn restore(originals: Originals) {
+    for (path, bytes) in originals.into_iter().rev() {
+        let _ = match bytes {
+            Some(bytes) => fs::write(&path, bytes),
+            None => fs::remove_file(&path),
+        };
+    }
+}
+
+fn remember(originals: &mut Originals, path: PathBuf) {
+    if !originals.iter().any(|(p, _)| *p == path) {
+        let bytes = fs::read(&path).ok();
+        originals.push((path, bytes));
+    }
+}
+
+/// The game-edit tool and its folders, made once per run.
+struct Stage {
+    tool: PathBuf,
+    export: PathBuf,
+    bundles: PathBuf,
+    out: PathBuf,
+    /// Each mod's edits alone, as [`Stage::alone`] found them: the files they change.
+    alone: std::collections::HashMap<String, Vec<String>>,
+}
+
+impl Stage {
+    fn new(root: &Path, work: &Path) -> Result<Self, String> {
+        let tool =
+            tool(root).map_err(|why| format!("the game-edit tool couldn't be built: {why}"))?;
+        let stage = work.join("mixins");
+        let export = stage.join("src/horizon");
+        mixins::export(&root.join("horizon"), &export, |dir| {
+            let me = std::env::current_exe().map_err(|e| e.to_string())?;
+            run(Command::new(me)
+                .arg(MATERIALIZE)
+                .arg(dir)
+                .stdout(std::process::Stdio::null()))
+        })
+        .map_err(|why| format!("Horizon's source couldn't be staged: {why}"))?;
+        Ok(Self {
+            tool,
+            export,
+            bundles: stage.join("mods"),
+            out: stage.join("out"),
+            alone: Default::default(),
+        })
+    }
+
+    /// The files mod `id`'s edits change when applied alone (its bundle is already written).
+    fn alone(&mut self, id: &str) -> Vec<String> {
+        if let Some(files) = self.alone.get(id) {
+            return files.clone();
+        }
+        let one = self.out.with_file_name("one");
+        let _ = fs::remove_dir_all(&one);
+        let files = mixins::copy_dir(&self.bundles.join(id), &one.join("mods").join(id))
+            .and_then(|()| {
+                apply(
+                    &self.tool,
+                    &self.export,
+                    &one.join("mods"),
+                    &one.join("out"),
+                )
+            })
+            .and_then(|()| mixins::changed(&self.export, &one.join("out")))
+            .unwrap_or_default();
+        self.alone.insert(id.to_owned(), files.clone());
+        files
+    }
+}
+
+/// Applies the game edits of the mods in `ready` that make any to `horizon/`, and makes the
+/// changed crates depend on those mods. A mod whose edits don't apply is left out (with the
+/// mods that need it) and the rest are applied again without it. Returns what it overwrote.
+fn edit_game(
+    root: &Path,
+    stage: &mut Option<Result<Stage, String>>,
+    ready: &mut Vec<Fetched>,
+    left_out: &mut Vec<(String, String)>,
+) -> Originals {
+    let mut originals = Originals::new();
+    if !ready.iter().any(|f| mixins::edits_code(&f.manifest)) {
+        return originals;
+    }
+    let stage = match stage
+        .get_or_insert_with(|| Stage::new(root, &root.join("xbox/native-mods/mods/.work")))
+    {
+        Ok(stage) => stage,
+        Err(why) => {
+            leave_out(ready, left_out, |f| mixins::edits_code(&f.manifest), why);
+            return originals;
+        }
+    };
+    let mods_dir = root.join("xbox/native-mods/mods");
+    let horizon = root.join("horizon");
+    let out = stage.out.join("horizon");
+    let changed = loop {
+        let code: Vec<&Fetched> = ready
+            .iter()
+            .filter(|f| mixins::edits_code(&f.manifest))
+            .collect();
+        if code.is_empty() {
+            return originals;
+        }
+        let _ = fs::remove_dir_all(&stage.bundles);
+        let _ = fs::remove_dir_all(&stage.out);
+        let mut failed = None;
+        for f in &code {
+            let unpacked = mods_dir.join(&f.built.id);
+            if let Err(why) =
+                mixins::bundle(&f.manifest, &unpacked, &stage.bundles.join(&f.built.id))
+            {
+                failed = Some((f.built.id.clone(), why));
+                break;
+            }
+        }
+        if failed.is_none() {
+            match apply(&stage.tool, &stage.export, &stage.bundles, &out) {
+                Ok(()) => match mixins::changed(&stage.export, &out) {
+                    Ok(changed) => break changed,
+                    Err(why) => {
+                        leave_out(ready, left_out, |f| mixins::edits_code(&f.manifest), &why);
+                        return originals;
+                    }
+                },
+                Err(error) => match mixins::failed_mod(&error) {
+                    Some(id) if code.iter().any(|f| f.built.id == id) => {
+                        failed = Some((id, mixins::reason(&error)));
+                    }
+                    _ => {
+                        let why = mixins::reason(&error);
+                        leave_out(ready, left_out, |f| mixins::edits_code(&f.manifest), &why);
+                        return originals;
+                    }
+                },
+            }
+        }
+        if let Some((id, why)) = failed {
+            leave_out(ready, left_out, |f| f.built.id == id, &why);
+        }
+    };
+    let code: Vec<&Fetched> = ready
+        .iter()
+        .filter(|f| mixins::edits_code(&f.manifest))
+        .collect();
+    for file in &changed {
+        remember(&mut originals, horizon.join(file));
+    }
+    let result = mixins::copy_back(&changed, &out, &horizon).and_then(|()| {
+        let mut crates: Vec<String> = changed
+            .iter()
+            .flat_map(|file| mixins::crates_of(&stage.export, file))
+            .collect();
+        crates.sort();
+        crates.dedup();
+        for name in &crates {
+            let cargo = horizon.join("crates").join(name).join("Cargo.toml");
+            remember(&mut originals, cargo.clone());
+            let mut text =
+                fs::read_to_string(&cargo).map_err(|e| format!("{}: {e}", cargo.display()))?;
+            for f in &code {
+                let mod_cargo = mods_dir.join(&f.built.id).join("Cargo.toml");
+                let lib =
+                    mixins::lib_name(&fs::read_to_string(&mod_cargo).map_err(|e| e.to_string())?)?;
+                let path = format!("{MODS_FROM_CRATE}{}", f.built.id);
+                text = mixins::add_dependency(&text, &lib, &f.built.package, &path)?;
+            }
+            fs::write(&cargo, text).map_err(|e| format!("{}: {e}", cargo.display()))?;
+            println!("game edits: {name} now uses {} mod crates", code.len());
+        }
+        println!("game edits: {} files changed", changed.len());
+        Ok(())
+    });
+    if let Err(why) = result {
+        restore(std::mem::take(&mut originals));
+        leave_out(
+            ready,
+            left_out,
+            |f| mixins::edits_code(&f.manifest),
+            &format!("its game edits couldn't be copied in: {why}"),
+        );
+    }
+    originals
+}
+
+/// Leaves out the mods in `ready` that `pick` picks, saying `why`, and the mods that need them.
+fn leave_out(
+    ready: &mut Vec<Fetched>,
+    left_out: &mut Vec<(String, String)>,
+    pick: impl Fn(&Fetched) -> bool,
+    why: &str,
+) {
+    let (out, kept): (Vec<_>, Vec<_>) = ready.drain(..).partition(|f| pick(f));
+    *ready = kept;
+    left_out.extend(out.into_iter().map(|f| (f.built.id, why.to_owned())));
+    prune(ready, left_out);
+}
+
+/// `cargo check` of the game with the chosen mods, as the build will compile it (on the build
+/// machine's own target, which is quicker and fails the same way). `SUNSET_CHECK_FEATURES`
+/// names the game's features (CI: the build's); `SUNSET_SKIP_CHECK=1` skips it.
+/// `Ok` when it compiles; otherwise each error's place (file, line) and its message, or why
+/// the check couldn't run at all.
+fn check(root: &Path) -> Result<(), Result<Vec<mixins::Place>, String>> {
+    let mut cmd = Command::new("cargo");
+    cmd.args([
+        "check",
+        "--message-format=json",
+        "-p",
+        "horizon-game",
+        "--no-default-features",
+    ]);
+    if let Ok(features) = std::env::var("SUNSET_CHECK_FEATURES")
+        && !features.trim().is_empty()
+    {
+        cmd.args(["--features", features.trim()]);
+    }
+    cmd.arg("--manifest-path")
+        .arg(root.join("horizon/Cargo.toml"));
+    println!("checking that the game compiles with the chosen mods");
+    let out = cmd.output().map_err(|e| Err(format!("cargo check: {e}")))?;
+    let out = if out.status.success() {
+        // The mods the console reaches only through xbox/native-mods (a UWP-only dependency of
+        // the game, so not in the check above), sharing its build folder.
+        let target = std::env::var_os("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| root.join("horizon/target"));
+        let mut cmd = Command::new("cargo");
+        cmd.args(["check", "--message-format=json", "--manifest-path"])
+            .arg(root.join("xbox/native-mods/Cargo.toml"))
+            .arg("--target-dir")
+            .arg(target);
+        let out = cmd.output().map_err(|e| Err(format!("cargo check: {e}")))?;
+        if out.status.success() {
+            return Ok(());
+        }
+        out
+    } else {
+        out
+    };
+    let errors = mixins::errors(&String::from_utf8_lossy(&out.stdout));
+    if errors.is_empty() {
+        return Err(Err(String::from_utf8_lossy(&out.stderr).into_owned()));
+    }
+    Err(Ok(errors))
+}
+
+/// The mods in `ready` that the check's `errors` come from, each with the first error it
+/// caused; `None` when an error can't be put down to any of them.
+fn culprits(
+    root: &Path,
+    stage: &mut Option<Result<Stage, String>>,
+    ready: &[Fetched],
+    errors: &[mixins::Place],
+) -> Option<Vec<(String, String)>> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for error in errors {
+        let mut found: Vec<String> = ready
+            .iter()
+            .filter(|f| {
+                error
+                    .file
+                    .contains(&format!("native-mods/mods/{}/", f.built.id))
+            })
+            .map(|f| f.built.id.clone())
+            .collect();
+        if found.is_empty()
+            && let Some(Ok(stage)) = stage.as_mut()
+        {
+            let file = error.file.replace('\\', "/");
+            let file = file.split("horizon/").last().unwrap_or(&file).to_owned();
+            let touched: Vec<&Fetched> = ready
+                .iter()
+                .filter(|f| mixins::edits_code(&f.manifest))
+                .filter(|f| stage.alone(&f.built.id).contains(&file))
+                .collect();
+            let text = fs::read_to_string(root.join("horizon").join(&file)).unwrap_or_default();
+            let names = mixins::names_around(&text, error.line);
+            let named: Vec<&&Fetched> = touched
+                .iter()
+                .filter(|f| mixins::names_any(&f.manifest, &names))
+                .collect();
+            found = if named.is_empty() {
+                touched.iter().collect::<Vec<_>>()
+            } else {
+                named
+            }
+            .into_iter()
+            .map(|f| f.built.id.clone())
+            .collect();
+        }
+        if found.is_empty() {
+            return None;
+        }
+        for id in found {
+            if !out.iter().any(|(o, _)| *o == id) {
+                out.push((id, error.message.clone()));
+            }
+        }
+    }
+    Some(out)
+}
+
+/// `horizon-mixins apply`: the bundles in `mods` applied to `export`, staged into `out`.
+fn apply(tool: &Path, export: &Path, mods: &Path, out: &Path) -> Result<(), String> {
+    let run = Command::new(tool)
+        .arg("apply")
+        .arg("--workspace")
+        .arg(export)
+        .arg("--mods")
+        .arg(mods)
+        .arg("--out")
+        .arg(out)
+        .output()
+        .map_err(|e| format!("horizon-mixins: {e}"))?;
+    if run.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&run.stderr),
+        String::from_utf8_lossy(&run.stdout)
+    ))
+}
+
+/// horizon-mixins with Horizon's patch and Sunset's: `SUNSET_MIXINS_TOOL`, or built from its
+/// pinned commit once into `xbox/native-mods/mixins-tool/`.
+fn tool(root: &Path) -> Result<PathBuf, String> {
+    if let Some(tool) = std::env::var_os("SUNSET_MIXINS_TOOL") {
+        return Ok(PathBuf::from(tool));
+    }
+    use horizon_mod_package::mixins_tool::{PATCH, REV};
+    let ours = fs::read_to_string(root.join("xbox/native-gen/mixins-sunset.patch"))
+        .map_err(|e| format!("mixins-sunset.patch: {e}"))?;
+    let dir = root.join("xbox/native-mods/mixins-tool");
+    let exe = dir.join("target/release").join(if cfg!(windows) {
+        "horizon-mixins.exe"
+    } else {
+        "horizon-mixins"
+    });
+    let made = dir.join(".made");
+    let pin = format!(
+        "{REV}\n{}\n{}",
+        PATCH.replace('\r', ""),
+        ours.replace('\r', "")
+    );
+    if exe.is_file() && fs::read_to_string(&made).is_ok_and(|m| m == pin) {
+        return Ok(exe);
+    }
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let git = |args: &[&str]| {
+        run(Command::new("git")
+            .args(["-c", "core.autocrlf=false", "-C"])
+            .arg(&dir)
+            .args(args))
+    };
+    git(&["init", "-q"])?;
+    git(&["fetch", "-q", "--depth", "1", MIXINS_GIT, REV])?;
+    git(&["checkout", "-q", "FETCH_HEAD"])?;
+    for patch in [PATCH.replace('\r', ""), ours.replace('\r', "")] {
+        horizon_mod_package::mixins_tool::apply(&dir, &patch)?;
+    }
+    println!("building horizon-mixins ({})", &REV[..12]);
+    run(Command::new("cargo")
+        .args([
+            "build",
+            "--release",
+            "--locked",
+            "-p",
+            "horizon-mixins-cli",
+            "--manifest-path",
+        ])
+        .arg(dir.join("Cargo.toml"))
+        .arg("--target-dir")
+        .arg(dir.join("target")))?;
+    fs::write(&made, pin).map_err(|e| e.to_string())?;
+    Ok(exe)
+}
+
+fn run(cmd: &mut Command) -> Result<(), String> {
+    let out = cmd.output().map_err(|e| format!("{cmd:?}: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    Err(format!(
+        "{cmd:?}: {}",
+        String::from_utf8_lossy(&out.stderr).trim()
+    ))
+}
+
+/// Unpacks a mod's source for the build. Returns its Cargo name.
+fn place(f: &Fetched, mods_dir: &Path) -> Result<String, String> {
     let dir = mods_dir.join(&f.built.id);
     unpack(&f.hmod, &dir)?;
     let cargo = dir.join("Cargo.toml");
     let text =
         fs::read_to_string(&cargo).map_err(|_| "its package has no Cargo.toml".to_owned())?;
-    let (name, text) = adapt_cargo(&text, ROOT_FROM_MOD)?;
+    let (name, text, mut inner) = adapt_crate(&text, ROOT_FROM_MOD, "")?;
     fs::write(&cargo, text).map_err(|e| format!("{}: {e}", cargo.display()))?;
     let _ = fs::remove_file(dir.join("Cargo.lock"));
-    // The game reads it again at start, by this name (`runtime::Runtime::load`).
-    let shipped = package.join(&f.built.id);
-    fs::copy(&f.hmod, &shipped).map_err(|e| format!("package: {e}"))?;
-    horizon_mod_package::packages::read_native(&shipped).map_err(|e| e.to_string())?;
+    // Crates of its own the mod ships inside its package, adapted the same way.
+    let mut done: Vec<String> = Vec::new();
+    while let Some(here) = inner.pop() {
+        if done.contains(&here) {
+            continue;
+        }
+        let cargo = dir.join(&here).join("Cargo.toml");
+        let text = fs::read_to_string(&cargo)
+            .map_err(|_| format!("its package has no {here}/Cargo.toml"))?;
+        let root = format!("{ROOT_FROM_MOD}{}", "../".repeat(here.split('/').count()));
+        let (_, text, more) = adapt_crate(&text, &root, &here)?;
+        fs::write(&cargo, text).map_err(|e| format!("{}: {e}", cargo.display()))?;
+        let _ = fs::remove_file(dir.join(&here).join("Cargo.lock"));
+        inner.extend(more);
+        done.push(here);
+    }
     Ok(name)
 }
 
