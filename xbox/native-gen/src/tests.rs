@@ -196,3 +196,21 @@ fn an_error_line_is_traced_to_the_code_a_mod_wrote() {
     assert!(!mixins::code_from("    let h = game.other();", dir.path()));
     assert!(!mixins::code_from("    }", dir.path()));
 }
+
+#[test]
+fn a_written_out_module_list_goes_back_to_its_include() {
+    let original =
+        "mod host;\ninclude!(concat!(env!(\"OUT_DIR\"), \"/game_modules.rs\"));\nfn f() {}\n";
+    let staged = "mod host;\n#[path = \"game/a.rs\"]\nmod a;\n#[path = \"game/b.rs\"]\npub(crate) mod b;\nfn f() {}\n";
+    let edited = "mod host;\n#[path = \"game/a.rs\"]\nmod a;\n#[path = \"game/b.rs\"]\npub(crate) mod b;\nmod support {\n    fn s() {}\n}\nfn f() {\n    g();\n}\n";
+    let out = mixins::unmaterialize(original, staged, edited).unwrap();
+    assert!(
+        out.contains("include!(concat!(env!(\"OUT_DIR\"), \"/game_modules.rs\"));"),
+        "{out}"
+    );
+    assert!(!out.contains("mod a;") && !out.contains("mod b;"), "{out}");
+    assert!(
+        out.contains("mod host;") && out.contains("mod support") && out.contains("g();"),
+        "{out}"
+    );
+}

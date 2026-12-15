@@ -439,7 +439,7 @@ fn edit_game(
     for file in &changed {
         remember(&mut originals, horizon.join(file));
     }
-    let result = mixins::copy_back(&changed, &out, &horizon).and_then(|()| {
+    let result = mixins::copy_back(&changed, &out, &stage.export, &horizon).and_then(|()| {
         let mut crates: Vec<String> = changed
             .iter()
             .flat_map(|file| mixins::crates_of(&stage.export, file))
@@ -592,6 +592,18 @@ fn culprits(
             .map(|f| f.built.id.clone())
             .collect();
         }
+        println!(
+            "check: {}:{}: {} [{}] -> {}",
+            error.file,
+            error.line,
+            error.message,
+            error.code.trim(),
+            if found.is_empty() {
+                "no mod".to_owned()
+            } else {
+                found.join(", ")
+            }
+        );
         if found.is_empty() {
             return None;
         }

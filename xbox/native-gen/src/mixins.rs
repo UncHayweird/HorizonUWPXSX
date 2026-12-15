@@ -213,8 +213,16 @@ pub fn changed(before: &Path, out: &Path) -> Result<Vec<String>, String> {
 }
 
 /// Copies the source files `names` from the tool's output `out` into Horizon's tree `horizon`.
-/// Only Rust sources: a manifest change would undo [`export`]'s edits and isn't expected.
-pub fn copy_back(names: &[String], out: &Path, horizon: &Path) -> Result<(), String> {
+/// Only Rust sources: a manifest change would undo [`export`]'s edits and isn't expected. A
+/// file whose module list [`export`] wrote out (`staged`, the tool's input) gets its
+/// `include!` back ([`unmaterialize`]): Horizon's build script writes that list itself, with
+/// visibilities the written-out one doesn't have.
+pub fn copy_back(
+    names: &[String],
+    out: &Path,
+    staged: &Path,
+    horizon: &Path,
+) -> Result<(), String> {
     for name in names {
         if !name.ends_with(".rs") {
             return Err(format!(
@@ -222,10 +230,71 @@ pub fn copy_back(names: &[String], out: &Path, horizon: &Path) -> Result<(), Str
             ));
         }
         let to = horizon.join(name);
+        let edited = fs::read_to_string(out.join(name)).map_err(|e| format!("{name}: {e}"))?;
+        let text = match (
+            fs::read_to_string(&to),
+            fs::read_to_string(staged.join(name)),
+        ) {
+            (Ok(original), Ok(staged)) if original != staged => {
+                unmaterialize(&original, &staged, &edited).unwrap_or_else(|why| {
+                    println!("game edits: {name}: {why}; it keeps the written-out list");
+                    edited
+                })
+            }
+            _ => edited,
+        };
         fs::create_dir_all(to.parent().ok_or("bad file name")?).map_err(|e| e.to_string())?;
-        fs::copy(out.join(name), &to).map_err(|e| format!("{}: {e}", to.display()))?;
+        fs::write(&to, text).map_err(|e| format!("{}: {e}", to.display()))?;
     }
     Ok(())
+}
+
+/// `edited` (the tool's output for a file) with the module declarations that `staged` (its
+/// input) has and `original` (Horizon's file) doesn't taken out again, and `original`'s
+/// `include!`s put where they were: the declarations Horizon's build script generates.
+pub fn unmaterialize(original: &str, staged: &str, edited: &str) -> Result<String, String> {
+    let parse = |text: &str| syn::parse_file(text).map_err(|e| e.to_string());
+    let (original, staged, mut edited) = (parse(original)?, parse(staged)?, parse(edited)?);
+    let declared = |file: &syn::File| -> Vec<String> {
+        file.items
+            .iter()
+            .filter_map(|item| match item {
+                syn::Item::Mod(m) if m.content.is_none() => Some(m.ident.to_string()),
+                _ => None,
+            })
+            .collect()
+    };
+    let own = declared(&original);
+    let written: Vec<String> = declared(&staged)
+        .into_iter()
+        .filter(|m| !own.contains(m))
+        .collect();
+    let includes: Vec<syn::Item> = original
+        .items
+        .iter()
+        .filter(|item| matches!(item, syn::Item::Macro(m) if m.mac.path.is_ident("include")))
+        .cloned()
+        .collect();
+    if written.is_empty() || includes.is_empty() {
+        return Err("its module list couldn't be put back".into());
+    }
+    let mut at = None;
+    let mut n = 0;
+    edited.items.retain(|item| {
+        let drop = matches!(item, syn::Item::Mod(m) if m.content.is_none() && written.contains(&m.ident.to_string()));
+        if drop && at.is_none() {
+            at = Some(n);
+        }
+        if !drop {
+            n += 1;
+        }
+        !drop
+    });
+    let at = at.ok_or("its module list couldn't be put back")?;
+    for (k, item) in includes.into_iter().enumerate() {
+        edited.items.insert(at + k, item);
+    }
+    Ok(prettyplease::unparse(&edited))
 }
 
 /// The Horizon crates (their folders under `crates/`) whose sources include `file`: the one it
