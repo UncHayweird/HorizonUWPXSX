@@ -1,0 +1,14 @@
+[package]
+name = "sunset-native-mods"
+version = "0.1.0"
+edition = "2024"
+license = "LGPL-3.0-or-later"
+publish = false
+description = "The native mods a Sunset build compiles into the game (unofficial personal port): none unless the build names them"
+
+# Only UWP builds use it (horizon-game names it for target_vendor = "uwp"); it builds as a path
+# dependency of Horizon's. `xbox/native-gen` fills it in CI: it adds each chosen mod below as
+# `mod_<n>` (its source unpacked in `mods/`, which git ignores) and writes `src/list.rs`.
+[dependencies]
+mod_api = { package = "horizon-mod-api", path = "../../horizon/crates/horizon-mod-api" }
+# native-gen: mods

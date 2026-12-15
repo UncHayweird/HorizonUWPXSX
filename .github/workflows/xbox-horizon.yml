@@ -17,6 +17,9 @@ on:
   push:
     paths:
       - 'horizon/**'
+      - 'xbox/native-mods/**'
+      - 'xbox/native-gen/**'
+      - 'xbox/native-mods.txt'
       - 'xbox/uwp-host/**'
       - 'xbox/sunset-launcher/**'
       - 'xbox/AppxManifest.game.xml'
@@ -30,6 +33,9 @@ on:
   pull_request:
     paths:
       - 'horizon/**'
+      - 'xbox/native-mods/**'
+      - 'xbox/native-gen/**'
+      - 'xbox/native-mods.txt'
       - 'xbox/uwp-host/**'
       - 'xbox/sunset-launcher/**'
       - 'xbox/AppxManifest.game.xml'
@@ -40,7 +46,14 @@ on:
       - 'xbox/tools/build_dxc.ps1'
       - '.github/workflows/xbox-horizon.yml'
       - '.github/workflows/xbox-dxc.yml'
+  # Run workflow (also from the GitHub app): the native mods to compile into this build, by their
+  # registry ids, besides those in xbox/native-mods.txt (docs/xbox/NATIVE-MODS.md).
   workflow_dispatch:
+    inputs:
+      native_mods:
+        description: 'Native mods to build in (registry ids, separated by commas)'
+        required: false
+        default: ''
 
 permissions:
   contents: read
@@ -120,12 +133,29 @@ jobs:
       - name: Rebuild only what changed
         run: python xbox/tools/ci_mtimes.py horizon/target/built-from.txt "$(rustc --print sysroot)/lib/rustlib/src"
 
+      # Fetches and checks the named native mods from Horizon's registry and lists them in
+      # xbox/native-mods (xbox/native-gen); the ones it can't build are left out, with the reason
+      # on the run's page.
+      - name: Choose native mods
+        id: native
+        env:
+          NATIVE_MODS: ${{ inputs.native_mods }}
+        run: |
+          if ((-not $env:NATIVE_MODS) -and -not (Test-Path xbox/native-mods.txt)) {
+            "count=0" >> $env:GITHUB_OUTPUT
+            exit 0
+          }
+          cargo run --release --manifest-path xbox/native-gen/Cargo.toml --target-dir xbox/native-gen/target -- . "$env:NATIVE_MODS"
+
       - name: Build horizon-client
         working-directory: horizon
         env:
           XBOX_BUILD_ID: ${{ github.run_number }} (${{ github.sha }})
+          # Native mods bring crates Horizon's lock file doesn't list.
+          LOCKED: ${{ steps.native.outputs.count == '0' && '--locked' || '' }}
         run: |
-          cargo build --locked --profile fast -p horizon-game --no-default-features --features audio,controllers --target $env:TARGET "-Zbuild-std=std,panic_unwind"
+          $locked = @(if ($env:LOCKED) { '--locked' })
+          cargo build @locked --profile fast -p horizon-game --no-default-features --features audio,controllers --target $env:TARGET "-Zbuild-std=std,panic_unwind"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # Only after a whole build: a cut-short one keeps the older commit, so the next run
           # rebuilds everything changed since then.
@@ -158,7 +188,8 @@ jobs:
           SIGNING_PFX_PASSWORD: ${{ secrets.XBOX_SIGNING_PFX_PASSWORD }}
         run: |
           if (-not (Test-Path dxc/dxc-dist/dxcompiler.dll)) { throw "dxcompiler.dll is missing from the dxc job's artifact" }
-          $extra = (Get-ChildItem -File dxc/dxc-dist).FullName
+          $extra = @((Get-ChildItem -File dxc/dxc-dist).FullName)
+          if (Test-Path xbox/native-mods/package/horizon-native-mods/*) { $extra += (Resolve-Path xbox/native-mods/package/horizon-native-mods).Path }
           ./xbox/tools/package.ps1 -Exe "horizon/target/$env:TARGET/fast/horizon-client.exe" -Manifest AppxManifest.game.xml -ExeName horizon-client.exe -Name HorizonPort -Version "0.2.${{ github.run_number }}.0" -OutDir dist -Extra $extra
           Copy-Item dxc/dxc-check/import-check.txt dist/build-info/dxc-import-check.txt -ErrorAction SilentlyContinue
 

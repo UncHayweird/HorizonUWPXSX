@@ -123,6 +123,16 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
+## Build 33 (2026-12-15): native mods compiled in by CI
+
+A run of xbox-horizon can name registry native mods (input "Native mods to build in", or
+`xbox/native-mods.txt`); `xbox/native-gen` fetches and checks them, unpacks their source into
+`xbox/native-mods`, and the game's UWP `main` hands their hooks to Horizon's mod host
+(`horizon_game::main_with_native`). Their packages ship as `horizon-native-mods/<id>` beside the
+exe; the launcher's MODS shows them as BUILT IN. Mods that edit the game's own code are left out.
+Guide: [NATIVE-MODS.md](NATIVE-MODS.md). On Linux, appleskin_hzn, centered_crosshair, carryon and
+bridgingmod compiled together against `0d80655` (each made for another Horizon commit).
+
 ## Build 32 (2026-12-15): what GameInput sees
 
 Console test of build 31 (user, USB mouse plugged in, moved and clicked): no pointer. The log:

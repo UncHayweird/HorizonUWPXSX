@@ -32,6 +32,16 @@ open is closed:
   back starts afresh at the title with nothing lost. Closed: don't spend more on it.
 - Horizon's boot screen is replaced by the splash colour on Xbox (build 25).
 
+## Build 33: native mods built in CI
+
+The xbox-horizon workflow compiles the native mods a run names (workflow input "Native mods to
+build in", plus `xbox/native-mods.txt`) into the app: guide and details in
+[NATIVE-MODS.md](NATIVE-MODS.md). `xbox/native-gen` fetches and checks them from Horizon's
+registry and lists them in `xbox/native-mods` (empty in the repo); mods that edit the game's own
+code (`[[native.mixin]]` etc.) are left out with the reason. The launcher's MODS shows them as
+BUILT IN. Tested on Linux: appleskin_hzn, centered_crosshair, carryon and bridgingmod compile
+together against `0d80655`; accurate_placement (a mixin) is left out. Not yet on the console.
+
 ## Builds 31 and 32: mouse through GameInput, parked
 
 GameInput lists the USB mouse but the console never passes its movement or clicks to this app,
@@ -83,16 +93,9 @@ Store release needs Mojang's permission first; data-only mods fit, downloaded co
        one** by uploading to `LocalState\game\horizon-mods\`.
      - WebAssembly mods: same folder, wasmtime; untested. Fix first: `wasm module cache disabled:
        …\game\.horizon-cache/wasm: Access is denied`.
-     - Native mods: compiled from Rust on a PC; the console can't. Decided (user, 2026-12-14):
-       build them into the package in CI (`horizon/docs/native-mods.md`). The user is the only
-       player, so the list is theirs: a file of native mod ids in the repo (or a manual run's
-       input) that the xbox-horizon workflow compiles in; the user installs the new package.
-       Not loading downloaded native code at runtime. Start after build 30 passes.
-       When the repo is public, anyone does the same in their own fork, from the GitHub app on a
-       phone (Actions > Run workflow, mod ids as the input). Their fork needs Actions switched
-       on and, for updates over an earlier install, their own XBOX_SIGNING_PFX_* secrets
-       (without them package.ps1 makes a new self-signed certificate each build). Write a short
-       guide for that with the feature.
+     - Native mods: built into the package in CI (build 33, [NATIVE-MODS.md](NATIVE-MODS.md)).
+       Not loading downloaded native code at runtime. Later: mods with `[[native.mixin]]` and
+       friends (Horizon's launcher patches the game's source for those: `horizon-mixins`).
      - Horizon's in-game Mods page and Browse Mods are behind `horizon-extras`, which ground rule
        4 leaves out. Turning on just that page is the user's call.
    - If the title screen shows Horizon's name or logo, change that (ground rule 5).
@@ -124,6 +127,11 @@ Store release needs Mojang's permission first; data-only mods fit, downloaded co
    (relative deltas, buttons, wheel), fed into the UWP winit backend as `DeviceEvent::
    MouseMotion` plus a cursor position for menus. First step: log whether GameInput loads on
    the console and lists a mouse device; check the import audit accepts `GameInput.dll`.
+   Idea from the user (2026-12-15, an AI chat's summary): Bandit reportedly doesn't read the
+   console's USB mouse either; it takes mouse input over the local network from a second device
+   (a relay app on a PC, or a touchpad web page the app serves to a phone browser). A LAN relay
+   of our own would fit what builds 31 and 32 found. Copy nothing from Bandit (no code, names,
+   ports or formats). Not started: the user picks when.
 5. **Online sign-in**: waiting on Mojang approving the user's Azure app ([AZURE-SETUP.md](AZURE-SETUP.md)).
    Start only when the user says it's approved.
 6. **Series S and Xbox One.**

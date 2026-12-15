@@ -4,7 +4,7 @@
   UWP C runtime package.
 
 .DESCRIPTION
-  Makes a package layout (exe, the manifest as AppxManifest.xml, Assets, and any -Extra files beside the
+  Makes a package layout (exe, the manifest as AppxManifest.xml, Assets, and any -Extra files or folders beside the
   exe), packs it with MakeAppx, signs it with SignTool, and puts next to it:
     - the .cer of the signing certificate,
     - Dependencies\x64\Microsoft.VCLibs.x64.14.00.appx (the UWP C runtime the exe needs).
@@ -66,8 +66,9 @@ New-Item -ItemType Directory -Force (Join-Path $layout 'Assets') | Out-Null
 Copy-Item $Exe (Join-Path $layout $ExeName)
 Copy-Item (Join-Path $xbox 'Assets\*.png') (Join-Path $layout 'Assets')
 foreach ($file in $Extra) {
-  if (-not (Test-Path -PathType Leaf $file)) { throw "extra file not found: $file" }
-  Copy-Item $file $layout
+  # A folder goes in whole (the native mods' horizon-native-mods\).
+  if (-not (Test-Path $file)) { throw "extra file not found: $file" }
+  Copy-Item -Recurse $file $layout
   Write-Output "Beside the exe: $(Split-Path -Leaf $file)"
 }
 $manifest = Get-Content -Raw (Join-Path $xbox $Manifest)

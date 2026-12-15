@@ -59,13 +59,24 @@ pub fn give_menu_look() {
 /// (`horizon_platform::hooks::register`) before calling it. The menus get the platform's look
 /// first ([`give_menu_look`]); the engine alone draws vanilla's neutral one.
 pub fn main() {
+    main_with_native(Vec::new(), &[]);
+}
+
+/// [`main`] with native mods compiled into this executable: their hooks (`entries`) and what
+/// each was built as (`built`, read again from its package in `horizon-native-mods/` beside the
+/// executable as the game starts). The unofficial Xbox port's builds use it: a UWP app cannot
+/// load a mod library, so its build compiles the player's chosen mods in.
+pub fn main_with_native(
+    entries: Vec<mod_api::ModEntry>,
+    built: &'static [mod_api::__private::native::BuiltMod],
+) {
     give_menu_look();
     horizon_guest_stack::prepare_main();
     horizon_mod_host::exit_if_compile_child();
     let startup = horizon_client::entry::prepare();
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     std::hint::black_box(&horizon_mod_package::holder::CAPABILITY);
-    horizon_mod_host::main_with(Vec::new(), &[], &[], startup);
+    horizon_mod_host::main_with(entries, &[], built, startup);
 }
 
 /// Establish the executable main thread stack before initialization.

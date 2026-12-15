@@ -253,6 +253,7 @@ impl Launcher {
                 match &c.status {
                     Status::Ready => "can run",
                     Status::Blocked(why) => why,
+                    Status::BuiltIn => "built in",
                 }
             );
         }
@@ -599,7 +600,7 @@ impl Launcher {
         let Some(c) = self.checks.borrow().get(i).cloned() else {
             return;
         };
-        if !c.on && !c.can_turn_on() {
+        if (!c.on && !c.can_turn_on()) || c.status == Status::BuiltIn {
             return;
         }
         if let Err(e) = ::sunset_launcher::set_on(&self.dir(), &c.id, !c.on) {
@@ -955,6 +956,10 @@ impl Launcher {
             ),
             Status::Ready => ("Can run".to_owned(), GOOD),
             Status::Blocked(why) => (why.clone(), DUSK),
+            Status::BuiltIn => (
+                "Built into this build: always on, in every instance".to_owned(),
+                GOOD,
+            ),
         };
         let mut sy = y + 34.0;
         for l in f.wrap(atlas, &status, 12.0, w - icon - 220.0, 2) {
@@ -963,7 +968,7 @@ impl Launcher {
         }
         // The switch, or why there is none.
         let sw = [x + w - 150.0, y + (h - 32.0) / 2.0, 60.0, 32.0];
-        if c.on || c.can_turn_on() {
+        if c.status != Status::BuiltIn && (c.on || c.can_turn_on()) {
             let label = format!("{} {}", c.name, if c.on { "on" } else { "off" });
             let hit_rect = [sw[0] - 10.0, y, 160.0, h];
             let hovered = self.control(
@@ -998,6 +1003,8 @@ impl Launcher {
                 13.0,
                 TEXT,
             );
+        } else if c.status == Status::BuiltIn {
+            f.text(atlas, batch, "BUILT IN", sw[0], sw[1] + 10.0, 13.0, GOOD);
         } else {
             f.text(atlas, batch, "CAN'T RUN", sw[0], sw[1] + 10.0, 13.0, DUSK);
         }

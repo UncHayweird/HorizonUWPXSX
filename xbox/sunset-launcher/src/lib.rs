@@ -3,7 +3,8 @@
 //! the game's first page does it. This crate holds the parts that need no drawing:
 //!
 //! - [`check`]: every package in `horizon-mods/` and `horizon-native-mods/`, what kind it is,
-//!   whether it is on, and whether it can run in this build, with the reason when it can't.
+//!   whether it is on, and whether it can run in this build, with the reason when it can't; and
+//!   the native mods compiled into this build (`horizon-native-mods/` beside the executable).
 //! - [`play_blocker`]: the reason the game would refuse the switched-on mods at its next start
 //!   (Horizon's loader then quits at once), so the launcher can say so before that happens.
 //! - [`set_on`]: switch a mod on or off in `horizon-mods.txt`.
@@ -58,6 +59,8 @@ pub enum Status {
     Ready,
     /// It can't run in this build, for this reason.
     Blocked(String),
+    /// A native mod compiled into this build: always on, in every instance.
+    BuiltIn,
 }
 
 /// One installed package, as the launcher's Mods tab shows it.
@@ -89,12 +92,24 @@ impl ModCheck {
     }
 }
 
-/// The packages in the game folder's two mod folders, sorted by name.
+/// The packages in the game folder's two mod folders and the native mods built into this
+/// executable, sorted by name.
 pub fn check(game_dir: &Path) -> Vec<ModCheck> {
+    let built_dir = std::env::current_exe().map(|exe| exe.with_file_name(NATIVE_DIR));
+    check_with(game_dir, built_dir.as_deref().ok())
+}
+
+/// [`check`] with the built-in mods' folder given (`None`: no built-in mods).
+pub fn check_with(game_dir: &Path, built_dir: Option<&Path>) -> Vec<ModCheck> {
     let list = ModList::load(game_dir);
+    let built = built_dir.map(built_in).unwrap_or_default();
     let mut paths = find(&game_dir.join(DIR));
     paths.extend(find(&game_dir.join(NATIVE_DIR)));
     let mut checks: Vec<ModCheck> = paths.into_iter().map(|path| check_one(&list, path)).collect();
+    for c in checks.iter_mut().filter(|c| built.iter().any(|b| b.id == c.id)) {
+        c.status =
+            Status::Blocked("Built into this build already: this copy isn't used.".to_owned());
+    }
     // Two files with one id: the loader refuses both, so say so on both.
     let mut seen = BTreeSet::new();
     let duplicates: BTreeSet<String> =
@@ -105,10 +120,33 @@ pub fn check(game_dir: &Path) -> Vec<ModCheck> {
             c.id
         ));
     }
+    checks.extend(built);
     checks.sort_by(|a, b| {
         a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.path.cmp(&b.path))
     });
     checks
+}
+
+/// The native mods compiled into this build: their packages in `dir`, each named by its id.
+fn built_in(dir: &Path) -> Vec<ModCheck> {
+    let mut paths: Vec<PathBuf> =
+        std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).collect();
+    paths.sort();
+    paths
+        .into_iter()
+        .filter_map(|path| {
+            let m = Package::read(&path).ok()?.manifest;
+            Some(ModCheck {
+                name: if m.name.is_empty() { m.id.clone() } else { m.name.clone() },
+                id: m.id,
+                version: m.version,
+                kind: Kind::Native,
+                on: true,
+                status: Status::BuiltIn,
+                path,
+            })
+        })
+        .collect()
 }
 
 fn check_one(list: &ModList, path: PathBuf) -> ModCheck {
@@ -173,9 +211,10 @@ pub fn play_blocker(checks: &[ModCheck], game_dir: &Path) -> Option<String> {
         let Status::Blocked(why) = &c.status else { unreachable!() };
         return Some(format!("{} is on but can't run: {why}", c.name));
     }
+    // Built-in mods always load, so the others' rules count them.
     let packages: Vec<Package> = checks
         .iter()
-        .filter(|c| c.on && c.kind != Kind::Native)
+        .filter(|c| (c.on && c.kind != Kind::Native) || c.status == Status::BuiltIn)
         .filter_map(|c| Package::read(&c.path).ok())
         .collect();
     let manifests: Vec<_> = packages.iter().map(|p| &p.manifest).collect();

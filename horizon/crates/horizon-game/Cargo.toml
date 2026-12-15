@@ -13,10 +13,14 @@ horizon-theme = { path = "../horizon-theme" }
 horizon-mod-package = { path = "../horizon-mod-package", default-features = false, features = ["index"] }
 
 horizon-mod-host = { path = "../horizon-mod-host", default-features = false }
+# Hooks of native mods compiled into the executable (`main_with_native`).
+mod-api = { package = "horizon-mod-api", path = "../horizon-mod-api" }
 
 # The unofficial Xbox port's UWP host (outside Horizon's tree, in the port repository's xbox/).
 [target.'cfg(target_vendor = "uwp")'.dependencies]
 xbox-uwp-host = { path = "../../../xbox/uwp-host" }
+# The native mods its CI build compiles in (none unless a build names them).
+sunset-native-mods = { path = "../../../xbox/native-mods" }
 
 [lints]
 workspace = true

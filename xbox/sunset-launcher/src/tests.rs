@@ -151,3 +151,27 @@ fn packs_are_listed_and_removed_by_plain_names_only() {
     assert!(packs::installed(game.path(), Folder::Resource).is_empty());
     assert!(packs::installed(game.path(), Folder::Shader).is_empty());
 }
+
+#[test]
+fn built_in_native_mods_are_always_on_and_an_instance_copy_is_unused() {
+    let game = tempfile::tempdir().unwrap();
+    let exe = tempfile::tempdir().unwrap();
+    let native = "[native]\ngame = \"26.3\"\nhorizon = \"f00125f61f794aaa3d4e950d301f353b35b6ee3d\"\nmixins = \"e59da9094f0c2fdda6c627fe9eff22dec6a906f0\"\n";
+    for root in [exe.path(), game.path()] {
+        let dir = package(root, NATIVE_DIR, "carryon", native);
+        fs::write(
+            dir.join("Cargo.toml"),
+            "[package]\nname = \"mod-carryon\"\nversion = \"1.0.0\"\n",
+        )
+        .unwrap();
+        fs::create_dir_all(dir.join("src")).unwrap();
+        fs::write(dir.join("src/lib.rs"), "").unwrap();
+    }
+    let checks = check_with(game.path(), Some(&exe.path().join(NATIVE_DIR)));
+    assert_eq!(checks.len(), 2);
+    let built = checks.iter().find(|c| c.status == Status::BuiltIn).unwrap();
+    assert!(built.on && !built.can_turn_on());
+    let copy = checks.iter().find(|c| c.status != Status::BuiltIn).unwrap();
+    let Status::Blocked(why) = &copy.status else { panic!() };
+    assert!(why.starts_with("Built into this build already"), "{why}");
+}

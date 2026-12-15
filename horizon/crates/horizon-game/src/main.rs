@@ -24,7 +24,10 @@ fn main() {
         horizon_game::set_arguments(folders.game_arguments());
         horizon_guest_stack::run_main(|| {
             std::hint::black_box(&GAME_IDENTITY);
-            horizon_game::main();
+            horizon_game::main_with_native(
+                sunset_native_mods::entries(),
+                sunset_native_mods::BUILT,
+            );
         });
     });
 }

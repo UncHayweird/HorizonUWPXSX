@@ -2709,11 +2709,13 @@ dependencies = [
  "horizon-client",
  "horizon-core",
  "horizon-guest-stack",
+ "horizon-mod-api",
  "horizon-mod-host",
  "horizon-mod-package",
  "horizon-protocol",
  "horizon-theme",
  "serde_json",
+ "sunset-native-mods",
  "tempfile",
  "winresource",
  "xbox-uwp-host",
@@ -6551,6 +6553,13 @@ dependencies = [
  "horizon-release-sign",
  "ureq",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "sunset-native-mods"
+version = "0.1.0"
+dependencies = [
+ "horizon-mod-api",
 ]
 
 [[package]]
