@@ -120,7 +120,7 @@ Store release needs Mojang's permission first; data-only mods fit, downloaded co
    Update UPSTREAM-CHANGES.md's base commit on each merge. With item 2 (updates from the
    launcher), the console then updates itself. A new Minecraft version still needs the game data
    prepared again on the user's PC; the user isn't concerned about that for now (waiting on Mojang).
-4. **Mouse (parked 2026-12-15 after builds 31 and 32; user asked 2026-12-14).** Builds 4 and 8 got nothing
+4. **Mouse (parked for good by the user, 2026-12-15).** Builds 4 and 8 got nothing
    from a USB mouse through CoreWindow (no pointer events, no `MouseDevice.MouseMoved`). The
    user says a USB mouse works in Bandit Launcher on the same console. Its README says its
    input goes through Microsoft's GameInput API (gamepads named; its USB-mouse build isn't
@@ -139,6 +139,9 @@ Store release needs Mojang's permission first; data-only mods fit, downloaded co
    support itself; only titles Microsoft put on its list get it. Bandit likely matches that
    list by package identity; we won't borrow another app's identity. Choices put to the user:
    our own phone touchpad over Wi-Fi, or park the mouse.
+   **Decided (user, 2026-12-15): mouse parked.** Their public docs confirm the native-mouse
+   build packages under another company's app identity; not for Sunset. Don't reopen unless
+   the user asks (a phone touchpad of our own stays possible).
 5. **Online sign-in**: waiting on Mojang approving the user's Azure app ([AZURE-SETUP.md](AZURE-SETUP.md)).
    Start only when the user says it's approved.
 6. **Series S and Xbox One.**
