@@ -2394,23 +2394,27 @@ impl Game<'_> {
 
     /// Sunset (Xbox port): the mouse's pointer, which the console doesn't draw. Shown over the
     /// menus once a USB mouse has moved (read through GameInput by the port's winit), unless the
-    /// pointer is captured for play or the controller has the menu.
-    #[cfg(all(target_os = "windows", target_vendor = "uwp"))]
+    /// pointer is captured for play or the controller has the menu. Nothing elsewhere.
     pub(in crate::game) fn draw_console_mouse(&self, batch: &mut HudBatch) {
-        if self.captured || self.pad.in_use || !winit::platform::windows::mouse_seen() {
-            return;
+        #[cfg(all(target_os = "windows", target_vendor = "uwp"))]
+        {
+            if self.captured || self.pad.in_use || !winit::platform::windows::mouse_seen() {
+                return;
+            }
+            use horizon_client::pad_cursor;
+            let (left, top) = pad_cursor::origin(self.cursor);
+            batch.sprite_scaled(
+                &self.gui.atlas,
+                pad_cursor::SPRITE,
+                left,
+                top,
+                pad_cursor::DRAWN,
+                pad_cursor::DRAWN,
+                u32::MAX,
+            );
         }
-        use horizon_client::pad_cursor;
-        let (left, top) = pad_cursor::origin(self.cursor);
-        batch.sprite_scaled(
-            &self.gui.atlas,
-            pad_cursor::SPRITE,
-            left,
-            top,
-            pad_cursor::DRAWN,
-            pad_cursor::DRAWN,
-            u32::MAX,
-        );
+        #[cfg(not(all(target_os = "windows", target_vendor = "uwp")))]
+        let _ = batch;
     }
 
     /// The pad's cursor (pointer mode) or focus highlight (focus mode), and

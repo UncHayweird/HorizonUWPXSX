@@ -92,8 +92,20 @@ fn main() {
     let mut stage = None;
     let skip = std::env::var("SUNSET_SKIP_CHECK").is_ok_and(|v| v == "1");
     let mut edited: Vec<PathBuf> = Vec::new();
+    // Game items a mod's code calls that this build's Horizon keeps private (a newer Horizon
+    // than the mod's): made `pub` after each round's edits.
+    let mut widen: Vec<(PathBuf, String)> = Vec::new();
     for round in 1.. {
-        let originals = edit_game(&root, &mut stage, &mut ready, &mut left_out);
+        let mut originals = edit_game(&root, &mut stage, &mut ready, &mut left_out);
+        for (path, name) in &widen {
+            remember(&mut originals, path.clone());
+            if let Some(text) = fs::read_to_string(path)
+                .ok()
+                .and_then(|t| mixins::widened(&t, name))
+            {
+                let _ = fs::write(path, text);
+            }
+        }
         let chosen: Vec<Built> = ready.iter().map(|f| f.built.clone()).collect();
         write_crate(&crate_dir, &chosen);
         if ready.is_empty() || skip {
@@ -107,12 +119,33 @@ fn main() {
             }
             Err(errors) => errors,
         };
+        // Private items first: that's this build's Horizon, not the mod.
+        if let Ok(places) = &errors
+            && round < 16
+        {
+            let more = private_items(&root, places, &widen);
+            if !more.is_empty() {
+                for (path, name) in &more {
+                    let shown = path
+                        .strip_prefix(&root)
+                        .unwrap_or(path)
+                        .display()
+                        .to_string();
+                    println!(
+                        "check: `{name}` ({shown}) is private; a mod's code calls it: made pub"
+                    );
+                }
+                widen.extend(more);
+                restore(originals);
+                continue;
+            }
+        }
         // Blame first: it reads the edited files at the lines the errors name.
         let blamed = match &errors {
-            Ok(places) if round < 10 => culprits(&root, &mut stage, &ready, places),
+            Ok(places) if round < 16 => culprits(&root, &mut stage, &ready, places),
             // Cargo itself refused (a mod's crate needs a newer Rust, a dependency it can't
             // resolve…): the mods whose packages its message names.
-            Err(text) if round < 10 => {
+            Err(text) if round < 16 => {
                 let named: Vec<(String, String)> = ready
                     .iter()
                     .filter(|f| {
@@ -289,6 +322,35 @@ fn prune(mods: &mut Vec<Fetched>, left_out: &mut Vec<(String, String)>) {
 
 /// What a round of [`edit_game`] wrote into the checkout: each file as it was before (`None`:
 /// it was new), so the next round starts from Horizon's own source again.
+/// The private items `places` name that Horizon's own sources define (and `widen` doesn't
+/// hold yet), with the file each is in.
+fn private_items(
+    root: &Path,
+    places: &[mixins::Place],
+    widen: &[(PathBuf, String)],
+) -> Vec<(PathBuf, String)> {
+    let crates = root.join("horizon/crates");
+    let mut out: Vec<(PathBuf, String)> = Vec::new();
+    for (file, name) in places.iter().filter_map(|p| p.private.clone()) {
+        // Cargo names a workspace file from the workspace's folder.
+        let path = Path::new(&file);
+        let path = if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            root.join("horizon").join(path)
+        };
+        let Ok(path) = path.canonicalize() else {
+            continue;
+        };
+        let inside = crates.canonicalize().is_ok_and(|c| path.starts_with(c));
+        let item = (path, name);
+        if inside && !widen.contains(&item) && !out.contains(&item) {
+            out.push(item);
+        }
+    }
+    out
+}
+
 type Originals = Vec<(PathBuf, Option<Vec<u8>>)>;
 
 fn restore(originals: Originals) {
@@ -417,7 +479,7 @@ fn edit_game(
                         return originals;
                     }
                 },
-                Err(error) => match mixins::failed_mod(&error) {
+                Err(error) => match mixins::failed_mod(&tool_said(&error)) {
                     Some(id) if code.iter().any(|f| f.built.id == id) => {
                         failed = Some((id, mixins::reason(&error)));
                     }
@@ -618,6 +680,14 @@ fn culprits(
         }
     }
     Some(out)
+}
+
+/// The tool's whole answer, printed on one line for whoever reads the log, and handed back.
+fn tool_said(error: &str) -> String {
+    let line = error.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cut = line.char_indices().nth(2000).map_or(line.len(), |(i, _)| i);
+    println!("game edits: horizon-mixins said: {}", &line[..cut]);
+    error.to_owned()
 }
 
 /// `horizon-mixins apply`: the bundles in `mods` applied to `export`, staged into `out`.

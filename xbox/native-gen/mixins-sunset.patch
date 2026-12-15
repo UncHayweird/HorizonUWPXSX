@@ -1,5 +1,59 @@
+diff --git a/crates/horizon-mixins-core/src/bridges.rs b/crates/horizon-mixins-core/src/bridges.rs
+index 39eb329..9d993c3 100644
+--- a/crates/horizon-mixins-core/src/bridges.rs
++++ b/crates/horizon-mixins-core/src/bridges.rs
+@@ -88,7 +88,15 @@ pub(crate) fn owner<'a>(index: &'a Index, id: &str) -> Result<&'a TypeDefinition
+             "bridge struct has an unexpanded attribute macro",
+         ));
+     }
+-    if !ty.item.generics.params.is_empty() || ty.item.generics.where_clause.is_some() {
++    // Sunset: lifetimes alone are fine (`Game<'a>`): the generated impl names them.
++    if ty
++        .item
++        .generics
++        .params
++        .iter()
++        .any(|p| !matches!(p, syn::GenericParam::Lifetime(_)))
++        || ty.item.generics.where_clause.is_some()
++    {
+         return Err(Diagnostic::new(
+             "E_BRIDGE_TARGET",
+             "generic bridge owner types are unsupported",
+@@ -103,12 +111,16 @@ pub(crate) fn type_id(module: &str, ty: &Type) -> Result<String> {
+             "bridge owner must be a concrete struct path",
+         ));
+     };
+-    if p.qself.is_some()
+-        || p.path
+-            .segments
++    // Sunset: an owner's lifetimes (`Game<'_>`) name the same type as without them.
++    let lifetimes_only = |a: &syn::PathArguments| match a {
++        syn::PathArguments::None => true,
++        syn::PathArguments::AngleBracketed(g) => g
++            .args
+             .iter()
+-            .any(|s| !matches!(s.arguments, syn::PathArguments::None))
+-    {
++            .all(|a| matches!(a, syn::GenericArgument::Lifetime(_))),
++        syn::PathArguments::Parenthesized(_) => false,
++    };
++    if p.qself.is_some() || p.path.segments.iter().any(|s| !lifetimes_only(&s.arguments)) {
+         return Err(Diagnostic::new(
+             "E_BRIDGE_TARGET",
+             "generic/qualified owner types are unsupported",
+@@ -289,7 +301,9 @@ pub fn plan(
+             }
+             BridgeKind::Invoke => unreachable!(),
+         };
+-        let generated: Item = syn::parse2(quote!(impl #owner_name { #method }))
++        let (impl_generics, type_generics, _) = ty.item.generics.split_for_impl();
++        let generated: Item =
++            syn::parse2(quote!(impl #impl_generics #owner_name #type_generics { #method }))
+             .map_err(|e| Diagnostic::new("E_BRIDGE_TARGET", e.to_string()))?;
+         (ty.id.clone(), ty.file.clone(), ty.node.clone(), generated)
+     };
 diff --git a/crates/horizon-mixins-core/src/index.rs b/crates/horizon-mixins-core/src/index.rs
-index 740c0dc..4aee189 100644
+index 740c0dc..2154ab7 100644
 --- a/crates/horizon-mixins-core/src/index.rs
 +++ b/crates/horizon-mixins-core/src/index.rs
 @@ -1,4 +1,4 @@
@@ -8,7 +62,20 @@ index 740c0dc..4aee189 100644
  use quote::ToTokens;
  use std::{
      collections::{BTreeMap, BTreeSet},
-@@ -401,14 +401,31 @@ impl Index {
+@@ -120,6 +120,12 @@ fn tool_attribute(path: &syn::Path) -> bool {
+ /// trusted to be what is written. Only attributes known to expand nothing pass.
+ pub fn macro_attributes(attrs: &[Attribute]) -> bool {
+     attrs.iter().any(|a| {
++        // Sunset: Horizon's `replaceable` marks a function a release build gives a replacement
++        // slot; in source it returns the item as written.
++        let path: Vec<String> = a.path().segments.iter().map(|s| s.ident.to_string()).collect();
++        if path == ["horizon_mod_api_macros", "replaceable"] {
++            return false;
++        }
+         let Some(name) = a.path().get_ident() else {
+             return !tool_attribute(a.path());
+         };
+@@ -401,14 +407,31 @@ impl Index {
                                  )
                                  .file(file));
                              };
@@ -42,7 +109,7 @@ index 740c0dc..4aee189 100644
                          } else {
                              let a = module_dir.join(format!("{}.rs", m.ident));
                              let b = module_dir.join(m.ident.to_string()).join("mod.rs");
-@@ -551,15 +568,57 @@ impl Index {
+@@ -551,15 +574,57 @@ impl Index {
          let Some((head, rest)) = target.split_once("::") else {
              return direct;
          };
@@ -103,7 +170,7 @@ index 740c0dc..4aee189 100644
      }
      pub fn resolve(&self, target: &str) -> Result<&Function> {
          if self
-@@ -633,6 +692,23 @@ impl Index {
+@@ -633,6 +698,23 @@ impl Index {
          }
      }
  }
@@ -127,3 +194,20 @@ index 740c0dc..4aee189 100644
  /// The names a function's parameters bind: `self`, each plain parameter and every name a
  /// destructuring pattern such as `(x, z): (f64, f64)` introduces.
  pub fn parameters(sig: &Signature) -> Result<BTreeSet<String>> {
+diff --git a/crates/horizon-mixins-core/src/modules.rs b/crates/horizon-mixins-core/src/modules.rs
+index fe21c82..135ecbd 100644
+--- a/crates/horizon-mixins-core/src/modules.rs
++++ b/crates/horizon-mixins-core/src/modules.rs
+@@ -156,8 +156,11 @@ fn glob_brings(
+     }
+     module.extend(rest);
+     let target = module.join("::");
++    // Sunset: a glob of a module the index doesn't hold as a file (an inline module, another
++    // crate's generated code) is taken not to bring a mod's own support module name: the module
++    // shadows a glob import anyway, and the build's compile check catches a real clash.
+     let Some(file) = file_of(&target) else {
+-        return true;
++        return false;
+     };
+     if depth > 8 || planned.iter().any(|(f, n)| *f == file && *n == name) {
+         return true;

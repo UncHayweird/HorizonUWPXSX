@@ -151,7 +151,8 @@ fn compile_errors_come_from_cargo_json() {
             file: "crates/c/src/game.rs".into(),
             line: 42,
             message: "mismatched types".into(),
-            code: String::new()
+            code: String::new(),
+            private: None,
         }]
     );
 }
@@ -234,4 +235,93 @@ fn a_game_file_keeps_its_module_headers() {
         mixins::with_headers(original, "fn f() {\n    g();\n}\n"),
         "// game-module-visibility: pub(crate)\nfn f() {\n    g();\n}\n"
     );
+}
+
+#[test]
+fn a_literal_include_is_written_out_for_the_tool_and_stays_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let hooks = dir.path().join("crates/game/src/hooks");
+    fs::create_dir_all(hooks.join("shared")).unwrap();
+    fs::write(
+        hooks.join("mod.rs"),
+        "include!(concat!(env!(\"OUT_DIR\"), \"/hook_modules.rs\"));\nuse a::B;\ninclude!(\"shared.rs\");\nfn after() {}\n",
+    )
+    .unwrap();
+    fs::write(
+        hooks.join("shared.rs"),
+        "//! Shared.\n#[path = \"shared/book.rs\"]\nmod book;\nfn list_native_mods() {}\n    include!(\"more.rs\");\n",
+    )
+    .unwrap();
+    fs::write(hooks.join("more.rs"), "fn more() {}").unwrap();
+    // Inner attributes can't sit mid-file: such a file stays included.
+    fs::write(hooks.join("attrs.rs"), "#![allow(dead_code)]\nfn a() {}\n").unwrap();
+    fs::write(
+        dir.path().join("crates/game/src/lib.rs"),
+        "include!(\"hooks/attrs.rs\");\n",
+    )
+    .unwrap();
+    mixins::inline_includes(dir.path()).unwrap();
+    let staged = fs::read_to_string(hooks.join("mod.rs")).unwrap();
+    assert_eq!(
+        staged,
+        "include!(concat!(env!(\"OUT_DIR\"), \"/hook_modules.rs\"));\nuse a::B;\n// Shared.\n#[path = \"shared/book.rs\"]\nmod book;\nfn list_native_mods() {}\nfn more() {}\nfn after() {}\n"
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("crates/game/src/lib.rs")).unwrap(),
+        "include!(\"hooks/attrs.rs\");\n"
+    );
+    // Back in the game: the generated list's include returns, `book` (the included file's own
+    // module) and the edited function stay.
+    let original_full = staged.clone();
+    let staged = staged.replace(
+        "include!(concat!(env!(\"OUT_DIR\"), \"/hook_modules.rs\"));\n",
+        "#[path = \"hooks/x.rs\"]\nmod x;\n",
+    );
+    let edited = staged.replace(
+        "fn list_native_mods() {}",
+        "fn list_native_mods() { row(); }",
+    );
+    let out = mixins::unmaterialize(&original_full, &staged, &edited).unwrap();
+    assert!(
+        out.contains("include!(concat!(env!(\"OUT_DIR\"), \"/hook_modules.rs\"));"),
+        "{out}"
+    );
+    assert!(
+        !out.contains("mod x;") && !out.contains("include!(\"shared.rs\")"),
+        "{out}"
+    );
+    assert!(out.contains("mod book;") && out.contains("row();"), "{out}");
+}
+
+#[test]
+fn a_private_item_a_mod_calls_is_found_and_made_pub() {
+    let e0624 = r#"{"reason":"compiler-message","message":{"message":"method `remote_block_reacts` is private","code":{"code":"E0624"},"level":"error","spans":[{"file_name":"crates/horizon-client/src/game/place.rs","line_start":9,"is_primary":true,"label":"private method","text":[{"text":"game.remote_block_reacts(x)"}]},{"file_name":"crates/horizon-client/src/game/network/remote/mod.rs","line_start":1435,"is_primary":false,"label":"private method defined here","text":[{"text":"fn remote_block_reacts("}]}],"children":[]}}"#;
+    let e0603 = r#"{"reason":"compiler-message","message":{"message":"function `totem::has_death_protection` is private","code":{"code":"E0603"},"level":"error","spans":[{"file_name":"../xbox/native-mods/mods/trinkets/src/lib.rs","line_start":3,"is_primary":true,"label":"private function","text":[{"text":"x"}]}],"children":[{"message":"the function `has_death_protection` is defined here","spans":[{"file_name":"crates/horizon-client/src/game/items/totem.rs","line_start":22,"is_primary":true}]}]}}"#;
+    let e0308 = r#"{"reason":"compiler-message","message":{"message":"mismatched types","code":{"code":"E0308"},"level":"error","spans":[{"file_name":"a.rs","line_start":1,"is_primary":true,"text":[{"text":"x"}]}],"children":[]}}"#;
+    let places = mixins::errors(&format!("{e0624}\n{e0603}\n{e0308}\n"));
+    let private: Vec<_> = places.iter().map(|p| p.private.clone()).collect();
+    assert_eq!(
+        private,
+        [
+            Some((
+                "crates/horizon-client/src/game/network/remote/mod.rs".to_owned(),
+                "remote_block_reacts".to_owned()
+            )),
+            Some((
+                "crates/horizon-client/src/game/items/totem.rs".to_owned(),
+                "has_death_protection".to_owned()
+            )),
+            None,
+        ]
+    );
+    let text = "impl Game<'_> {\n    fn remote_block_reacts(\n        &self,\n    ) {}\n    pub(in crate::game) const fn remote_block_reacts_too() {}\n    pub(super) fn has(&self) {}\n}\npub fn remote_block_reacts() {}\n";
+    assert_eq!(
+        mixins::widened(text, "remote_block_reacts").unwrap(),
+        "impl Game<'_> {\n    pub fn remote_block_reacts(\n        &self,\n    ) {}\n    pub(in crate::game) const fn remote_block_reacts_too() {}\n    pub(super) fn has(&self) {}\n}\npub fn remote_block_reacts() {}\n"
+    );
+    assert_eq!(
+        mixins::widened(text, "has").unwrap(),
+        text.replace("pub(super) fn has", "pub fn has")
+    );
+    assert_eq!(mixins::widened(text, "missing"), None);
 }

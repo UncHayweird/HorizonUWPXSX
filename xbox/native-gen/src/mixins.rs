@@ -157,7 +157,64 @@ pub fn export(
             }
         }
     }
-    materialize(dest)
+    materialize(dest)?;
+    inline_includes(dest)
+}
+
+/// Writes every item-level `include!("file.rs");` of the crates' sources out in place, for the
+/// tool to see what it brings (`native_hooks/mod.rs`'s `shared.rs` holds functions mods
+/// target). A file whose own text has inner attributes stays included.
+pub fn inline_includes(root: &Path) -> Result<(), String> {
+    for (name, path) in files(root)? {
+        if !(name.starts_with("crates/") && name.contains("/src/") && name.ends_with(".rs")) {
+            continue;
+        }
+        let text = fs::read_to_string(&path).map_err(|e| format!("{name}: {e}"))?;
+        if !text.contains("include!(\"") {
+            continue;
+        }
+        let dir = path.parent().ok_or("bad file name")?;
+        if let Some(inlined) = inlined(&text, dir, 0)? {
+            fs::write(&path, inlined).map_err(|e| format!("{name}: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// `text` with its item-level `include!("…");` lines replaced by the files they name (relative
+/// to `dir`), followed into the files' own; `None` when there are none.
+fn inlined(text: &str, dir: &Path, depth: usize) -> Result<Option<String>, String> {
+    if depth > 8 {
+        return Err("include!s nest too deep".into());
+    }
+    let mut out = String::new();
+    let mut any = false;
+    for line in text.split_inclusive('\n') {
+        let included = line
+            .trim()
+            .strip_prefix("include!(\"")
+            .and_then(|rest| rest.strip_suffix("\");"))
+            .filter(|file| file.ends_with(".rs") && !file.contains(".."))
+            .map(|file| dir.join(file))
+            .filter(|file| file.is_file());
+        let Some(file) = included else {
+            out.push_str(line);
+            continue;
+        };
+        let body = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        if body.lines().any(|l| l.trim_start().starts_with("#![")) {
+            out.push_str(line);
+            continue;
+        }
+        let body = plain_docs(&body);
+        let body = inlined(&body, file.parent().unwrap_or(dir), depth + 1)?.unwrap_or(body);
+        out.push_str(&body);
+        if !body.ends_with('\n') {
+            out.push('\n');
+        }
+        any = true;
+    }
+    Ok(any.then_some(out))
 }
 
 fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
@@ -231,10 +288,14 @@ pub fn copy_back(
         }
         let to = horizon.join(name);
         let edited = fs::read_to_string(out.join(name)).map_err(|e| format!("{name}: {e}"))?;
-        let text = match (
-            fs::read_to_string(&to),
-            fs::read_to_string(staged.join(name)),
-        ) {
+        // Horizon's file as the export had it before the generated lists: its own includes
+        // written out.
+        let original = fs::read_to_string(&to).and_then(|text| {
+            let dir = to.parent().unwrap_or(horizon);
+            let full = inlined(&text, dir, 0).map_err(std::io::Error::other)?;
+            Ok(full.unwrap_or(text))
+        });
+        let text = match (original, fs::read_to_string(staged.join(name))) {
             (Ok(original), Ok(staged)) if original != staged => {
                 unmaterialize(&original, &staged, &edited).unwrap_or_else(|why| {
                     println!("game edits: {name}: {why}; it keeps the written-out list");
@@ -285,12 +346,20 @@ pub fn unmaterialize(original: &str, staged: &str, edited: &str) -> Result<Strin
         .into_iter()
         .filter(|m| !own.contains(m))
         .collect();
+    // A literal `include!("file.rs")` stays written out ([`inline_includes`]): the edit may be
+    // in what it brought.
     let includes: Vec<syn::Item> = original
         .items
         .iter()
-        .filter(|item| matches!(item, syn::Item::Macro(m) if m.mac.path.is_ident("include")))
+        .filter(|item| {
+            matches!(item, syn::Item::Macro(m) if m.mac.path.is_ident("include")
+                && syn::parse2::<syn::LitStr>(m.mac.tokens.clone()).is_err())
+        })
         .cloned()
         .collect();
+    if written.is_empty() && includes.is_empty() {
+        return Ok(prettyplease::unparse(&edited));
+    }
     if written.is_empty() || includes.is_empty() {
         return Err("its module list couldn't be put back".into());
     }
@@ -432,6 +501,9 @@ pub struct Place {
     pub message: String,
     /// The source line the error is on, as the compiler quotes it.
     pub code: String,
+    /// For an item a mod's code can't reach (`method `x` is private`, E0624, E0603): where the
+    /// item is defined, as the compiler names the file, and its name.
+    pub private: Option<(String, String)>,
 }
 
 /// The errors in `cargo check --message-format=json` output, at their primary spans.
@@ -449,16 +521,92 @@ pub fn errors(json: &str) -> Vec<Place> {
             .as_array()
             .cloned()
             .unwrap_or_default();
+        let private = private_item(&v["message"], &message);
         if let Some(span) = spans.iter().find(|s| s["is_primary"] == true) {
             out.push(Place {
                 file: span["file_name"].as_str().unwrap_or("").to_owned(),
                 line: span["line_start"].as_u64().unwrap_or(0) as usize,
                 message,
                 code: span["text"][0]["text"].as_str().unwrap_or("").to_owned(),
+                private,
             });
         }
     }
     out
+}
+
+/// A privacy error's item (E0624: a private method; E0603: a private function, struct…): the
+/// file of the span the compiler says it is defined at, and its name (the message's first
+/// `` `name` ``).
+fn private_item(message: &serde_json::Value, text: &str) -> Option<(String, String)> {
+    let code = message["code"]["code"].as_str()?;
+    if !matches!(code, "E0624" | "E0603") {
+        return None;
+    }
+    let name = text.split('`').nth(1)?.rsplit("::").next()?.to_owned();
+    // E0624 labels a second span "… defined here"; E0603 says it in a note with its span.
+    let labelled = message["spans"].as_array().and_then(|spans| {
+        spans.iter().find(|s| {
+            s["is_primary"] != true
+                && s["label"]
+                    .as_str()
+                    .is_some_and(|l| l.contains("defined here"))
+        })
+    });
+    let noted = || {
+        message["children"].as_array()?.iter().find(|c| {
+            c["message"]
+                .as_str()
+                .is_some_and(|m| m.contains("defined here"))
+        })?["spans"]
+            .as_array()?
+            .first()
+    };
+    let file = labelled.or_else(noted)?["file_name"].as_str()?.to_owned();
+    Some((file, name))
+}
+
+/// `text` with the item `name` it defines (a `fn`, `struct`, `enum`, `mod`, `const`, `static`,
+/// `type` or `trait`) made `pub`, wherever it is; `None` if there is none to change.
+pub fn widened(text: &str, name: &str) -> Option<String> {
+    const KINDS: [&str; 8] = [
+        "fn", "struct", "enum", "mod", "const", "static", "type", "trait",
+    ];
+    const QUALIFIERS: [&str; 4] = ["const ", "async ", "unsafe ", "extern \"C\" "];
+    let mut any = false;
+    let out: String = text
+        .split_inclusive('\n')
+        .map(|line| {
+            let body = line.trim_start();
+            let indent = &line[..line.len() - body.len()];
+            // What follows the visibility: qualifiers, the kind and the name.
+            let rest = match body.strip_prefix("pub") {
+                Some(r) if r.starts_with(' ') => r.trim_start(),
+                Some(r) if r.starts_with('(') => match r.find(')') {
+                    Some(end) => r[end + 1..].trim_start(),
+                    None => return line.to_owned(),
+                },
+                Some(_) => return line.to_owned(),
+                None => body,
+            };
+            let mut item = rest;
+            while let Some(q) = QUALIFIERS.iter().find(|q| item.starts_with(**q)) {
+                item = &item[q.len()..];
+            }
+            let named = KINDS.iter().any(|kind| {
+                item.strip_prefix(kind)
+                    .and_then(|r| r.strip_prefix(' '))
+                    .and_then(|r| r.strip_prefix(name))
+                    .is_some_and(|r| !r.starts_with(|c: char| c.is_alphanumeric() || c == '_'))
+            });
+            if !named || body.starts_with("pub ") {
+                return line.to_owned();
+            }
+            any = true;
+            format!("{indent}pub {rest}")
+        })
+        .collect();
+    any.then_some(out)
 }
 
 /// The names of the items around line `line` (1-based) of `text`: the innermost `mod name {`

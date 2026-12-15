@@ -5196,8 +5196,8 @@ impl Game<'_> {
         self.frame_graph
             .draw(self.settings.horizon.overlay, batch, &self.gui.atlas);
         self.draw_pad_over_hud(batch);
-        // Sunset (Xbox port): the console draws no mouse cursor, so the game draws one.
-        #[cfg(all(target_os = "windows", target_vendor = "uwp"))]
+        // Sunset (Xbox port): the console draws no mouse cursor, so the game draws one. No cfg
+        // here: a native mod's mixin can't target a body with one.
         self.draw_console_mouse(batch);
     }
     #[cfg(test)]
