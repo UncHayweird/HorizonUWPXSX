@@ -515,6 +515,22 @@ fn a_private_field_a_mod_reads_is_made_pub() {
         places[0].private,
         Some((String::new(), "ChatScreen.suggestions".to_owned()))
     );
+    // A struct literal that sets several private fields: one error naming them all.
+    let e0451 = r#"{"reason":"compiler-message","message":{"message":"fields `pixels` and `flags` of struct `horizon_client_lib::hud::pictures::Picture` are private","code":{"code":"E0451"},"level":"error","spans":[{"file_name":"crates/horizon-client/src/game.rs","line_start":19475,"is_primary":true,"label":"private fields","text":[{"text":"pixels,"}]}],"children":[]}}"#;
+    let mut fields: Vec<_> = mixins::errors(e0451)
+        .into_iter()
+        .map(|p| (p.line, p.private.unwrap().1))
+        .collect();
+    fields.sort();
+    assert_eq!(
+        fields,
+        [
+            (19475, "Picture.flags".to_owned()),
+            (19475, "Picture.pixels".to_owned())
+        ]
+    );
+    let three = r#"{"reason":"compiler-message","message":{"message":"fields `a`, `b` and `c` of struct `S` are private","code":{"code":"E0451"},"level":"error","spans":[{"file_name":"f.rs","line_start":1,"is_primary":true,"text":[{"text":"x"}]}],"children":[]}}"#;
+    assert_eq!(mixins::errors(three).len(), 3);
     let text = "pub struct ChatScreen {\n    pub(crate) suggestions: Vec<String>,\n    open: bool,\n}\nstruct ChatScreenTwo {\n    suggestions: u8,\n}\n";
     let out = mixins::widened(text, "ChatScreen.suggestions").unwrap();
     assert!(

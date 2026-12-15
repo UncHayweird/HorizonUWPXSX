@@ -719,7 +719,9 @@ pub fn errors(json: &str) -> Vec<Place> {
             .as_array()
             .cloned()
             .unwrap_or_default();
-        let private = private_item(&v["message"], &message);
+        let mut private = private_item(&v["message"], &message);
+        // "fields `a` and `b` of struct `S` are private": a place for each, the same error.
+        let more = more_private_fields(&v["message"], &message);
         let unlinked = unlinked_crate(&v["message"]);
         let missing = if unlinked.is_none() {
             missing_name(&v["message"], &message)
@@ -727,18 +729,53 @@ pub fn errors(json: &str) -> Vec<Place> {
             None
         };
         if let Some(span) = spans.iter().find(|s| s["is_primary"] == true) {
-            out.push(Place {
+            let place = Place {
                 file: span["file_name"].as_str().unwrap_or("").to_owned(),
                 line: span["line_start"].as_u64().unwrap_or(0) as usize,
                 message,
                 code: span["text"][0]["text"].as_str().unwrap_or("").to_owned(),
-                private,
+                private: private.take(),
                 unlinked,
                 missing,
-            });
+            };
+            for item in more {
+                out.push(Place {
+                    private: Some(item),
+                    ..place.clone()
+                });
+            }
+            out.push(place);
         }
     }
     out
+}
+
+/// The fields after the first of an E0616/E0451 error that names several: "fields `a`, `b`
+/// and `c` of struct `S` are private" (the first is [`private_item`]'s), as `S.b`, `S.c`.
+fn more_private_fields(message: &serde_json::Value, text: &str) -> Vec<(String, String)> {
+    let code = message["code"]["code"].as_str().unwrap_or("");
+    if !matches!(code, "E0616" | "E0451") || !text.starts_with("fields `") {
+        return Vec::new();
+    }
+    // Inside backticks at the odd places, outside at the even ones.
+    let parts: Vec<&str> = text.split('`').collect();
+    let Some(of) = (2..parts.len())
+        .step_by(2)
+        .find(|&i| parts[i].contains("of struct"))
+    else {
+        return Vec::new();
+    };
+    let Some(strukt) = parts
+        .get(of + 1)
+        .and_then(|s| s.split('<').next())
+        .and_then(|s| s.rsplit("::").next())
+    else {
+        return Vec::new();
+    };
+    (3..of)
+        .step_by(2)
+        .map(|i| (String::new(), format!("{strukt}.{}", parts[i])))
+        .collect()
 }
 
 /// A privacy error's item (E0624: a private method; E0603: a private function, struct…): the
@@ -757,15 +794,14 @@ fn private_item(message: &serde_json::Value, text: &str) -> Option<(String, Stri
     }
     let code = message["code"]["code"].as_str()?;
     if matches!(code, "E0616" | "E0451") {
-        // "field `f` of struct `S` is private"
+        // "field `f` of struct `S` is private"; of several ("fields `a` and `b` of struct `S`
+        // are private"), the first ([`more_private_fields`] has the others).
         let parts: Vec<&str> = text.split('`').collect();
-        if let [_, field, of, strukt, ..] = parts.as_slice()
-            && of.contains("of struct")
-        {
-            let strukt = strukt.split('<').next()?.rsplit("::").next()?;
-            return Some((String::new(), format!("{strukt}.{field}")));
-        }
-        return None;
+        let of = (2..parts.len())
+            .step_by(2)
+            .find(|&i| parts[i].contains("of struct"))?;
+        let strukt = parts.get(of + 1)?.split('<').next()?.rsplit("::").next()?;
+        return Some((String::new(), format!("{strukt}.{}", parts.get(1)?)));
     }
     if !matches!(code, "E0624" | "E0603") {
         return None;
