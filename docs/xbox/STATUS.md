@@ -125,6 +125,10 @@ through Device Portal's REST API instead.
 
 ## Build 51: mod files, Flair with a controller, memory log (2026-12-16)
 
+CI run 51 (commit `8660ebd`) built the same 52 mods as build 50, Flair's and the minimap's
+fixes included; Living Hands (no 26.3 version) and Trailgrid Maps (same modules as the minimap)
+are left out. Waiting for the console test.
+
 Build 50 (52 mods) passed on the console: every mod worked, and Learn or Die's jar downloaded on
 PLAY. The user found three problems, and the logs a fourth:
 
