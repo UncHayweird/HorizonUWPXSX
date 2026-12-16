@@ -7,11 +7,26 @@ This repository and its build packages hold no game files from the original game
 game data comes from your own copy of the game, prepared on your own PC
 ([docs/xbox/HANDOFF.md](docs/xbox/HANDOFF.md), section 2). Don't share prepared game files.
 
+## Consoles
+
+| Console | State |
+|---|---|
+| Xbox Series X | **Works.** Tested and verified; every console test so far ran on one. |
+| Xbox Series S | **May work: untested and unverified.** Nobody has run Sunset on one yet. |
+| Xbox One (any model) | **May work: untested and unverified.** Nobody has run Sunset on one yet. |
+
+Nothing in the package is limited to the Series X, but it is the only console Sunset has been
+tried on. On a Series S or an Xbox One it might not start, or might run slower.
+
 ## Status
 
-Worlds play at a steady 60 fps with VSync on, and well over 100 fps with it off; sound works.
-Being worked on: start-up time, saving when the console suspends the game. Waiting on approval:
-online sign-in. Details, decisions and every console test:
+On a Series X, worlds play at a steady 60 fps with VSync on, and well over 100 fps with it off.
+Sound, a controller and a USB keyboard work; a mouse doesn't. Sunset starts in its own launcher:
+instances, a mod checker, and content mods, resource packs and shader packs from Horizon's registry.
+Native mods are compiled into the build by GitHub Actions
+([docs/xbox/NATIVE-MODS.md](docs/xbox/NATIVE-MODS.md)). Signing in with a Microsoft account that
+owns Minecraft: Java Edition lets the game use your account online: servers, chat and your skin.
+Signed out, the game plays offline. Details, decisions and every console test:
 [docs/xbox/STATUS.md](docs/xbox/STATUS.md).
 
 ## Layout
@@ -19,6 +34,8 @@ online sign-in. Details, decisions and every console test:
 | Path | What |
 |---|---|
 | `docs/xbox/STATUS.md` | Where things stand, decisions made, what the console has answered. |
+| `docs/xbox/NATIVE-MODS.md` | Choosing the native mods a build compiles in (works from a phone). |
+| `docs/xbox/AZURE-SETUP.md` | How the port's own sign-in app was registered. |
 | `docs/xbox/NEXT-SESSION.md` | The working notes: what each build changes and what to check. |
 | `docs/xbox/HANDOFF.md` | The original plan and source map. |
 | `docs/xbox/PHASE0-TEST.md`, `PHASE2-TEST.md`, `PHASE3-TEST.md` | Install-and-test steps for the console (short, phone-friendly). |
@@ -27,6 +44,8 @@ online sign-in. Details, decisions and every console test:
 | `horizon/third_party/winit/` | winit with a UWP (CoreWindow) backend, so the game's window code runs unchanged. |
 | `horizon/third_party/wgpu-hal/` | wgpu-hal with a CoreWindow surface for DirectX 12; also as a patch in `xbox/patches/`. |
 | `xbox/uwp-host/` | Starts the game as a UWP app: one CoreApplication view, the game on its thread. |
+| `xbox/sunset-launcher/` | The launcher's logic: instances, the mod checker, downloads, Microsoft sign-in. |
+| `xbox/native-gen/`, `xbox/native-mods/` | The CI step that fetches the chosen native mods and compiles them in. |
 | `xbox/spike/` | The first hardware test app (standalone crate, `x86_64-uwp-windows-msvc`). |
 | `xbox/AppxManifest.xml`, `xbox/AppxManifest.game.xml`, `xbox/Assets/` | Package manifests (test app, game) and generated images. |
 | `xbox/tools/` | Packing and signing, the import audit, the image generator. |

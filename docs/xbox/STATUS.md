@@ -19,6 +19,8 @@ A faster way to play Java Edition on an Xbox in Dev Mode than the Bandit Launche
 real Java Minecraft in an embedded JVM and translates OpenGL to Direct3D 12 through Mesa. Horizon
 is native Rust that draws with Direct3D 12 directly, so it should reach higher frame rates.
 The user's console is an **Xbox Series X**, so that is the first target. Xbox One and Series S come after.
+Since 2026-12-16 the README says Sunset **may work** on a Series S and an Xbox One but is
+**untested and unverified** there; the user means to try it on their partner's console.
 
 What this port gives up compared with Bandit: Java mods (Fabric, Forge) can't run, because there
 is no JVM. Horizon has its own mods, native and wasm. The game data is also prepared on a PC
