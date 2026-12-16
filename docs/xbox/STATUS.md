@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-16 (build 52: Big Nukes' crash was a colour-format mismatch under the "vanilla_horizon" shader pack, not memory. Build 51: mods' config and data files written on the console, Flair with a controller, no mod buttons on the launcher, memory and crash log. Earlier, 2026-12-14: build 24's suspend test: the console ends a suspended Sunset by its own rule, not for memory: 1668 of 5120 MiB used, no limit change, the next start says the last run was terminated by the system; the world is saved on suspend, so coming back starts afresh with nothing lost. Build 25 drops Horizon's boot screen on Xbox for the splash colour. Earlier: build 23 saves inside the suspend event; build 21's first start reaches the world with the six cores at 1.0 to 1.5 s; the Xbox Store looked into).
+Last updated: 2026-12-16 (build 52 passed on the console: Big Nukes' crash was a colour-format mismatch under the "vanilla_horizon" shader pack, not memory. Build 51: mods' config and data files written on the console, Flair with a controller, no mod buttons on the launcher, memory and crash log. Earlier, 2026-12-14: build 24's suspend test: the console ends a suspended Sunset by its own rule, not for memory: 1668 of 5120 MiB used, no limit change, the next start says the last run was terminated by the system; the world is saved on suspend, so coming back starts afresh with nothing lost. Build 25 drops Horizon's boot screen on Xbox for the splash colour. Earlier: build 23 saves inside the suspend event; build 21's first start reaches the world with the six cores at 1.0 to 1.5 s; the Xbox Store looked into).
 
 ## Where things stand
 
@@ -11,7 +11,7 @@ Last updated: 2026-12-16 (build 52: Big Nukes' crash was a colour-format mismatc
 | 2: CoreWindow host inside Horizon | **Done.** Build 4 on the Series X: window, DirectX 12 (HDR10, 1920x1080), text, keyboard (Esc) and controller (gilrs sees "Xbox One Game Controller"; A closes the screen) all work. The mouse sends nothing at all, and a UWP app cannot turn it on (see "Phase 3 console test 4"). |
 | 3: Playable on Xbox | **Done.** Build 7 on the Series X: no crash, worlds created and played (an Amplified world too) at a steady 60 fps with VSync, controller play, clean exit (see "Phase 3 console test 3"). Builds 5 and 6 found and fixed the text boxes and the audio-thread crash. |
 | 4: Sound | **Done.** Build 7: the user heard music and sounds (WASAPI through the patched cpal). |
-| 5: Online sign-in (optional) | Approved by Mojang (the user, 2026-12-15). The port's own Azure app's client ID is `0f97f63e-7782-4a3c-9eff-f1faa62803af` (a public client ID, not a secret). Start after the all-mods build passes on the console, as the user asked. |
+| 5: Online sign-in (optional) | Approved by Mojang (the user, 2026-12-15). The port's own Azure app's client ID is `0f97f63e-7782-4a3c-9eff-f1faa62803af` (a public client ID, not a secret). The all-mods build passed on the console (build 52), so this is next. |
 
 ## Goal (from the user, 2026-12-12)
 
@@ -123,7 +123,7 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
-## Build 52: Big Nukes' crash found (2026-12-16)
+## Build 52: Big Nukes' crash found and fixed (2026-12-16, passed on the console)
 
 Build 51's crash log found the cause of Big Nukes "using too much RAM", and it isn't memory: the game
 run peaked at about 3.9 of 5 GiB. Both crashed runs stopped on the first frame after
@@ -134,7 +134,10 @@ run peaked at about 3.9 of 5 GiB. Both crashed runs stopped on the first frame a
 target's format. This is an upstream bug: a PC with that pack would crash the same way.
 
 CI run 52 (commit `471305a`) built the same 52 mods as build 51, with all eight mod fixes.
-Waiting for the console test.
+It passed on the console: Big Nukes' blasts and clouds under the "vanilla_horizon" shader pack, no
+mod buttons on the launcher page, Flair used with the controller alone (B and Start close it), and
+`LocalState\game\config\voice_chat-client.toml` written. So build 51's mod files and Flair fixes
+passed too. Next: phase 5, online sign-in.
 
 Also from build 51's logs:
 
