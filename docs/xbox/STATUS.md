@@ -125,6 +125,19 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
+## Build 54: the first public release (2026-12-16, passed on the console)
+
+CI run 54 (commit `ddfea1e`) was the first `release` build: no native mods, the licence folder in
+the package and the download, and the draft GitHub release `build-54` with `Sunset-build-54.zip`.
+The user installed it on the console: "54 works good".
+
+- **VCLibs:** Visual Studio 2022's distributable code list ("Side-loading of Universal Windows
+  Apps") lets an app ship `Microsoft.VCLibs.[arch].14.00.appx` unmodified with a UWP app meant to
+  be sideloaded, so the zip may carry it.
+- **Publishing:** these sessions may not create, edit or publish releases through the API (the
+  workflow's own token creates the draft). The owner publishes it on GitHub: Releases, `build-54`,
+  edit, Publish release.
+
 ## Build 53: Microsoft sign-in (phase 5, 2026-12-16, passed on the console)
 
 The launcher page's PLAY tab has an account card. SIGN IN shows microsoft.com/link and a code;
