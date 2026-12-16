@@ -126,6 +126,20 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
+## Build 55: the Java spike (2026-12-16, waiting for the console test)
+
+CI run 55 (commit `cf97b9f`) is a `java_spike` build ([JAVA-SPIKE.md](JAVA-SPIKE.md)) with the same
+52 mods as build 53. The import audit of the runtime's DLLs (a report, not a gate):
+
+- **`jvm.dll`:** every system function it imports at start-up is on the console's list. The rest
+  are the packaged desktop C runtime, which the host loads first.
+- **`java.dll`** imports four functions the list doesn't name: `GetUserNameW`, `GetGeoInfoA`,
+  `SHGetKnownFolderPath` and `GetFileVersionInfoSizeW`. If the console lacks one, `java.dll` won't
+  load and the virtual machine stops starting with a message saying so.
+- **Other DLLs:** a few more unlisted functions, in modules the test may not load (`MessageBoxA`
+  and `InitCommonControlsEx` in one, `AccessCheck` and stream lookups in nio's). Delay-loaded
+  network helpers load only on first call.
+
 ## Build 54: the first public release (2026-12-16, passed on the console)
 
 CI run 54 (commit `ddfea1e`) was the first `release` build: no native mods, the licence folder in
