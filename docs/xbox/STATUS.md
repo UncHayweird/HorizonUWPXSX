@@ -133,6 +133,9 @@ run peaked at about 3.9 of 5 GiB. Both crashed runs stopped on the first frame a
 8-bit format the frame is finished in later, not the world's own. Horizon now passes the world
 target's format. This is an upstream bug: a PC with that pack would crash the same way.
 
+CI run 52 (commit `471305a`) built the same 52 mods as build 51, with all eight mod fixes.
+Waiting for the console test.
+
 Also from build 51's logs:
 
 - The port's winx fallback works on the console: mods' folders are listed and written.
