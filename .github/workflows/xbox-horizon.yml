@@ -54,6 +54,13 @@ on:
         description: 'Native mods to build in (registry ids, separated by commas)'
         required: false
         default: ''
+      # A draft GitHub release of this build (docs/xbox/INSTALL.md), published once the console
+      # test passes. Only without native mods: their licences would have to allow sharing them.
+      release:
+        description: 'Make a draft GitHub release of this build (no native mods)'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -93,6 +100,16 @@ jobs:
           persist-credentials: false
           # ci_mtimes.py compares this commit with the one the cached crates were built from.
           fetch-depth: 0
+
+      # Before the long build: a release carries no native mods.
+      - name: A release has no native mods
+        if: ${{ inputs.release }}
+        env:
+          NATIVE_MODS: ${{ inputs.native_mods }}
+        run: |
+          if ("$env:NATIVE_MODS".Trim() -or (Test-Path xbox/native-mods.txt)) {
+            throw "A release is built without native mods: leave 'Native mods to build in' empty (and xbox/native-mods.txt out)."
+          }
 
       - name: Find MSVC and the Windows SDK
         run: |
@@ -187,13 +204,44 @@ jobs:
 
       - name: Pack and sign
         env:
+          RELEASE: ${{ inputs.release }}
           SIGNING_PFX_BASE64: ${{ secrets.XBOX_SIGNING_PFX_BASE64 }}
           SIGNING_PFX_PASSWORD: ${{ secrets.XBOX_SIGNING_PFX_PASSWORD }}
         run: |
           if (-not (Test-Path dxc/dxc-dist/dxcompiler.dll)) { throw "dxcompiler.dll is missing from the dxc job's artifact" }
           $extra = @((Get-ChildItem -File dxc/dxc-dist).FullName)
           if (Test-Path xbox/native-mods/package/horizon-native-mods/*) { $extra += (Resolve-Path xbox/native-mods/package/horizon-native-mods).Path }
+          # The licences, in the package and beside it: Horizon's and this project's
+          # (LGPL-3.0-or-later, with the GPL text it needs beside it), Horizon's notices, the
+          # shader compiler's, every outside crate in the game with its licence, and where the
+          # source is.
+          # Staged outside the checkout: on Windows `licenses` would be the repo's `LICENSES`.
+          $lic = Join-Path $env:RUNNER_TEMP 'licenses'
+          Remove-Item -Recurse -Force $lic -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $lic | Out-Null
+          Copy-Item LICENSE "$lic/LICENSE"
+          Copy-Item LICENSES/GPL-3.0.txt "$lic/GPL-3.0.txt"
+          # Horizon's code from before its move to the LGPL stays MIT too.
+          Copy-Item horizon/LICENSES/MIT.txt "$lic/HORIZON-MIT.txt"
+          Copy-Item horizon/THIRD_PARTY_NOTICES.md "$lic/HORIZON-THIRD-PARTY-NOTICES.md"
+          # Assets compiled into Horizon's own crates: the menu fonts and JEI's recipe data.
+          Copy-Item horizon/crates/horizon-theme/fonts/OFL-*.txt "$lic/"
+          Copy-Item horizon/crates/horizon-client-render/src/jei_recipes/LICENSE.txt "$lic/JEI-LICENSE.txt"
+          Copy-Item dxc/dxc-dist/DXC-*.txt "$lic/"
+          $source = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY"
+          @(
+            "Sunset build ${{ github.run_number }} was built from commit $env:GITHUB_SHA of $source.",
+            "Its complete source, Horizon's with this project's changes, is at $source/tree/$env:GITHUB_SHA"
+          ) | Set-Content -Encoding utf8 "$lic/SOURCE.txt"
+          # A list that can't be made fails a release; another build goes on without it.
+          python xbox/tools/third_party_licenses.py --repo . --features audio,controllers --target $env:TARGET --title "Sunset build ${{ github.run_number }}" --out "$lic/THIRD-PARTY-LICENSES.txt"
+          if ($LASTEXITCODE -ne 0) {
+            if ($env:RELEASE -eq 'true') { exit $LASTEXITCODE }
+            Write-Output "::warning::The third-party licence list couldn't be made; this build's package goes without it."
+          }
+          $extra += $lic
           ./xbox/tools/package.ps1 -Exe "horizon/target/$env:TARGET/fast/horizon-client.exe" -Manifest AppxManifest.game.xml -ExeName horizon-client.exe -Name HorizonPort -Version "0.2.${{ github.run_number }}.0" -OutDir dist -Extra $extra
+          Copy-Item -Recurse $lic dist/licenses
           Copy-Item dxc/dxc-check/import-check.txt dist/build-info/dxc-import-check.txt -ErrorAction SilentlyContinue
 
       - name: Keep the debug symbols
@@ -221,6 +269,54 @@ jobs:
             ~/.cargo/git/db
             horizon/target
           key: horizon-target-${{ github.event.repository.name }}-${{ env.TARGET }}-${{ env.RUST_VERSION }}-${{ github.sha }}
+
+  # With "release" ticked: the package as a draft GitHub release, tagged build-<run number> on
+  # this commit, with xbox/release-notes.md. The draft is published after the console test.
+  release:
+    name: Draft release
+    needs: horizon
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: xbox/release-notes.md
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: horizon-port-${{ github.run_number }}
+          path: dist
+
+      # The app renamed Sunset (the file's name only: the package inside is the same), its
+      # runtime, the licences. Not the debug symbols or the build's own reports.
+      - name: Make the download
+        env:
+          BUILD: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          version="0.2.$BUILD.0"
+          out="Sunset-build-$BUILD"
+          mkdir -p "$out/Dependencies/x64"
+          cp "dist/HorizonPort_${version}_x64.appx" "$out/Sunset_${version}_x64.appx"
+          cp dist/Dependencies/x64/Microsoft.VCLibs.x64.14.00.appx "$out/Dependencies/x64/"
+          cp -r dist/licenses "$out/licenses"
+          test -s "$out/licenses/THIRD-PARTY-LICENSES.txt"
+          (cd "$out" && zip -r -X -q "../$out.zip" .)
+          sed -e "s|@BUILD@|$BUILD|g" -e "s|@COMMIT@|$GITHUB_SHA|g" -e "s|@REPO@|$GITHUB_SERVER_URL/$GITHUB_REPOSITORY|g" xbox/release-notes.md > notes.md
+          ls -l "$out.zip"
+
+      - name: Draft the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ github.run_number }}
+        run: |
+          gh release create "build-$BUILD" "Sunset-build-$BUILD.zip" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "Sunset build $BUILD (unofficial)" --notes-file notes.md
+          echo "Draft release build-$BUILD made: publish it after the console test." >> "$GITHUB_STEP_SUMMARY"
 
   prepare:
     name: horizon-prepare (x86_64-pc-windows-msvc)

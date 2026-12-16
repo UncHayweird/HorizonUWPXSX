@@ -25,14 +25,15 @@ Sound, a controller and a USB keyboard work; a mouse doesn't. Sunset starts in i
 instances, a mod checker, and content mods, resource packs and shader packs from Horizon's registry.
 Native mods are compiled into the build by GitHub Actions
 ([docs/xbox/NATIVE-MODS.md](docs/xbox/NATIVE-MODS.md)). Signing in with a Microsoft account that
-owns Minecraft: Java Edition lets the game use your account online: servers, chat and your skin.
-Signed out, the game plays offline. Details, decisions and every console test:
-[docs/xbox/STATUS.md](docs/xbox/STATUS.md).
+owns Minecraft: Java Edition plays as your account, with your name and skin (online servers aren't
+tested on the console yet). Signed out, the game plays offline. Details, decisions and every console
+test: [docs/xbox/STATUS.md](docs/xbox/STATUS.md).
 
 ## Layout
 
 | Path | What |
 |---|---|
+| `docs/xbox/INSTALL.md` | Installing a release on an Xbox in Developer Mode. |
 | `docs/xbox/STATUS.md` | Where things stand, decisions made, what the console has answered. |
 | `docs/xbox/NATIVE-MODS.md` | Choosing the native mods a build compiles in (works from a phone). |
 | `docs/xbox/AZURE-SETUP.md` | How the port's own sign-in app was registered. |
@@ -48,16 +49,25 @@ Signed out, the game plays offline. Details, decisions and every console test:
 | `xbox/native-gen/`, `xbox/native-mods/` | The CI step that fetches the chosen native mods and compiles them in. |
 | `xbox/spike/` | The first hardware test app (standalone crate, `x86_64-uwp-windows-msvc`). |
 | `xbox/AppxManifest.xml`, `xbox/AppxManifest.game.xml`, `xbox/Assets/` | Package manifests (test app, game) and generated images. |
-| `xbox/tools/` | Packing and signing, the import audit, the image generator. |
+| `xbox/tools/` | Packing and signing, the import audit, the licence list, the image generator. |
+| `xbox/release-notes.md` | The text of a GitHub release (the workflow fills in the build and commit). |
 | `.github/workflows/xbox-horizon.yml` | Builds, audits, packs and signs the game, plus the desktop tool that prepares the game files. |
 | `.github/workflows/xbox-dxc.yml` | Builds the DirectX Shader Compiler (`dxcompiler.dll`) from its open-source code for the game package. |
 | `.github/workflows/xbox.yml` | The same for the first test app. |
 
+## Download and install
+
+Releases are on the [Releases page](https://github.com/UncHayweird/SunsetUWP/releases), without
+native mods built in. [docs/xbox/INSTALL.md](docs/xbox/INSTALL.md) explains the install: Dev
+Mode, the game files from your own copy, Device Portal.
+
 ## Building
 
-Every build runs on GitHub Actions (`windows-latest`). Open **Actions**, pick the newest green run
-of `xbox-horizon.yml`, and download the package artifact. Install it with Device Portal over the
-old one; never uninstall first, which deletes the uploaded game files and worlds.
+Every build runs on GitHub Actions (`windows-latest`): `xbox-horizon.yml`, also from the GitHub
+app, with the native mods to compile in ([docs/xbox/NATIVE-MODS.md](docs/xbox/NATIVE-MODS.md)).
+Its package artifact installs like a release. With **release** ticked (and no native mods), the
+run also makes a draft GitHub release of the build. Install over the old Sunset; never uninstall
+first, which deletes the uploaded game files and worlds.
 
 ## Credits and licence
 

@@ -28,10 +28,10 @@ To keep the same mods in every build, put their ids in `xbox/native-mods.txt` (o
 
 1. On GitHub, tap **Fork** on `UncHayweird/SunsetUWP`.
 2. In your fork, open **Actions** and switch workflows on.
-3. Optional, but needed to install a build over an earlier one: add your own signing certificate
-   as the secrets `XBOX_SIGNING_PFX_BASE64` and `XBOX_SIGNING_PFX_PASSWORD` (Settings > Secrets
-   and variables > Actions). Without them every build gets a new certificate, and the console only
-   installs it after the old app is removed, with its worlds.
+3. Optional: add your own signing certificate as the secrets `XBOX_SIGNING_PFX_BASE64` and
+   `XBOX_SIGNING_PFX_PASSWORD` (Settings > Secrets and variables > Actions), so every build has
+   the same one. Without them every build gets a new certificate; Dev Mode has installed those
+   over each other so far (build 53 was one), keeping the worlds.
 4. Then follow "From your phone" in your fork.
 
 ## What gets left out
