@@ -3,8 +3,13 @@
 # `TileColumns` instead of a `Vec<Column>`. The mod only ever reads each column's surface, which
 # `TileColumns::surface(i)` gives the same (None past the end, as `Vec::get`), so it reads
 # that: the same surfaces, the same shared tile (`Arc`), no copy.
+#
+# Its Map caches button and its controller handling on the title screen stand down while another
+# mod's overlay (Flair's catalog) is open over it, so the controller goes to that overlay
+# (Sunset's `widgets::mod_overlay`). The console's launcher page isn't the title screen to it
+# (Horizon's `Mode::id`), so the button isn't drawn there.
 version = "0.7.9"
-why = "the far terrain's tiles are TileColumns now (were Vec<Column>)"
+why = "the far terrain's tiles are TileColumns now (were Vec<Column>); the title's Map caches stands down while another mod's overlay is open"
 
 [[edit]]
 file = "src/lod_adapter.rs"
@@ -32,3 +37,11 @@ old = """for (i, column) in columns.iter().enumerate() {
                                 let Some(surface) = column.surface else {"""
 new = """for i in 0..columns.len() {
                                 let Some(surface) = columns.surface(i) else {"""
+
+[[edit]]
+file = "src/client.rs"
+old = """        && !game.prompt_open()
+        && game.map_on(runtime::MOD_ID)"""
+new = """        && !game.prompt_open()
+        && !horizon_client::widgets::last_mod_overlay()
+        && game.map_on(runtime::MOD_ID)"""

@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-14 (build 24's suspend test: the console ends a suspended Sunset by its own rule, not for memory: 1668 of 5120 MiB used, no limit change, the next start says the last run was terminated by the system; the world is saved on suspend, so coming back starts afresh with nothing lost. Build 25 drops Horizon's boot screen on Xbox for the splash colour. Earlier: build 23 saves inside the suspend event; build 21's first start reaches the world with the six cores at 1.0 to 1.5 s; the Xbox Store looked into).
+Last updated: 2026-12-16 (build 51: mods' config and data files written on the console, Flair with a controller, no mod buttons on the launcher, memory and crash log. Earlier, 2026-12-14: build 24's suspend test: the console ends a suspended Sunset by its own rule, not for memory: 1668 of 5120 MiB used, no limit change, the next start says the last run was terminated by the system; the world is saved on suspend, so coming back starts afresh with nothing lost. Build 25 drops Horizon's boot screen on Xbox for the splash colour. Earlier: build 23 saves inside the suspend event; build 21's first start reaches the world with the six cores at 1.0 to 1.5 s; the Xbox Store looked into).
 
 ## Where things stand
 
@@ -122,6 +122,35 @@ through Device Portal's REST API instead.
 - **Package identity** `UnofficialHorizonXboxPort.Spike`, display name "Horizon port spike
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
+
+## Build 51: mod files, Flair with a controller, memory log (2026-12-16)
+
+Build 50 (52 mods) passed on the console: every mod worked, and Learn or Die's jar downloaded on
+PLAY. The user found three problems, and the logs a fourth:
+
+- **Buttons on the launcher.** Flair's button and the minimap's Map caches drew over the launcher
+  page (Map caches on the HOME tab). The launcher run's main menu now has the screen id
+  `sunset_launcher`, not `title`, and Flair's fix leaves its button off it. Both stay on the game's
+  own title screen, where they act on the instance's folder.
+- **Flair ignored the controller**, which went on moving the screen behind it. Flair draws its
+  own screen and registered nothing for the controller. Horizon gains `widgets::mod_overlay()`:
+  while a mod says its overlay is open, the controller sees only that overlay's targets, and B and
+  Start close it instead of acting on the screen behind. Flair's fix registers its tabs, cards,
+  buttons, scrolling and close, and the minimap's Map caches stands down while it is open.
+- **"Access is denied" on mods' files** (in the logs, not seen by the user): the console refuses
+  `GetFinalPathNameByHandleW` even for LocalState, and cap-std asks for it to list a folder and to
+  rename, remove or create in one. So voice_chat's and Iron Furnaces' config files were never
+  written, and mods' saved data (Eternity World Map's regions and waypoints, and others) was not
+  kept. The port's copy of winx rebuilds the path from the folder's name on its volume under
+  LocalState and checks it is the same file. The host logs once which path queries the console
+  answers (`Folder paths for LocalState:`), and the game logs the first rebuilt path.
+- **Big Nukes "uses too much RAM and crashes".** Nothing in Big Nukes 0.4.1 can use more than a
+  few MB for `/bignukes blast 16` (9 chunks, no chunk loading), and build 50's logs hold no
+  crashed run: every restart between launcher and game reads "terminated by the system". So the
+  host now records evidence: a memory line every time use moves by 64 MiB, its level changes, or a
+  minute passes; and `run-state.txt`, so a run that stops while running (a crash, or the system
+  ending it) is said at the next start and its output kept as `output-crashed.txt`. A fix waits
+  for that log.
 
 ## Build 42: the controller reaches the mods in Options > Mods (2026-12-15, passed on the console)
 

@@ -108,6 +108,16 @@ impl Drop for SaveInWait {
     }
 }
 
+/// Tells the unofficial Xbox port's host that the suspend is handed back to the system (the
+/// app's save is done, or the system goes on without it): its run state, `SUNSET_RUN_STATE`, says
+/// `suspended`, so a process the system ends from here on is not taken for a crash. Until then it
+/// says `suspending`, and a crash in the save is kept as one.
+fn mark_suspended() {
+    if let Some(path) = std::env::var_os("SUNSET_RUN_STATE") {
+        let _ = std::fs::write(path, "suspended");
+    }
+}
+
 /// Runs the app's `Suspended` handler now if the loop is waiting on this thread; false if it
 /// isn't (another thread, or inside one of the app's handlers, as during `pump_window`).
 fn save_in_wait() -> bool {
@@ -896,6 +906,7 @@ impl<T: 'static> EventLoop<T> {
                         started.elapsed().as_millis()
                     ));
                     if let Some(deferral) = deferral {
+                        mark_suspended();
                         let _ = deferral.Complete();
                     }
                     diagnostics::stage("the app's handlers for queued events");
@@ -1263,6 +1274,7 @@ fn register(
                             "suspending: saved inside the system's event; the app took {} ms",
                             started.elapsed().as_millis()
                         ));
+                        mark_suspended();
                         return Ok(());
                     }
                     let deferral = operation.GetDeferral()?;
@@ -1287,6 +1299,7 @@ fn register(
                                 wait.as_millis(),
                                 diagnostics::current_stage()
                             ));
+                            mark_suspended();
                             let _ = deferral.Complete();
                         }
                     });

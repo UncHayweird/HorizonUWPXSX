@@ -13,7 +13,9 @@
 //! - sizes the game's thread pools to the processors the console gives it
 //!   (`HORIZON_WORKER_THREADS`): an Xbox game sees 8 but gets 6;
 //! - sets the variables named in `environment.txt` in LocalState, if the player put one there
-//!   (one `NAME=value` a line), such as `HORIZON_TERRAIN_LATER=0`.
+//!   (one `NAME=value` a line), such as `HORIZON_TERRAIN_LATER=0`;
+//! - logs the app's memory use as it changes, and keeps the output of a run that stopped while it
+//!   was running (a crash, or the system ending a game over its memory) as `output-crashed.txt`.
 
 #![cfg(target_vendor = "uwp")]
 
@@ -22,17 +24,19 @@ use std::fs::File;
 use std::io::Write;
 use std::os::windows::io::AsRawHandle;
 use std::panic::AssertUnwindSafe;
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use windows::ApplicationModel::Activation::{ApplicationExecutionState, IActivatedEventArgs};
 use windows::ApplicationModel::Core::{
     CoreApplication, CoreApplicationView, IFrameworkView, IFrameworkView_Impl,
     IFrameworkViewSource, IFrameworkViewSource_Impl,
 };
+use windows::ApplicationModel::SuspendingEventArgs;
 use windows::Foundation::{EventHandler, TypedEventHandler};
 use windows::Storage::ApplicationData;
-use windows::System::{AppMemoryUsageLimitChangingEventArgs, MemoryManager};
+use windows::System::{AppMemoryUsageLevel, AppMemoryUsageLimitChangingEventArgs, MemoryManager};
 use windows::UI::Core::{CoreProcessEventsOption, CoreWindow};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::Console::{STD_ERROR_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle};
@@ -41,7 +45,7 @@ use windows::Win32::System::SystemInformation::{
 };
 use windows::Win32::System::Threading::GetCurrentProcess;
 use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize};
-use windows_core::{HSTRING, Ref, Result, implement};
+use windows_core::{HSTRING, IInspectable, Ref, Result, implement};
 
 /// The exit code when the app can't start at all (EX_SOFTWARE).
 const CANNOT_START: i32 = 70;
@@ -51,6 +55,29 @@ const MANIFEST: &str = "horizon-resources.json";
 
 /// The file in LocalState whose `NAME=value` lines the host sets before the game starts.
 const ENVIRONMENT_FILE: &str = "environment.txt";
+
+/// The file in LocalState that says how far this run got: [`RUNNING`] while it runs, then how it
+/// ended. A run that stops while it still says [`RUNNING`] crashed or was ended by the system,
+/// and the next start keeps its output as [`CRASHED_OUTPUT`]. Its path is also in
+/// `SUNSET_RUN_STATE`, for the launcher's own restart.
+const RUN_STATE: &str = "run-state.txt";
+const RUNNING: &str = "running";
+/// The game panicked: its message is in the output, which is kept like a crash's.
+const PANICKED: &str = "panicked";
+/// The app asked the system to start it again (the launcher's PLAY, or quitting the game).
+const RESTARTING: &str = "restarting";
+/// The system is suspending the app, and the game is saving for it. A run that stops here is
+/// kept like a crash's.
+const SUSPENDING: &str = "suspending";
+/// The system suspended the app (the console's Home, another app, or on the way to a restart),
+/// once the game's save was done: written by the port's winit backend. A suspended app may be
+/// ended without another word, which is no crash.
+const SUSPENDED: &str = "suspended";
+/// The game returned and the app ended by itself.
+const ENDED: &str = "ended";
+
+/// The last run's output, kept when it stopped while it was running.
+const CRASHED_OUTPUT: &str = "output-crashed.txt";
 
 /// The logical processors an Xbox gives a Game: six CPU sets in the phase 0 test, of the eight
 /// it shows; the other two are the system's.
@@ -143,6 +170,11 @@ impl Folders {
         self.local_state.join("output.txt")
     }
 
+    /// See [`RUN_STATE`].
+    fn run_state(&self) -> PathBuf {
+        self.local_state.join(RUN_STATE)
+    }
+
     /// The arguments to start the game with: a UWP app's own command line holds only the
     /// system's `-ServerName:` switch.
     pub fn game_arguments(&self) -> Vec<OsString> {
@@ -175,7 +207,11 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
         let _ = std::fs::create_dir_all(folder);
     }
     folders.give_launcher_options();
+    let last_run = keep_stopped_output(&folders);
     capture_output(&folders);
+    let _ = START.set(Instant::now());
+    let _ = RUN_STATE_PATH.set(folders.run_state());
+    mark_run(RUNNING);
     let resources = folders.resources();
     report_crashes();
     // SAFETY: no other thread exists yet, so nothing reads the environment while it changes.
@@ -192,6 +228,10 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
         Some(name) => println!("Game: instance {name} ({})", folders.game().display()),
         None => println!("Sunset launcher ({})", folders.game().display()),
     }
+    if let Some(last_run) = last_run {
+        println!("{last_run}");
+    }
+    report_folder_paths(&folders.local_state);
     // SAFETY: still no other thread.
     unsafe { set_environment_from_file(&folders) };
     if !resources.join(MANIFEST).is_file() {
@@ -211,6 +251,193 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
     }
     let _ = std::io::stdout().flush();
     std::process::exit(0)
+}
+
+/// When the host started, for the memory lines' clock.
+static START: OnceLock<Instant> = OnceLock::new();
+
+/// [`RUN_STATE`]'s path, once the host knows LocalState.
+static RUN_STATE_PATH: OnceLock<PathBuf> = OnceLock::new();
+
+/// Writes how far this run got into [`RUN_STATE`].
+fn mark_run(state: &str) {
+    if let Some(path) = RUN_STATE_PATH.get() {
+        let _ = std::fs::write(path, state);
+    }
+}
+
+/// Says how the last run ended, from what it left in [`RUN_STATE`], and keeps its output as
+/// [`CRASHED_OUTPUT`] when it stopped while it was running. Called before this run's output
+/// replaces the last one's. None the first time (no run of this host has left one).
+fn keep_stopped_output(folders: &Folders) -> Option<String> {
+    let state = std::fs::read_to_string(folders.run_state()).ok()?;
+    let ended = match state.trim() {
+        RUNNING | PANICKED | SUSPENDING => {
+            let kept = folders.local_state.join(CRASHED_OUTPUT);
+            let how = match state.trim() {
+                PANICKED => "the game panicked",
+                SUSPENDING => "while the game saved for the system's suspend",
+                _ => "a crash, or the system ended it, as it does a game over its memory",
+            };
+            return Some(match std::fs::copy(folders.output(), &kept) {
+                Ok(_) => format!(
+                    "The last run stopped while it was running ({how}): its output is kept as \
+                     {CRASHED_OUTPUT}."
+                ),
+                Err(error) => format!(
+                    "The last run stopped while it was running ({how}); its output was not kept \
+                     ({error})."
+                ),
+            });
+        }
+        RESTARTING => "it restarted the app",
+        SUSPENDED => "it was suspended (Home, another app, or a restart) and not resumed",
+        ENDED => "it ended by itself",
+        other => return Some(format!("The last run left an unknown state: {other:?}.")),
+    };
+    Some(format!("The last run ended cleanly: {ended}."))
+}
+
+/// Marks a running run [`SUSPENDING`] when the system starts to suspend it (the port's winit
+/// backend marks it [`SUSPENDED`] once the game's save is done), and [`RUNNING`] again when it
+/// resumes, so a suspended app the system ends is not taken for a crash, but a crash in the save
+/// is. A run already restarting keeps that. This handler is registered before winit's, so it runs
+/// first.
+fn watch_suspension() {
+    let suspending = EventHandler::<SuspendingEventArgs>::new(|_, _| {
+        let state = RUN_STATE_PATH.get().and_then(|path| std::fs::read_to_string(path).ok());
+        if state.as_deref().map(str::trim) == Some(RUNNING) {
+            mark_run(SUSPENDING);
+        }
+        eprintln!("Suspending.");
+        Ok(())
+    });
+    let resuming = EventHandler::<IInspectable>::new(|_, _| {
+        mark_run(RUNNING);
+        eprintln!("Resumed.");
+        Ok(())
+    });
+    if let Err(error) = CoreApplication::Suspending(&suspending) {
+        eprintln!("Suspension: not watched ({error})");
+    }
+    if let Err(error) = CoreApplication::Resuming(&resuming) {
+        eprintln!("Resuming: not watched ({error})");
+    }
+}
+
+/// Logs which ways of asking for an open folder's path the system answers, for LocalState. The
+/// console refused the DOS path (`GetFinalPathNameByHandleW`) that std's `canonicalize` and
+/// cap-std ask for, so mods' checked files failed with "Access is denied" in build 50; the
+/// port's copy of winx then rebuilds the path from the folder's name on its volume.
+fn report_folder_paths(local_state: &Path) {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows::Win32::Storage::FileSystem::{
+        FILE_FLAG_BACKUP_SEMANTICS, FileNameInfo, GETFINALPATHNAMEBYHANDLE_FLAGS,
+        GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
+    };
+
+    // Access 0 and backup semantics, as std's canonicalize opens a folder.
+    let folder = match std::fs::OpenOptions::new()
+        .access_mode(0)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0)
+        .open(local_state)
+    {
+        Ok(folder) => folder,
+        Err(error) => {
+            println!("Folder paths: LocalState not opened ({error}).");
+            return;
+        }
+    };
+    let handle = HANDLE(folder.as_raw_handle());
+    // VOLUME_NAME_DOS, the same as FILE_NAME_OPENED, GUID, NT and NONE.
+    let kinds = [("DOS", 0), ("DOS as opened", 8), ("GUID", 1), ("NT", 2), ("on its volume", 4)];
+    let mut buffer = vec![0u16; 1024];
+    let mut answers: Vec<String> = kinds
+        .iter()
+        .map(|&(kind, flags)| {
+            // SAFETY: an open handle, and a buffer whose length the call is given.
+            let len = unsafe {
+                GetFinalPathNameByHandleW(
+                    handle,
+                    &mut buffer,
+                    GETFINALPATHNAMEBYHANDLE_FLAGS(flags),
+                )
+            };
+            match len as usize {
+                0 => format!("{kind} refused ({})", std::io::Error::last_os_error()),
+                len if len > buffer.len() => format!("{kind} too long ({len})"),
+                len => format!("{kind} {}", String::from_utf16_lossy(&buffer[..len])),
+            }
+        })
+        .collect();
+    // FILE_NAME_INFO: the name's length in bytes, then the name.
+    let mut info = vec![0u32; 1 + 1024];
+    // SAFETY: an open handle, and a buffer whose size in bytes the call is given.
+    let named = unsafe {
+        GetFileInformationByHandleEx(
+            handle,
+            FileNameInfo,
+            info.as_mut_ptr().cast(),
+            (info.len() * 4) as u32,
+        )
+    };
+    answers.push(match named {
+        Ok(()) => {
+            let len = (info[0] as usize / 2).min((info.len() - 1) * 2);
+            // SAFETY: the name follows the length, in the same buffer, as UTF-16.
+            let name =
+                unsafe { std::slice::from_raw_parts(info.as_ptr().add(1).cast::<u16>(), len) };
+            format!("file name info {}", String::from_utf16_lossy(name))
+        }
+        Err(error) => format!("file name info refused ({error})"),
+    });
+    println!("Folder paths for LocalState: {}.", answers.join("; "));
+}
+
+/// Logs the app's memory use as it changes. Every 2 seconds it looks, and it prints a line when
+/// the use moved by 64 MiB or more since the last line, when the system's level for it changes,
+/// or a minute after the last line. The system ends a game over its limit without a message, so
+/// these lines show a run that used too much (Big Nukes' report on build 50).
+fn watch_memory() {
+    let _ = std::thread::Builder::new().name("memory-watch".into()).spawn(|| {
+        // SAFETY: joins this thread to the process's multithreaded apartment, as the host's.
+        let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
+        let mib = |bytes: u64| bytes as f64 / (1024.0 * 1024.0);
+        let mut last: Option<(u64, AppMemoryUsageLevel, Instant)> = None;
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            let Ok(used) = MemoryManager::AppMemoryUsage() else { return };
+            let level = MemoryManager::AppMemoryUsageLevel().unwrap_or(AppMemoryUsageLevel(-1));
+            let due = last.is_none_or(|(printed, printed_level, at)| {
+                printed.abs_diff(used) >= 64 << 20
+                    || printed_level != level
+                    || at.elapsed() >= Duration::from_secs(60)
+            });
+            if !due {
+                continue;
+            }
+            let limit = MemoryManager::AppMemoryUsageLimit().map_or(f64::NAN, mib);
+            let peak = MemoryManager::GetAppMemoryReport()
+                .and_then(|report| report.PeakPrivateCommitUsage())
+                .map_or_else(|_| "unread".to_string(), |peak| format!("{:.0} MiB", mib(peak)));
+            let level_name = match level {
+                AppMemoryUsageLevel::Low => "low",
+                AppMemoryUsageLevel::Medium => "medium",
+                AppMemoryUsageLevel::High => "high",
+                AppMemoryUsageLevel::OverLimit => "over the limit",
+                _ => "unread",
+            };
+            let elapsed = START.get().map_or(Duration::ZERO, Instant::elapsed).as_secs();
+            eprintln!(
+                "Memory at {}:{:02}: {:.0} MiB used of {limit:.0} MiB ({level_name}); most so \
+                 far {peak}",
+                elapsed / 60,
+                elapsed % 60,
+                mib(used),
+            );
+            last = Some((used, level, Instant::now()));
+        }
+    });
 }
 
 /// Logs the cores and memory the system gave the app, and sizes Horizon's thread pools to the
@@ -476,7 +703,13 @@ unsafe fn redirect_data_folders(folders: &Folders) {
     // The launcher page in place of the title menu, or Horizon's own title in the game.
     let launcher = if folders.launched.is_some() { "0" } else { "1" };
     // SAFETY: the caller guarantees no other thread uses the environment now.
-    unsafe { std::env::set_var("SUNSET_LAUNCHER", launcher) };
+    unsafe {
+        std::env::set_var("SUNSET_LAUNCHER", launcher);
+        // For the port's copy of winx, which rebuilds a refused folder path under LocalState.
+        std::env::set_var("SUNSET_LOCAL_STATE", local);
+        // For the launcher's own restart, which marks it like the host's.
+        std::env::set_var("SUNSET_RUN_STATE", folders.run_state());
+    }
     let mut set = vec![
         ("HORIZON_HOME", folders.home()),
         ("HOME", local.clone()),
@@ -521,6 +754,7 @@ unsafe fn set_environment_from_file(folders: &Folders) {
 fn back_to_launcher() {
     println!("The game ended: restarting into the launcher.");
     let _ = std::io::stdout().flush();
+    mark_run(RESTARTING);
     let operation = match CoreApplication::RequestRestartAsync(&HSTRING::new()) {
         Ok(operation) => operation,
         Err(error) => {
@@ -643,6 +877,8 @@ impl IFrameworkView_Impl for View_Impl {
     fn Initialize(&self, view: Ref<CoreApplicationView>) -> Result<()> {
         report_activation(view.as_ref());
         report_memory_limit();
+        watch_suspension();
+        watch_memory();
         Ok(())
     }
 
@@ -668,8 +904,13 @@ impl IFrameworkView_Impl for View_Impl {
             // A panic must not unwind into the system's code that called Run.
             if std::panic::catch_unwind(AssertUnwindSafe(move || game(&folders))).is_err() {
                 eprintln!("The game stopped with a panic; its message is above.");
-            } else if launched {
-                back_to_launcher();
+                mark_run(PANICKED);
+            } else {
+                if launched {
+                    back_to_launcher();
+                }
+                // Here when there was no restart to ask for, or the system refused it.
+                mark_run(ENDED);
             }
         }
         let _ = std::io::stdout().flush();

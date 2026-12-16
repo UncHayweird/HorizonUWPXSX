@@ -289,12 +289,24 @@ fn request_restart() -> Result<(), String> {
     #[cfg(target_vendor = "uwp")]
     {
         use windows::ApplicationModel::Core::{AppRestartFailureReason, CoreApplication};
+        // The console host's run state (`SUNSET_RUN_STATE`): a run ended by its own restart is no
+        // crash, so the next start doesn't keep its output as a crashed run's.
+        let mark = |state: &str| {
+            if let Some(path) = std::env::var_os("SUNSET_RUN_STATE") {
+                let _ = std::fs::write(path, state);
+            }
+        };
+        mark("restarting");
         let reason = CoreApplication::RequestRestartAsync(&windows::core::HSTRING::new())
             .and_then(|op| op.join())
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| {
+                mark("running");
+                e.to_string()
+            })?;
         if reason == AppRestartFailureReason::RestartPending {
             return Ok(());
         }
+        mark("running");
         Err(format!("the system refused the restart ({})", reason.0))
     }
     #[cfg(not(target_vendor = "uwp"))]

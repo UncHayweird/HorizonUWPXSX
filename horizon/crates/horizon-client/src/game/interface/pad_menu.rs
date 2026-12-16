@@ -428,7 +428,13 @@ impl Game<'_> {
     }
 
     fn pad_visible_targets(&self) -> Vec<Target> {
-        let targets = self.pad_all_targets();
+        // Sunset (Xbox port): a mod's overlay is open (`widgets::mod_overlay`): only what it
+        // registered, nothing from the screen behind it.
+        let targets = if widgets::last_mod_overlay() {
+            key_focus::drawn_targets()
+        } else {
+            self.pad_all_targets()
+        };
         match self.gui_batch() {
             Some(batch) => key_focus::on_screen(targets, (batch.width, batch.height)),
             None => targets,
@@ -978,6 +984,14 @@ impl Game<'_> {
         match button {
             Button::West | Button::North if book_control && !on_recipe => {}
             Button::Select | Button::LeftStick if book_control => {}
+            // Sunset (Xbox port): Start, like B, closes a mod's overlay, and never reaches the
+            // screen behind it (`widgets::mod_overlay`).
+            Button::Start if widgets::last_mod_overlay() => {
+                if let Some((_, target)) = self.pad_action_target(Button::East) {
+                    self.pad_click_at(event_loop, target.center(), false);
+                }
+                return Ok(());
+            }
             Button::East | Button::Start => return self.pad_back(),
             Button::South if self.pad_focusing() => {
                 let focus = self.pad_reveal(self.pad.menu.focus.expect("focusing"));

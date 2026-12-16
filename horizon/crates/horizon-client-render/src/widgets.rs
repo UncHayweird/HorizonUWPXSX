@@ -143,6 +143,9 @@ thread_local! {
     /// The targets whose value left and right step ([`steps_value`]) since `end_frame`, and the
     /// last frame's.
     static STEPPERS: RefCell<(Vec<[f32; 4]>, Vec<[f32; 4]>)> = const { RefCell::new((Vec::new(), Vec::new())) };
+    /// Sunset (Xbox port): whether a mod's overlay ([`mod_overlay`]) was drawn since `end_frame`,
+    /// and in the last frame.
+    static MOD_OVERLAY: Cell<(bool, bool)> = const { Cell::new((false, false)) };
 }
 
 /// Splitscreen: one player's buttons and focus targets, kept aside while another player's game
@@ -157,6 +160,7 @@ pub struct Saved(
     (Vec<ScrollArea>, Vec<ScrollArea>),
     (Vec<FocusLink>, Vec<FocusLink>),
     (Vec<[f32; 4]>, Vec<[f32; 4]>),
+    (bool, bool),
 );
 
 /// This thread's buttons and targets, leaving none.
@@ -170,6 +174,7 @@ pub fn take() -> Saved {
         SCROLL_AREAS.take(),
         FOCUS_LINKS.take(),
         STEPPERS.take(),
+        MOD_OVERLAY.take(),
     )
 }
 
@@ -180,6 +185,7 @@ pub fn put(saved: Saved) {
     SCROLL_AREAS.set(saved.5);
     FOCUS_LINKS.set(saved.6);
     STEPPERS.set(saved.7);
+    MOD_OVERLAY.set(saved.8);
     ACTIONS.set(saved.2);
     ACTION_GLYPHS.set(saved.3);
     ACTION_SCREENS.set(saved.4);
@@ -328,6 +334,21 @@ pub fn cover_frame() {
     SCROLL_AREAS.with_borrow_mut(|(current, _)| current.clear());
     FOCUS_LINKS.with_borrow_mut(|(current, _)| current.clear());
     STEPPERS.with_borrow_mut(|(current, _)| current.clear());
+}
+
+/// Sunset (Xbox port): a mod's own overlay (a catalog, a manager drawn over the title screen,
+/// the launcher or the pause menu) is open this frame. What the frame drew before it can't be
+/// reached ([`cover_frame`]), and a controller's buttons go to the overlay: it registers its
+/// targets after this call and declares [`Action::Back`] for B. Call it each frame it is drawn
+/// open; it lapses on its own when the overlay isn't drawn.
+pub fn mod_overlay() {
+    cover_frame();
+    MOD_OVERLAY.set((true, MOD_OVERLAY.get().1));
+}
+
+/// Sunset (Xbox port): whether the last drawn frame had a mod's overlay open ([`mod_overlay`]).
+pub fn last_mod_overlay() -> bool {
+    MOD_OVERLAY.get().1
 }
 
 /// This frame drew a list with something to scroll, in `rect`, scrolled `amount`
@@ -523,6 +544,7 @@ pub fn end_frame(frames: u64) {
             STEPPERS.with_borrow_mut(|(current, last)| {
                 *last = std::mem::take(current);
             });
+            MOD_OVERLAY.set((false, MOD_OVERLAY.get().0));
             NARRATION.with_borrow_mut(|(current, last)| {
                 *last = std::mem::replace(current, Narration::EMPTY);
             });

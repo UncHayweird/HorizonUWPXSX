@@ -37,9 +37,12 @@ mod sunset_launcher;
 
 /// Sunset (unofficial Xbox port): whether this run is the console's launcher page rather than a
 /// game. Its PLAY downloads the original jars the built-in mods need, so the content overlay
-/// starts the launcher without them (`game::modding::mods::content_overlay`).
+/// starts the launcher without them (`game::modding::mods::content_overlay`). The main menu is
+/// the launcher page then, so it isn't the title screen to mods (`Mode::id`). The console's host
+/// sets this before the game starts, so it's read once.
 pub fn sunset_launcher_run() -> bool {
-    sunset_launcher::enabled()
+    static RUN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *RUN.get_or_init(sunset_launcher::enabled)
 }
 #[cfg(test)]
 mod tests;
@@ -811,6 +814,9 @@ impl Mode {
     /// same from release to release. A new variant must add one.
     pub fn id(&self) -> &'static str {
         match self {
+            // Sunset (Xbox port): on the console's launcher run the main menu is Sunset's launcher
+            // page, so mods that put buttons on the title screen don't take it for one.
+            Self::Main if sunset_launcher_run() => "sunset_launcher",
             Self::Main => "title",
             Self::Realms(_) => "realms",
             Self::Select { .. } => "world_select",

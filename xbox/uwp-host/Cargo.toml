@@ -24,6 +24,7 @@ features = [
     "System_Profile",
     "UI_Core",
     "Win32_Foundation",
+    "Win32_Storage_FileSystem",
     "Win32_System_Console",
     "Win32_System_LibraryLoader",
     "Win32_System_SystemInformation",

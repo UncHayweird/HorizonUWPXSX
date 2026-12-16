@@ -129,6 +129,17 @@ thread's id where a handle belongs, and the Xbox, which checks handles strictly,
 Its `examples/` and `.github/` folders and packaging files are left out. It is licensed under
 Apache-2.0 (`LICENSE` in that folder).
 
+## winx
+
+`third_party/winx` is [winx](https://github.com/sunfishcode/winx) 0.36.4 by Jakub Konka and Dan
+Gohman. The unofficial Xbox port changed `src/file.rs` so that on UWP targets, when the system
+refuses `GetFinalPathNameByHandleW` (the Xbox refuses it even for the app's own LocalState),
+`get_file_path` rebuilds the path from the handle's name on its volume placed under LocalState
+(`SUNSET_LOCAL_STATE`, set by the port's host), and checks that the rebuilt path opens the same
+file. cap-std asks for that path to list a folder and to rename, remove and create in one. Other
+targets build it unchanged. Its packaging files are left out. It is licensed under Apache-2.0 with
+the LLVM exception (`LICENSE` in that folder).
+
 ## naga
 
 `third_party/naga` is [naga](https://github.com/gfx-rs/wgpu) 30.0.1 by the gfx-rs developers, with

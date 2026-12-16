@@ -2,8 +2,15 @@
 # render_with and render_layers have since gained `worn: &WornArmor` (armour worn by a mob's
 # model) before the armour layers; Horizon's own player previews pass the default, which a
 # player's model ignores (its armour comes through the layers).
+#
+# Its title-screen button sits where the console's launcher page has its Home card, and what it
+# picks there would be saved in the launcher's folder, not the instance the game runs: the button
+# stays on the game's own title screen and pause menu. Its catalog drew itself without telling the
+# controller, so the controller drove the screen behind it; it now registers its tabs, cards and
+# chips, and B or Start presses its close button (Sunset's `widgets::mod_overlay`). The close
+# button is no focus stop: it is the catalog's top-most control, so the focus would start on it.
 version = "2.0.1"
-why = "render_with and render_layers gained a worn-armour argument"
+why = "render_with and render_layers gained a worn-armour argument; no button on the console's launcher page; the controller works in its catalog"
 
 [[edit]]
 file = "src/preview.rs"
@@ -14,3 +21,48 @@ new = "render_with(&m, 1.0, camera, &lookup, FULL_LIGHT, game.res.mob_data(), &D
 file = "src/preview.rs"
 old = "render_layers(&m, 1.0, camera, &lookup, FULL_LIGHT, game.res.mob_data(), &armor, None, &mut verts)"
 new = "render_layers(&m, 1.0, camera, &lookup, FULL_LIGHT, game.res.mob_data(), &Default::default(), &armor, None, &mut verts)"
+
+[[edit]]
+file = "src/screen.rs"
+old = "return matches!(title.mode, Mode::Main).then("
+new = "return (matches!(title.mode, Mode::Main) && !horizon_client::title::sunset_launcher_run()).then("
+
+[[edit]]
+file = "src/screen.rs"
+old = "    let cursor = [game.cursor.0, game.cursor.1];"
+new = """    let cursor = [game.cursor.0, game.cursor.1];
+    horizon_client::widgets::mod_overlay();
+    pad_targets(&flair, &layout);"""
+
+[[edit]]
+file = "src/screen.rs"
+old = "fn switch(game: &Game<'_>, batch: &mut HudBatch, [x, y]: [f32; 2], on: bool) {"
+new = """/// Sunset: what a controller can reach in the open catalog. B and Start press the close button,
+/// which is no focus stop (the top-most, the focus would start on it and A would close).
+fn pad_targets(flair: &State, layout: &Layout) {
+    use horizon_client::widgets::{self, Action, Kind};
+    for i in 0..SLOTS.len() {
+        widgets::target_as(layout.tab(i), Kind::Tab(i == flair.category));
+    }
+    let shown = flair.shown();
+    let mark = widgets::targets_mark();
+    for index in layout.visible(shown.len(), flair.scroll) {
+        widgets::target_as(layout.card(index, flair.scroll), Kind::Row);
+    }
+    let [_, top, _, height] = layout.content;
+    widgets::clip_targets(mark, top, top + height);
+    widgets::scroll_area(layout.content, flair.scroll, layout.max_scroll(shown.len()));
+    widgets::target(layout.hide_armor());
+    for (k, (slot, _)) in flair.wearing().into_iter().enumerate() {
+        if slot == Slot::Aura {
+            widgets::target(layout.theme(k));
+        }
+        if glue::toggles(slot) {
+            widgets::target(layout.first_person(k));
+        }
+        widgets::target(layout.remove(k));
+    }
+    widgets::declare_action(Action::Back, layout.close(), true);
+}
+
+fn switch(game: &Game<'_>, batch: &mut HudBatch, [x, y]: [f32; 2], on: bool) {"""

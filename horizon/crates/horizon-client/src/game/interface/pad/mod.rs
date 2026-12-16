@@ -842,6 +842,11 @@ impl Game<'_> {
         if self.prompt_open() {
             return self.pad_prompt_back();
         }
+        // Sunset (Xbox port): a mod's overlay is open (`widgets::mod_overlay`) and declared no
+        // Back this frame: B and Start leave the screen behind it alone.
+        if horizon_client::widgets::last_mod_overlay() {
+            return Ok(());
+        }
         // The options open over the title screen too: they come first, as
         // for the keyboard's Escape.
         if self.screen == Screen::Options {

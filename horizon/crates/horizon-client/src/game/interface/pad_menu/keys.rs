@@ -193,6 +193,9 @@ impl Game<'_> {
         }
         .hash(&mut hasher);
         self.pad_prompt_key().hash(&mut hasher);
+        // Sunset (Xbox port): a mod's overlay opening or closing over the screen is a screen
+        // change, so the focus moves into it and comes back after (`widgets::mod_overlay`).
+        widgets::last_mod_overlay().hash(&mut hasher);
         hasher.finish()
     }
 

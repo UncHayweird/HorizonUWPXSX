@@ -1,5 +1,5 @@
 [workspace]
-exclude = ["crates/horizon-telemetry-server", "launcher", "crates/horizon-mod-registry", "third_party/wgpu-hal", "third_party/naga", "third_party/libmimalloc-sys", "third_party/winit", "third_party/wasmtime", "third_party/cpal", "tools/fixtures/paper-trace-mod"]
+exclude = ["crates/horizon-telemetry-server", "launcher", "crates/horizon-mod-registry", "third_party/wgpu-hal", "third_party/naga", "third_party/libmimalloc-sys", "third_party/winit", "third_party/wasmtime", "third_party/cpal", "third_party/winx", "tools/fixtures/paper-trace-mod"]
 members = [
     "crates/horizon-guest-stack",
     "crates/horizon-mod-vocab",
@@ -131,6 +131,10 @@ wasmtime = { path = "third_party/wasmtime" }
 # cpal 0.16.0 whose WASAPI audio thread raises its priority through GetCurrentThread(), as cpal
 # 0.17 does: it passed a thread id as a handle, which ended the game on the Xbox console.
 cpal = { path = "third_party/cpal" }
+# winx 0.36.4 that rebuilds an open folder's path on UWP targets when the Xbox refuses
+# GetFinalPathNameByHandleW (unofficial Xbox port): cap-std asks for it to list a folder and to
+# rename, remove and create in one. Other targets build it unchanged.
+winx = { path = "third_party/winx" }
 
 # Line tables keep file:line in backtraces; full debug info made every
 # example and test binary hundreds of megabytes and slow to link.
