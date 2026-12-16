@@ -12,18 +12,24 @@
 //!   MODS (the selected instance's mods: kind, whether it can run, a switch), BROWSE (Horizon's mod
 //!   registry, fetched and checked on the console by `sunset_launcher::registry`, installed into
 //!   the selected instance as the game's own browser installs), QUIT.
+//! - The PLAY tab's account card signs in with a Microsoft account (`sunset_launcher::account`):
+//!   the player types a code at microsoft.com/link on a phone or PC while Sunset stays in front.
+//!   Signed in, PLAY hands the game run its session (`LocalState\session.json`, renewed first when
+//!   it is close to expiring); signed out, the game plays offline as before.
 //! - The look is the approved design (voxel synthwave), drawn with fills on a 1280x720 frame
 //!   scaled to the screen.
 use super::*;
 use crate::mod_browser::Listing;
 use crate::mod_registry;
 use crate::widgets::{self, Kind as WidgetKind};
+use ::sunset_launcher::account::{self, Account, Endpoints, Event as AccountEvent};
 use ::sunset_launcher::instances::{self, Instance};
 use ::sunset_launcher::jars::Missed;
 use ::sunset_launcher::packs::Folder;
 use ::sunset_launcher::{Kind, ModCheck, Status};
 use horizon_mod_package::index::Index;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 const NIGHT: u32 = rgba(0x0a, 0x02, 0x16, 255);
@@ -41,6 +47,9 @@ const GOOD: u32 = rgba(0x7d, 0xff, 0xa8, 255);
 
 /// Mod rows a page of the Mods tab shows.
 const ROWS: usize = 5;
+
+/// PLAY's note while a sign-in is open; it goes when the sign-in ends.
+const FINISH_SIGN_IN: &str = "Finish or cancel the sign-in first.";
 
 /// Whether the launcher replaces the title menu: on the console, unless `SUNSET_LAUNCHER=0`.
 pub(super) fn enabled() -> bool {
@@ -86,6 +95,12 @@ pub(super) enum Hit {
     Section(Section),
     /// REMOVE on an installed pack: the first press asks.
     RemovePack(usize),
+    /// The account card: sign in with a code typed on another device.
+    SignIn,
+    /// Stop the sign-in.
+    CancelSignIn,
+    /// Forget the account: the first press asks.
+    SignOut,
 }
 
 /// The sub-tabs of MODS and BROWSE.
@@ -188,6 +203,22 @@ impl Browse {
     }
 }
 
+/// The sign-in running on a worker (`account::sign_in`).
+struct Signing {
+    /// The code to type, where, and until when (Unix seconds).
+    code: Option<(String, String, u64)>,
+    step: &'static str,
+    cancel: Arc<AtomicBool>,
+    events: Receiver<AccountEvent>,
+}
+
+/// PLAY's session for the game run, prepared on a worker (`account::prepare_play`).
+struct Preparing {
+    /// The instance PLAY starts once it is written.
+    instance: String,
+    done: Receiver<Result<Option<Account>, String>>,
+}
+
 struct Loaded {
     index: Arc<Index>,
     /// Why the fetch failed, when the list shown is the copy from before.
@@ -222,6 +253,15 @@ pub(super) struct Launcher {
     confirm_remove: RefCell<Option<String>>,
     /// The jar download PLAY is waiting for.
     jars: RefCell<Option<Fetching>>,
+    /// The signed-in account; none plays offline.
+    account: RefCell<Option<Account>>,
+    signing: RefCell<Option<Signing>>,
+    /// The account card's line: why the last sign-in failed, or that it isn't kept.
+    account_note: RefCell<Option<String>>,
+    /// SIGN OUT was pressed once.
+    confirm_sign_out: Cell<bool>,
+    /// PLAY's session being written, then the restart.
+    preparing: RefCell<Option<Preparing>>,
 }
 
 impl Launcher {
@@ -247,7 +287,22 @@ impl Launcher {
             section: Cell::new(Section::Mods),
             confirm_remove: RefCell::default(),
             jars: RefCell::default(),
+            account: RefCell::default(),
+            signing: RefCell::default(),
+            account_note: RefCell::default(),
+            confirm_sign_out: Cell::new(false),
+            preparing: RefCell::default(),
         };
+        let account = account::signed_in(&launcher.state);
+        log::info!(
+            "Sunset launcher: {}",
+            if account.is_some() {
+                "signed in"
+            } else {
+                "not signed in: the game plays offline"
+            }
+        );
+        *launcher.account.borrow_mut() = account;
         launcher.refresh();
         Some(launcher)
     }
@@ -310,6 +365,14 @@ impl Launcher {
         {
             return true;
         }
+        if self.confirm_sign_out.take() {
+            return true;
+        }
+        // B cancels a sign-in only where its card shows; elsewhere it goes back to that card.
+        if self.tab.get() == Tab::Home && self.signing.borrow().is_some() {
+            self.cancel_sign_in();
+            return true;
+        }
         if self.tab.get() != Tab::Home {
             self.open_tab(Tab::Home);
             return true;
@@ -324,6 +387,7 @@ impl Launcher {
         }
         *self.note.borrow_mut() = None;
         self.confirm_delete.set(None);
+        self.confirm_sign_out.set(false);
         self.page.set(0);
         self.refresh();
         if tab == Tab::Browse {
@@ -443,6 +507,8 @@ impl Launcher {
     /// Takes what the workers finished.
     fn poll(&self) {
         self.poll_jars();
+        self.poll_session();
+        self.poll_sign_in();
         let dir = self.dir();
         let section = self.section.get();
         let mut browse = self.browse.borrow_mut();
@@ -580,6 +646,10 @@ impl Launcher {
         if self.fetching() {
             return;
         }
+        if self.signing.borrow().is_some() {
+            *self.note.borrow_mut() = Some(FINISH_SIGN_IN.into());
+            return;
+        }
         self.refresh();
         if !self.may_play() {
             self.open_tab(Tab::Mods);
@@ -616,10 +686,10 @@ impl Launcher {
         });
     }
 
-    /// Whether PLAY's jar download is running: the instances and their mods stay as they are
-    /// until it ends.
+    /// Whether PLAY is under way (its jar download, then the session for the game): the
+    /// instances and their mods stay as they are until it ends.
     fn fetching(&self) -> bool {
-        self.jars.borrow().is_some()
+        self.jars.borrow().is_some() || self.preparing.borrow().is_some()
     }
 
     /// Takes the jar download's end: the game starts, or the note says why it can't yet.
@@ -673,8 +743,192 @@ impl Launcher {
         }
     }
 
-    /// Restarts the app into the game in instance `name`.
+    /// Starts the game in instance `name`: signed in, once the session for it is written (the
+    /// token renewed first when it is close to expiring); else at once, offline.
     fn start(&self, name: &str) {
+        if self.account.borrow().is_none() {
+            account::discard_session(&self.state);
+            self.restart_into(name);
+            return;
+        }
+        let (send, done) = channel();
+        let state = self.state.clone();
+        worker("sunset-session", move || {
+            let _ = send.send(account::prepare_play(&Endpoints::live(), &state));
+        });
+        *self.note.borrow_mut() = Some("Checking your sign-in…".into());
+        *self.preparing.borrow_mut() = Some(Preparing {
+            instance: name.to_owned(),
+            done,
+        });
+    }
+
+    /// Takes PLAY's session once it is written: the game starts.
+    fn poll_session(&self) {
+        let got = match self.preparing.borrow().as_ref() {
+            None => return,
+            Some(p) => match p.done.try_recv() {
+                Err(TryRecvError::Empty) => return,
+                Ok(got) => Some(got),
+                Err(TryRecvError::Disconnected) => None,
+            },
+        };
+        let Some(preparing) = self.preparing.borrow_mut().take() else {
+            return;
+        };
+        match got {
+            Some(Ok(signed)) => {
+                log::info!(
+                    "Sunset launcher: the game plays {}",
+                    if signed.is_some() {
+                        "signed in"
+                    } else {
+                        "offline"
+                    }
+                );
+                *self.account.borrow_mut() = signed;
+                self.restart_into(&preparing.instance);
+            }
+            Some(Err(why)) => {
+                log::warn!("Sunset launcher: no session for the game: {why}");
+                let still = account::signed_in(&self.state);
+                *self.note.borrow_mut() = Some(match still {
+                    Some(_) => format!("{why} PLAY tries again; SIGN OUT plays offline."),
+                    None => format!("{why} PLAY now plays offline."),
+                });
+                *self.account.borrow_mut() = still;
+            }
+            None => {
+                log::warn!("Sunset launcher: the session worker stopped");
+                *self.note.borrow_mut() =
+                    Some("The sign-in check stopped. PLAY tries again.".into());
+            }
+        }
+    }
+
+    /// The account card's SIGN IN: a code from Microsoft for the player to type on another
+    /// device, then the checks, on a worker.
+    pub(super) fn sign_in(&self) {
+        if self.signing.borrow().is_some() || self.fetching() {
+            return;
+        }
+        log::info!("Sunset launcher: signing in");
+        *self.account_note.borrow_mut() = None;
+        self.confirm_sign_out.set(false);
+        let (send, events) = channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (stop, state) = (cancel.clone(), self.state.clone());
+        worker("sunset-sign-in", move || {
+            account::sign_in(&Endpoints::live(), &state, &stop, &|e| {
+                let _ = send.send(e);
+            });
+        });
+        *self.signing.borrow_mut() = Some(Signing {
+            code: None,
+            step: "Asking Microsoft for a code…",
+            cancel,
+            events,
+        });
+    }
+
+    /// Stops the sign-in: the worker ends within a moment while it waits for the player.
+    pub(super) fn cancel_sign_in(&self) {
+        if let Some(signing) = &*self.signing.borrow() {
+            signing.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// SIGN OUT: the first press asks, the second forgets the account on this console.
+    pub(super) fn sign_out(&self) {
+        if self.fetching() || self.signing.borrow().is_some() {
+            return;
+        }
+        if !self.confirm_sign_out.replace(true) {
+            return;
+        }
+        self.confirm_sign_out.set(false);
+        *self.account_note.borrow_mut() = match account::sign_out(&self.state) {
+            Ok(()) => {
+                log::info!("Sunset launcher: signed out");
+                *self.account.borrow_mut() = None;
+                None
+            }
+            Err(e) => {
+                log::warn!("Sunset launcher: sign-out: {e}");
+                Some(format!("Couldn't forget the sign-in: {e}"))
+            }
+        };
+    }
+
+    /// Takes what the sign-in worker said.
+    fn poll_sign_in(&self) {
+        let mut signing = self.signing.borrow_mut();
+        let Some(s) = signing.as_mut() else {
+            return;
+        };
+        let done = loop {
+            match s.events.try_recv() {
+                Ok(AccountEvent::Code {
+                    user_code,
+                    uri,
+                    expires_at,
+                }) => s.code = Some((user_code, uri, expires_at)),
+                Ok(AccountEvent::Step(step)) => s.step = step,
+                Ok(AccountEvent::Done(done)) => break Some(done),
+                Err(TryRecvError::Empty) => return,
+                Err(TryRecvError::Disconnected) => break None,
+            }
+        };
+        let cancelled = s.cancel.load(Ordering::Relaxed);
+        *signing = None;
+        {
+            let mut note = self.note.borrow_mut();
+            if note.as_deref() == Some(FINISH_SIGN_IN) {
+                *note = None;
+            }
+        }
+        *self.account_note.borrow_mut() = match done {
+            // CANCEL pressed as the last check passed: the player asked for no sign-in.
+            Some(Ok(_)) if cancelled => match account::sign_out(&self.state) {
+                Ok(()) => {
+                    log::info!("Sunset launcher: sign-in cancelled");
+                    None
+                }
+                Err(e) => {
+                    log::warn!("Sunset launcher: cancelled sign-in not forgotten: {e}");
+                    *self.account.borrow_mut() = account::signed_in(&self.state);
+                    Some(format!("Couldn't forget the sign-in: {e}"))
+                }
+            },
+            Some(Ok((signed, kept))) => {
+                *self.account.borrow_mut() = Some(signed);
+                match kept {
+                    None => {
+                        log::info!("Sunset launcher: signed in");
+                        None
+                    }
+                    Some(why) => {
+                        log::warn!("Sunset launcher: signed in, not kept: {why}");
+                        Some(format!(
+                            "Signed in until the game starts: the console couldn't keep the \
+                             sign-in ({why})."
+                        ))
+                    }
+                }
+            }
+            Some(Err(why)) => {
+                log::warn!("Sunset launcher: sign-in: {why}");
+                (why != account::CANCELLED).then_some(why)
+            }
+            None => {
+                log::warn!("Sunset launcher: the sign-in worker stopped");
+                Some("The sign-in stopped. Try again.".into())
+            }
+        };
+    }
+
+    /// Restarts the app into the game in instance `name`.
+    fn restart_into(&self, name: &str) {
         let name = name.to_owned();
         match instances::launch(&self.state, &name) {
             Ok(()) => {
@@ -683,7 +937,11 @@ impl Launcher {
                 *self.note.borrow_mut() = Some(format!("Starting {name}…"));
                 ::sunset_launcher::restart();
             }
-            Err(e) => *self.note.borrow_mut() = Some(format!("Couldn't start {name}: {e}")),
+            Err(e) => {
+                // The session prepared for this start holds a live token: don't leave it behind.
+                account::discard_session(&self.state);
+                *self.note.borrow_mut() = Some(format!("Couldn't start {name}: {e}"));
+            }
         }
     }
 
@@ -760,10 +1018,20 @@ impl Launcher {
         let mut f = Frame::new(batch);
         if let Some(why) = ::sunset_launcher::restart_failure() {
             log::warn!("Sunset launcher: no restart: {why}");
-            *self.note.borrow_mut() = Some(format!(
-                "Close Sunset and open it again: {} starts.",
-                self.instance_name()
-            ));
+            // The session prepared for this start holds a live token, and a game run started
+            // by hand would come too late to read it.
+            account::discard_session(&self.state);
+            *self.note.borrow_mut() = Some(if self.account.borrow().is_some() {
+                // Opening Sunset again must reach this page, so PLAY prepares a fresh session
+                // instead of the game starting offline without saying so.
+                let _ = std::fs::remove_file(self.state.join(instances::LAUNCH));
+                "Close Sunset and open it again, then PLAY.".to_owned()
+            } else {
+                format!(
+                    "Close Sunset and open it again: {} starts.",
+                    self.instance_name()
+                )
+            });
         }
         self.poll();
         self.hits.borrow_mut().clear();
@@ -950,6 +1218,109 @@ impl Launcher {
             28.0,
             color,
         );
+        self.account_card(f, atlas, batch, cursor);
+    }
+
+    /// The PLAY tab's account card, right of the instance's: signed out, signing in (the code to
+    /// type on another device), or signed in. It ends above the controller hints.
+    fn account_card(
+        &self,
+        f: &mut Frame,
+        atlas: &HudAtlas,
+        batch: &mut HudBatch,
+        cursor: (f32, f32),
+    ) {
+        // (text, size, colour, space it takes), top to bottom.
+        let mut lines: Vec<(String, f32, u32, f32)> = Vec::new();
+        let text = |lines: &mut Vec<_>, s: &str, size: f32, color: u32, wrap: usize| {
+            for l in f.wrap(atlas, s, size, 384.0, wrap) {
+                lines.push((l, size, color, size + 7.0));
+            }
+        };
+        let (kicker, kicker_color, outline, button) = if let Some(s) = &*self.signing.borrow() {
+            let stopping = s.cancel.load(Ordering::Relaxed);
+            match &s.code {
+                Some((code, uri, expires_at)) if s.step == account::WAITING => {
+                    text(&mut lines, "On your phone or PC, go to", 15.0, MUTED, 1);
+                    let shown = uri
+                        .trim_start_matches("https://")
+                        .trim_start_matches("www.");
+                    text(&mut lines, shown, 26.0, CYAN, 1);
+                    text(&mut lines, "and enter this code:", 15.0, MUTED, 1);
+                    text(&mut lines, code, 40.0, SUN, 1);
+                    let left = expires_at.saturating_sub(
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map_or(0, |d| d.as_secs()),
+                    );
+                    let wait =
+                        format!("Waiting… the code works for {}:{:02}", left / 60, left % 60);
+                    text(&mut lines, &wait, 13.0, TEXT, 1);
+                }
+                _ => text(&mut lines, s.step, 15.0, TEXT, 2),
+            }
+            let label = if stopping { "STOPPING…" } else { "CANCEL" };
+            (
+                "SIGN IN ON ANOTHER DEVICE",
+                CYAN,
+                CYAN,
+                (Hit::CancelSignIn, label, ButtonStyle::Outline),
+            )
+        } else if let Some(signed) = &*self.account.borrow() {
+            text(&mut lines, &signed.name, 26.0, TEXT, 1);
+            text(
+                &mut lines,
+                "Online servers, chat and your skin use this Java Edition account.",
+                13.0,
+                MUTED,
+                2,
+            );
+            let label = if self.confirm_sign_out.get() {
+                "PRESS AGAIN TO SIGN OUT"
+            } else {
+                "SIGN OUT"
+            };
+            (
+                "SIGNED IN",
+                GOOD,
+                GRID,
+                (Hit::SignOut, label, ButtonStyle::Danger),
+            )
+        } else {
+            text(&mut lines, "Playing offline", 26.0, TEXT, 1);
+            text(
+                &mut lines,
+                "Sign in with the Microsoft account that owns Java Edition to play on online \
+                 servers. Offline play needs no account.",
+                13.0,
+                MUTED,
+                3,
+            );
+            (
+                "MICROSOFT ACCOUNT",
+                CYAN,
+                GRID,
+                (Hit::SignIn, "SIGN IN", ButtonStyle::Outline),
+            )
+        };
+        if let Some(note) = &*self.account_note.borrow() {
+            text(&mut lines, note, 13.0, DUSK, 3);
+        }
+        let body: f32 = lines.iter().map(|l| l.3).sum();
+        let card_h = 28.0 + 30.0 + body + 12.0 + 56.0 + 28.0;
+        let card = [792.0, 620.0 - card_h, 440.0, card_h];
+        f.fill(atlas, batch, card, SHEET);
+        f.outline(atlas, batch, card, 2.0, outline);
+        let mut y = card[1] + 28.0;
+        f.text(atlas, batch, kicker, 820.0, y, 13.0, kicker_color);
+        y += 30.0;
+        for (l, size, color, advance) in &lines {
+            f.text(atlas, batch, l, 820.0, y, *size, *color);
+            y += advance;
+        }
+        let (hit, label, style) = button;
+        let rect = [820.0, y + 12.0, 384.0, 56.0];
+        self.button(f, atlas, batch, cursor, hit, label, rect, style);
     }
 
     fn mods(&self, f: &mut Frame, atlas: &HudAtlas, batch: &mut HudBatch, cursor: (f32, f32)) {

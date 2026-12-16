@@ -1973,6 +1973,9 @@ impl Title {
             Hit::Toggle(i) => launcher.toggle(i),
             Hit::PrevPage => launcher.page(-1),
             Hit::NextPage => launcher.page(1),
+            Hit::SignIn => launcher.sign_in(),
+            Hit::CancelSignIn => launcher.cancel_sign_in(),
+            Hit::SignOut => launcher.sign_out(),
         }
         Action::None
     }

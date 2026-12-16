@@ -19,7 +19,14 @@ sha2 = "0.10.9"
 
 [target.'cfg(target_vendor = "uwp")'.dependencies.windows]
 version = "0.62"
-features = ["ApplicationModel_Core", "Foundation"]
+# Security_* and Storage_Streams: the sign-in's tokens sealed for the console's user (`account`).
+features = [
+    "ApplicationModel_Core",
+    "Foundation",
+    "Security_Cryptography",
+    "Security_Cryptography_DataProtection",
+    "Storage_Streams",
+]
 
 [dev-dependencies]
 tempfile = "3.27.0"

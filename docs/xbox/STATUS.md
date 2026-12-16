@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-16 (build 52 passed on the console: Big Nukes' crash was a colour-format mismatch under the "vanilla_horizon" shader pack, not memory. Build 51: mods' config and data files written on the console, Flair with a controller, no mod buttons on the launcher, memory and crash log. Earlier, 2026-12-14: build 24's suspend test: the console ends a suspended Sunset by its own rule, not for memory: 1668 of 5120 MiB used, no limit change, the next start says the last run was terminated by the system; the world is saved on suspend, so coming back starts afresh with nothing lost. Build 25 drops Horizon's boot screen on Xbox for the splash colour. Earlier: build 23 saves inside the suspend event; build 21's first start reaches the world with the six cores at 1.0 to 1.5 s; the Xbox Store looked into).
+Last updated: 2026-12-16 (build 53: Microsoft sign-in on the launcher page, the session handed to the game. Build 52 passed on the console: Big Nukes' crash was a colour-format mismatch under the "vanilla_horizon" shader pack, not memory. Build 51: mods' config and data files written on the console, Flair with a controller, no mod buttons on the launcher, memory and crash log. Earlier, 2026-12-14: build 24's suspend test: the console ends a suspended Sunset by its own rule, not for memory: 1668 of 5120 MiB used, no limit change, the next start says the last run was terminated by the system; the world is saved on suspend, so coming back starts afresh with nothing lost. Build 25 drops Horizon's boot screen on Xbox for the splash colour. Earlier: build 23 saves inside the suspend event; build 21's first start reaches the world with the six cores at 1.0 to 1.5 s; the Xbox Store looked into).
 
 ## Where things stand
 
@@ -11,7 +11,7 @@ Last updated: 2026-12-16 (build 52 passed on the console: Big Nukes' crash was a
 | 2: CoreWindow host inside Horizon | **Done.** Build 4 on the Series X: window, DirectX 12 (HDR10, 1920x1080), text, keyboard (Esc) and controller (gilrs sees "Xbox One Game Controller"; A closes the screen) all work. The mouse sends nothing at all, and a UWP app cannot turn it on (see "Phase 3 console test 4"). |
 | 3: Playable on Xbox | **Done.** Build 7 on the Series X: no crash, worlds created and played (an Amplified world too) at a steady 60 fps with VSync, controller play, clean exit (see "Phase 3 console test 3"). Builds 5 and 6 found and fixed the text boxes and the audio-thread crash. |
 | 4: Sound | **Done.** Build 7: the user heard music and sounds (WASAPI through the patched cpal). |
-| 5: Online sign-in (optional) | Approved by Mojang (the user, 2026-12-15). The port's own Azure app's client ID is `0f97f63e-7782-4a3c-9eff-f1faa62803af` (a public client ID, not a secret). The all-mods build passed on the console (build 52), so this is next. |
+| 5: Online sign-in (optional) | **Build 53, waiting for the console test.** Approved by Mojang (the user, 2026-12-15); the port's own Azure app's client ID is `0f97f63e-7782-4a3c-9eff-f1faa62803af` (a public client ID, not a secret). Sign-in on the launcher page, the session handed to the game run ([build 53](#build-53-microsoft-sign-in-phase-5-2026-12-16)). |
 
 ## Goal (from the user, 2026-12-12)
 
@@ -35,7 +35,7 @@ rule 3 is met by design: the port uses its own Azure app, never Horizon's client
 - Only onto the user's own PC or console.
 - Still never into this repo, a CI artifact or the package.
 
-This is phase 5 work. It can't be tested end to end until Mojang approves the app.
+This is phase 5 work: sign-in is in build 53 (see below). Downloading the game files on the console is not: preparing them needs Java, which the console can't run, so they are still prepared on a PC.
 
 ## Game data
 
@@ -122,6 +122,33 @@ through Device Portal's REST API instead.
 - **Package identity** `UnofficialHorizonXboxPort.Spike`, display name "Horizon port spike
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
+
+## Build 53: Microsoft sign-in (phase 5, 2026-12-16)
+
+The launcher page's PLAY tab has an account card. SIGN IN shows microsoft.com/link and a code;
+the player types it on a phone or PC while Sunset stays in front (the console ends a suspended
+Sunset, which would stop the wait). Then the same steps as Horizon's PC launcher: Xbox Live, XSTS,
+the Minecraft token (`launcher/login`, else `login_with_xbox`), ownership of Java Edition, the
+profile. An account that doesn't own the game isn't kept. The client ID is the port's own
+(`0f97f63e-...`), a constant in `xbox/sunset-launcher/src/account.rs`, never read from the
+environment; Microsoft answered a device-code request for it on 2026-12-16 (no sign-in made).
+
+- **Kept:** `LocalState\account\account.json` (name and UUID) and `sign-in.bin`, the tokens sealed
+  for the console's user by Windows' data protection (`LOCAL=user`), so a copy of LocalState
+  taken off the console (through Device Portal, say) can't use them; code run as the console's
+  user still could. Untried on the console until this build: if sealing fails, the card says so
+  and the sign-in lasts until the game starts.
+- **PLAY:** renews the Minecraft token when it has under an hour left (it lasts a day; the game
+  can't renew it), then writes `LocalState\session.json`. The host passes it to the game run as
+  `--session-file`; the game reads it once and deletes it, and refuses it after two minutes. A
+  launcher run deletes a leftover one. Signed out, the game plays offline as before.
+- **Logs** say "signed in", "signed out", "the game plays signed in" and errors with status codes;
+  never a token, the code or the name.
+- **Worlds made offline:** signing in changes the player from the instance's `Player#####` to the
+  account. Inventories load (singleplayer player data), but pets and other things owned by the old
+  offline player stay owned by it.
+- **Sign out** forgets the account on the console. Microsoft keeps listing the app under the
+  account's consents (account.live.com/consent/Manage) until the player removes it there.
 
 ## Build 52: Big Nukes' crash found and fixed (2026-12-16, passed on the console)
 

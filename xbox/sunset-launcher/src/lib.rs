@@ -11,6 +11,8 @@
 //!   which PLAY downloads before the game starts ([`jars`]).
 //! - [`set_on`]: switch a mod on or off in `horizon-mods.txt`.
 //! - [`restart`]: start the game again, as mods are read only at start-up.
+//! - [`account`]: Microsoft sign-in, kept sealed, and the session PLAY hands the game.
+pub mod account;
 pub mod instances;
 pub mod jars;
 pub mod packs;

@@ -79,6 +79,10 @@ const ENDED: &str = "ended";
 /// The last run's output, kept when it stopped while it was running.
 const CRASHED_OUTPUT: &str = "output-crashed.txt";
 
+/// The signed-in account's session for one game run, in LocalState: written by the launcher's
+/// PLAY (`sunset_launcher::account::SESSION_FILE`, the same name) just before the restart.
+const SESSION_FILE: &str = "session.json";
+
 /// The logical processors an Xbox gives a Game: six CPU sets in the phase 0 test, of the eight
 /// it shows; the other two are the system's.
 const XBOX_GAME_PROCESSORS: usize = 6;
@@ -103,8 +107,19 @@ impl Folders {
         let launched = std::fs::read_to_string(&launch).ok().map(|text| text.trim().to_owned());
         if launched.is_some() {
             let _ = std::fs::remove_file(&launch);
+        } else {
+            // A launcher run: a session file a game run never read (a refused restart) holds a
+            // live token, so it goes.
+            let _ = std::fs::remove_file(local_state.join(SESSION_FILE));
         }
         Self { local_state, temporary: temporary_folder(), launched }
+    }
+
+    /// The signed-in account's session that the launcher's PLAY wrote for this game run, if any:
+    /// the game reads it once and deletes it (`--session-file`).
+    fn session(&self) -> Option<PathBuf> {
+        let path = self.local_state.join(SESSION_FILE);
+        (self.launched.is_some() && path.is_file()).then_some(path)
     }
 
     /// Saves, `options.txt`, mods and packs (the game's `--game-dir`). The launcher runs in
@@ -178,14 +193,18 @@ impl Folders {
     /// The arguments to start the game with: a UWP app's own command line holds only the
     /// system's `-ServerName:` switch.
     pub fn game_arguments(&self) -> Vec<OsString> {
-        vec![
+        let mut arguments: Vec<OsString> = vec![
             "--game-dir".into(),
             self.game().into_os_string(),
             "--home".into(),
             self.home().into_os_string(),
             "--resources".into(),
             self.resources().into_os_string(),
-        ]
+        ];
+        if let Some(session) = self.session() {
+            arguments.extend(["--session-file".into(), session.into_os_string()]);
+        }
+        arguments
     }
 }
 
