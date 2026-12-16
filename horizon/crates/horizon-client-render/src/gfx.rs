@@ -11947,8 +11947,9 @@ impl Renderer {
         // The frame draws into whatever `target_texture` gave: the surface's image,
         // a readback stand-in in the frame's format (a 0.2 pack's float frame, with
         // frame generation too), or HDR's own frame. The view is in its format.
+        let target_format = target_texture.format().remove_srgb_suffix();
         let view_target = target_texture.create_view(&wgpu::TextureViewDescriptor {
-            format: Some(target_texture.format().remove_srgb_suffix()),
+            format: Some(target_format),
             ..Default::default()
         });
         if let Some(timer) = &mut self.gpu_timer {
@@ -14166,7 +14167,9 @@ impl Renderer {
                     encoder: &mut encoder,
                     color: &target_texture,
                     color_view: &view_target,
-                    color_format: self.output.frame.overlay_format,
+                    // The world's own target: a 0.2 pack's float frame in SDR finishes on 8
+                    // bits (`overlay_format`) only after this, before the hand.
+                    color_format: target_format,
                     size,
                     depth,
                     depth_size,

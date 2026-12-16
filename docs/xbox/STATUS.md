@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-16 (build 51: mods' config and data files written on the console, Flair with a controller, no mod buttons on the launcher, memory and crash log. Earlier, 2026-12-14: build 24's suspend test: the console ends a suspended Sunset by its own rule, not for memory: 1668 of 5120 MiB used, no limit change, the next start says the last run was terminated by the system; the world is saved on suspend, so coming back starts afresh with nothing lost. Build 25 drops Horizon's boot screen on Xbox for the splash colour. Earlier: build 23 saves inside the suspend event; build 21's first start reaches the world with the six cores at 1.0 to 1.5 s; the Xbox Store looked into).
+Last updated: 2026-12-16 (build 52: Big Nukes' crash was a colour-format mismatch under the "vanilla_horizon" shader pack, not memory. Build 51: mods' config and data files written on the console, Flair with a controller, no mod buttons on the launcher, memory and crash log. Earlier, 2026-12-14: build 24's suspend test: the console ends a suspended Sunset by its own rule, not for memory: 1668 of 5120 MiB used, no limit change, the next start says the last run was terminated by the system; the world is saved on suspend, so coming back starts afresh with nothing lost. Build 25 drops Horizon's boot screen on Xbox for the splash colour. Earlier: build 23 saves inside the suspend event; build 21's first start reaches the world with the six cores at 1.0 to 1.5 s; the Xbox Store looked into).
 
 ## Where things stand
 
@@ -122,6 +122,23 @@ through Device Portal's REST API instead.
 - **Package identity** `UnofficialHorizonXboxPort.Spike`, display name "Horizon port spike
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
+
+## Build 52: Big Nukes' crash found (2026-12-16)
+
+Build 51's crash log found the cause of Big Nukes "using too much RAM", and it isn't memory: the game
+run peaked at about 3.9 of 5 GiB. Both crashed runs stopped on the first frame after
+`/bignukes blast` with a wgpu validation panic: the mushroom clouds' pipeline was built for
+`Bgra8Unorm`, the pass it drew in was `Rgba16Float`. The world was in a float frame because the
+"vanilla_horizon" shader pack (a 0.2 pack) was on, and Horizon's `world_drawn` hook told mods the
+8-bit format the frame is finished in later, not the world's own. Horizon now passes the world
+target's format. This is an upstream bug: a PC with that pack would crash the same way.
+
+Also from build 51's logs:
+
+- The port's winx fallback works on the console: mods' folders are listed and written.
+- The run-state file kept the crashed run's output, and the next start said the game panicked.
+- "Mod settings snapshot omissions ... minimap ... cache" is harmless: the snapshot reads only a
+  mod's files, and `cache` is a folder. A PC run logs the same.
 
 ## Build 51: mod files, Flair with a controller, memory log (2026-12-16)
 
