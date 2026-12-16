@@ -150,6 +150,9 @@ environment; Microsoft answered a device-code request for it on 2026-12-16 (no s
 - **Sign out** forgets the account on the console. Microsoft keeps listing the app under the
   account's consents (account.live.com/consent/Manage) until the player removes it there.
 
+CI run 53 (commit `2b545ac`) built the same 52 mods as build 52, and the sign-in code built for
+the console without warnings. Waiting for the console test.
+
 ## Build 52: Big Nukes' crash found and fixed (2026-12-16, passed on the console)
 
 Build 51's crash log found the cause of Big Nukes "using too much RAM", and it isn't memory: the game
