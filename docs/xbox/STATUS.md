@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-16 (build 53: Microsoft sign-in on the launcher page, the session handed to the game. Build 52 passed on the console: Big Nukes' crash was a colour-format mismatch under the "vanilla_horizon" shader pack, not memory. Build 51: mods' config and data files written on the console, Flair with a controller, no mod buttons on the launcher, memory and crash log. Earlier, 2026-12-14: build 24's suspend test: the console ends a suspended Sunset by its own rule, not for memory: 1668 of 5120 MiB used, no limit change, the next start says the last run was terminated by the system; the world is saved on suspend, so coming back starts afresh with nothing lost. Build 25 drops Horizon's boot screen on Xbox for the splash colour. Earlier: build 23 saves inside the suspend event; build 21's first start reaches the world with the six cores at 1.0 to 1.5 s; the Xbox Store looked into).
+Last updated: 2026-12-16 (build 53 passed on the console: Microsoft sign-in on the launcher page, kept sealed across restarts, the session handed to the game; phase 5 is done. Build 52 passed on the console: Big Nukes' crash was a colour-format mismatch under the "vanilla_horizon" shader pack, not memory. Build 51: mods' config and data files written on the console, Flair with a controller, no mod buttons on the launcher, memory and crash log. Earlier, 2026-12-14: build 24's suspend test: the console ends a suspended Sunset by its own rule, not for memory: 1668 of 5120 MiB used, no limit change, the next start says the last run was terminated by the system; the world is saved on suspend, so coming back starts afresh with nothing lost. Build 25 drops Horizon's boot screen on Xbox for the splash colour. Earlier: build 23 saves inside the suspend event; build 21's first start reaches the world with the six cores at 1.0 to 1.5 s; the Xbox Store looked into).
 
 ## Where things stand
 
@@ -11,7 +11,7 @@ Last updated: 2026-12-16 (build 53: Microsoft sign-in on the launcher page, the 
 | 2: CoreWindow host inside Horizon | **Done.** Build 4 on the Series X: window, DirectX 12 (HDR10, 1920x1080), text, keyboard (Esc) and controller (gilrs sees "Xbox One Game Controller"; A closes the screen) all work. The mouse sends nothing at all, and a UWP app cannot turn it on (see "Phase 3 console test 4"). |
 | 3: Playable on Xbox | **Done.** Build 7 on the Series X: no crash, worlds created and played (an Amplified world too) at a steady 60 fps with VSync, controller play, clean exit (see "Phase 3 console test 3"). Builds 5 and 6 found and fixed the text boxes and the audio-thread crash. |
 | 4: Sound | **Done.** Build 7: the user heard music and sounds (WASAPI through the patched cpal). |
-| 5: Online sign-in (optional) | **Build 53, waiting for the console test.** Approved by Mojang (the user, 2026-12-15); the port's own Azure app's client ID is `0f97f63e-7782-4a3c-9eff-f1faa62803af` (a public client ID, not a secret). Sign-in on the launcher page, the session handed to the game run ([build 53](#build-53-microsoft-sign-in-phase-5-2026-12-16)). |
+| 5: Online sign-in (optional) | **Done.** Build 53 on the Series X: sign-in, PLAY signed in, back to the launcher still signed in, sign-out all worked. Approved by Mojang (the user, 2026-12-15); the port's own Azure app's client ID is `0f97f63e-7782-4a3c-9eff-f1faa62803af` (a public client ID, not a secret). Sign-in on the launcher page, the session handed to the game run ([build 53](#build-53-microsoft-sign-in-phase-5-2026-12-16)). |
 
 ## Goal (from the user, 2026-12-12)
 
@@ -123,7 +123,7 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
-## Build 53: Microsoft sign-in (phase 5, 2026-12-16)
+## Build 53: Microsoft sign-in (phase 5, 2026-12-16, passed on the console)
 
 The launcher page's PLAY tab has an account card. SIGN IN shows microsoft.com/link and a code;
 the player types it on a phone or PC while Sunset stays in front (the console ends a suspended
@@ -136,8 +136,8 @@ environment; Microsoft answered a device-code request for it on 2026-12-16 (no s
 - **Kept:** `LocalState\account\account.json` (name and UUID) and `sign-in.bin`, the tokens sealed
   for the console's user by Windows' data protection (`LOCAL=user`), so a copy of LocalState
   taken off the console (through Device Portal, say) can't use them; code run as the console's
-  user still could. Untried on the console until this build: if sealing fails, the card says so
-  and the sign-in lasts until the game starts.
+  user still could. Sealing and unsealing work on the console (build 53). If sealing fails, the
+  card says so and the sign-in lasts until the game starts.
 - **PLAY:** renews the Minecraft token when it has under an hour left (it lasts a day; the game
   can't renew it), then writes `LocalState\session.json`. The host passes it to the game run as
   `--session-file`; the game reads it once and deletes it, and refuses it after two minutes. A
@@ -151,7 +151,13 @@ environment; Microsoft answered a device-code request for it on 2026-12-16 (no s
   account's consents (account.live.com/consent/Manage) until the player removes it there.
 
 CI run 53 (commit `2b545ac`) built the same 52 mods as build 52, and the sign-in code built for
-the console without warnings. Waiting for the console test.
+the console without warnings.
+
+Console test (the user, 2026-12-16): "Everything worked flawlessly": signing in with the code,
+PLAY signed in, quitting back to the launcher still signed in and playing again, and signing out.
+The logs agree: the launcher run after the game says "signed in" (the sealed sign-in was kept
+across the restart), and the game run drew the account's own skin, so the session reached it. No
+token, code or name appears in either log.
 
 ## Build 52: Big Nukes' crash found and fixed (2026-12-16, passed on the console)
 
