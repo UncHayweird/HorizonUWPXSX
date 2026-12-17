@@ -135,6 +135,10 @@ before the build found two defects, both fixed: the button showed in builds with
 would have downloaded everything before failing), and a forgotten sign-in still showed as signed
 in.
 
+CI run 56 (`517631b`, `java=true`, the usual native mods) passed: the package holds the jlinked
+Temurin 25 runtime and `sunset-prepare.jar`, and the Java import audit flags the same calls as
+build 55, which ran on the console.
+
 ## Build 55: the Java spike (2026-12-16, passed on the console)
 
 CI run 55 (commit `cf97b9f`) is a `java_spike` build ([JAVA-SPIKE.md](JAVA-SPIKE.md)) with the same
