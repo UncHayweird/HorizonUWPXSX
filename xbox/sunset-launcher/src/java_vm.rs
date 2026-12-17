@@ -1,17 +1,15 @@
-//! The Java spike (unofficial Xbox port): can the console run a Java virtual machine inside
-//! Sunset's own process? horizon-prepare's exporters, which make a quarter of the game's files from
-//! Mojang's classes, are Java; if the console can run them, it can prepare its own game files.
+//! A Java virtual machine inside Sunset's own process, through the Java Invocation API
+//! (`JNI_CreateJavaVM`, from the public JNI specification), for the console to run horizon-prepare's
+//! Java steps itself (unofficial Xbox port). Build 55's spike showed the packaged runtime
+//! (`java\runtime` beside the exe) starts in about 0.4 s on a Series X.
 //!
-//! A build that packages a Java runtime (`java\runtime`, from the CI's `java_spike` input) runs
-//! the test once, in its first launcher run, on a thread of its own beside the launcher: it loads
-//! the runtime's `jvm.dll`, starts the virtual machine through the Java Invocation API
-//! (`JNI_CreateJavaVM`, from the public JNI specification) and calls `sunset.spike.Spike.run`
-//! (`xbox/java-spike`), which prints its checks to `output.txt`. The marker file
-//! [`MARKER`] says which build ran it, so a crash isn't repeated on every start; deleting it runs
-//! the test again.
+//! HotSpot can't start a second virtual machine in a process once one has run, so [`call`] works
+//! once per app start; a second call says to restart Sunset. The virtual machine isn't ended:
+//! it stays, idle, until the app restarts.
 
 use std::ffi::{CString, c_char, c_void};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use windows::Win32::Foundation::HMODULE;
@@ -20,94 +18,57 @@ use windows::Win32::System::LibraryLoader::{
 };
 use windows::core::{HSTRING, s, w};
 
-use crate::Folders;
-
-/// In LocalState: the build that ran the test last.
-const MARKER: &str = "java-spike.txt";
-
-/// The class the test calls, in `java\sunset-spike.jar`.
-const CLASS: &str = "sunset/spike/Spike";
-
 /// `LOAD_WITH_ALTERED_SEARCH_PATH`: a DLL loaded by its full path finds its own imports beside it.
 const ALTERED_SEARCH_PATH: LOAD_LIBRARY_FLAGS = LOAD_LIBRARY_FLAGS(0x8);
 
 /// `JNI_VERSION_1_8`: any Java from 8 on takes it.
 const JNI_VERSION: i32 = 0x0001_0008;
 
-/// Starts the test on a thread of its own when this build packages a Java runtime and hasn't run
-/// it yet. Only in a launcher run.
-pub(crate) fn start(folders: &Folders) {
-    if folders.launched.is_some() {
-        return;
-    }
-    let Some(java) = package_folder().map(|package| package.join("java")) else {
-        return;
-    };
-    if !java.join("runtime").is_dir() {
-        return;
-    }
-    let build = option_env!("XBOX_BUILD_ID").unwrap_or("local");
-    let marker = folders.local_state.join(MARKER);
-    // "<build> started" while it runs, "<build> finished" once it returned.
-    if let Ok(ran) = std::fs::read_to_string(&marker)
-        && let Some(state) = ran.trim().strip_prefix(build).map(str::trim)
-    {
-        let how = match state {
-            "finished" => "ran it already",
-            _ => "started it, and the app stopped before it finished (a crash, or a restart)",
-        };
-        println!("Java spike: build {build} {how}; delete LocalState\\{MARKER} to run it again.");
-        return;
-    }
-    // Before the test: one that ends the app isn't run again on the next start.
-    let _ = std::fs::write(&marker, format!("{build} started"));
-    let local_state = folders.local_state.clone();
-    let home = folders.home();
-    let spawned = std::thread::Builder::new().name("java-spike".into()).stack_size(16 << 20).spawn(
-        move || {
-            if let Err(error) = run(&java, &local_state, &home) {
-                eprintln!("Java spike: stopped: {error}");
-            }
-            let _ = std::fs::write(&marker, format!("{build} finished"));
-        },
-    );
-    if let Err(error) = spawned {
-        eprintln!("Java spike: no thread for it: {error}");
-    }
+/// A virtual machine was started in this process.
+static STARTED: AtomicBool = AtomicBool::new(false);
+
+/// A virtual machine was started in this app start.
+pub fn started() -> bool {
+    STARTED.load(Ordering::SeqCst)
 }
 
-/// The installed package's folder: the exe's own.
-fn package_folder() -> Option<PathBuf> {
+/// The package's `java` folder (the runtime and Sunset's jars), when this build has one.
+pub fn java_folder() -> Option<PathBuf> {
     let mut name = [0u16; 1024];
     // SAFETY: None names the exe; the buffer's length is passed with it.
     let len = unsafe { GetModuleFileNameW(None, &mut name) };
     let exe = PathBuf::from(String::from_utf16_lossy(&name[..len as usize]));
-    exe.parent().map(Path::to_path_buf)
+    let java = exe.parent()?.join("java");
+    java.join("runtime").join("bin").join("server").join("jvm.dll").is_file().then_some(java)
 }
 
 /// Loads a DLL by its full path, saying what happened.
 fn load(path: &Path) -> Result<HMODULE, String> {
-    let started = Instant::now();
     // SAFETY: a full path to a DLL in the package; its imports are found beside it.
-    match unsafe { LoadLibraryExW(&HSTRING::from(path), None, ALTERED_SEARCH_PATH) } {
-        Ok(module) => {
-            println!(
-                "Java spike: loaded {} in {} ms.",
-                path.display(),
-                started.elapsed().as_millis()
-            );
-            Ok(module)
-        }
-        Err(error) => Err(format!("{} didn't load: {error}", path.display())),
-    }
+    unsafe { LoadLibraryExW(&HSTRING::from(path), None, ALTERED_SEARCH_PATH) }
+        .map_err(|error| format!("{} didn't load: {error}", path.display()))
 }
 
-fn run(java: &Path, local_state: &Path, home: &Path) -> Result<(), String> {
-    let runtime = java.join("runtime");
-    let bin = runtime.join("bin");
-    println!("Java spike: starting, runtime {}.", runtime.display());
-    let _ = std::fs::create_dir_all(home);
+/// Starts the virtual machine with `options` (the class path among them) on a thread of its own
+/// with a large stack (Mojang's code runs deep), calls `class`'s `static void method(String)`
+/// with `argument`, and ends the virtual machine. Blocking. Once per app start.
+pub fn call(options: Vec<String>, class: &str, method: &str, argument: &str) -> Result<(), String> {
+    if STARTED.swap(true, Ordering::SeqCst) {
+        return Err("Java already ran in this app start: close Sunset and open it again.".into());
+    }
+    let (class, method, argument) = (class.to_owned(), method.to_owned(), argument.to_owned());
+    std::thread::Builder::new()
+        .name("java".into())
+        .stack_size(64 << 20)
+        .spawn(move || run(&options, &class, &method, &argument))
+        .map_err(|e| format!("no thread for Java: {e}"))?
+        .join()
+        .map_err(|_| "Java's thread panicked".to_owned())?
+}
 
+fn run(texts: &[String], class: &str, method: &str, argument: &str) -> Result<(), String> {
+    let java = java_folder().ok_or("This build has no Java runtime.")?;
+    let bin = java.join("runtime").join("bin");
     // The runtime's own C runtime first (the console has no desktop vcruntime140.dll), so the
     // runtime's DLLs find it loaded whichever folder they are in.
     for name in ["vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"] {
@@ -127,23 +88,13 @@ fn run(java: &Path, local_state: &Path, home: &Path) -> Result<(), String> {
         *mut InitArgs,
     ) -> i32 = unsafe { std::mem::transmute(create) };
 
-    let mut texts = vec![
-        format!("-Djava.class.path={}", java.join("sunset-spike.jar").display()),
-        // The exporters' maps fit in this; it leaves the launcher room under the app's limit.
-        "-Xmx1536m".to_owned(),
-        format!("-XX:ErrorFile={}", home.join("java-spike-crash-%p.log").display()),
-        // The virtual machine's own log, its start, memory and threads, to output.txt: every
-        // write it makes, to any file, comes through the vfprintf hook below.
-        "-Xlog:os,os+thread,gc,gc+heap,pagesize,startuptime:stdout".to_owned(),
-        format!("-Djava.io.tmpdir={}", home.join("java-spike").display()),
-        format!("-Duser.home={}", home.display()),
-    ];
+    let mut texts = texts.to_vec();
     // Extra options from environment.txt, one string separated by spaces.
     if let Ok(extra) = std::env::var("SUNSET_JAVA_OPTIONS") {
         texts.extend(extra.split_whitespace().map(str::to_owned));
     }
     for text in &texts {
-        println!("Java spike: option {text}");
+        println!("Java: option {text}");
     }
     let strings: Vec<CString> = texts
         .iter()
@@ -173,53 +124,54 @@ fn run(java: &Path, local_state: &Path, home: &Path) -> Result<(), String> {
     if code != 0 || env.is_null() {
         return Err(format!("JNI_CreateJavaVM returned {code}"));
     }
-    println!("Java spike: the virtual machine started in {} ms.", started.elapsed().as_millis());
+    println!("Java: the virtual machine started in {} ms.", started.elapsed().as_millis());
 
     let env = env as *mut Env;
-    let class_name = CString::new(CLASS).map_err(|_| "class name")?;
-    let local = CString::new(local_state.to_string_lossy().as_bytes())
-        .map_err(|_| "a NUL in LocalState's path")?;
+    let class_name = CString::new(class).map_err(|_| "class name")?;
+    let method_name = CString::new(method).map_err(|_| "method name")?;
+    let text = CString::new(argument).map_err(|_| "a NUL in the argument")?;
     let started = Instant::now();
     // SAFETY: env is this thread's, from JNI_CreateJavaVM; the strings are valid C strings.
-    unsafe {
-        let class = env_fn::<FindClass>(env, FIND_CLASS)(env, class_name.as_ptr());
-        if class.is_null() {
-            describe(env);
-            return Err(format!("{CLASS} wasn't found"));
-        }
-        let method = env_fn::<GetStaticMethodId>(env, GET_STATIC_METHOD_ID)(
-            env,
-            class,
-            c"run".as_ptr(),
-            c"(Ljava/lang/String;)V".as_ptr(),
-        );
-        if method.is_null() {
-            describe(env);
-            return Err("Spike.run(String) wasn't found".into());
-        }
-        let path = env_fn::<NewStringUtf>(env, NEW_STRING_UTF)(env, local.as_ptr());
-        let value = Value { object: path };
-        env_fn::<CallStaticVoidMethodA>(env, CALL_STATIC_VOID_METHOD_A)(env, class, method, &value);
-        if env_fn::<ExceptionCheck>(env, EXCEPTION_CHECK)(env) != 0 {
-            describe(env);
-            return Err("Spike.run threw".into());
-        }
-    }
-    println!("Java spike: Spike.run returned after {} ms.", started.elapsed().as_millis());
+    let called = unsafe {
+        (|| {
+            let found = env_fn::<FindClass>(env, FIND_CLASS)(env, class_name.as_ptr());
+            if found.is_null() {
+                describe(env);
+                return Err(format!("{class} wasn't found"));
+            }
+            let id = env_fn::<GetStaticMethodId>(env, GET_STATIC_METHOD_ID)(
+                env,
+                found,
+                method_name.as_ptr(),
+                c"(Ljava/lang/String;)V".as_ptr(),
+            );
+            if id.is_null() {
+                describe(env);
+                return Err(format!("{class}.{method}(String) wasn't found"));
+            }
+            let string = env_fn::<NewStringUtf>(env, NEW_STRING_UTF)(env, text.as_ptr());
+            let value = Value { object: string };
+            env_fn::<CallStaticVoidMethodA>(env, CALL_STATIC_VOID_METHOD_A)(env, found, id, &value);
+            if env_fn::<ExceptionCheck>(env, EXCEPTION_CHECK)(env) != 0 {
+                describe(env);
+                return Err(format!("{class}.{method} threw (above)"));
+            }
+            Ok(())
+        })()
+    };
+    println!("Java: {class}.{method} returned after {} ms.", started.elapsed().as_millis());
 
-    let started = Instant::now();
+    // Detached, not destroyed: DestroyJavaVM waits for every non-daemon thread, and Mojang's
+    // code may leave executors running. The virtual machine lives on until the app restarts.
     // SAFETY: the vm from JNI_CreateJavaVM, on the thread that made it.
     let code = unsafe {
         let vm = vm as *mut *const *const c_void;
-        let destroy: unsafe extern "system" fn(*mut *const *const c_void) -> i32 =
-            std::mem::transmute(*(*vm).add(DESTROY_JAVA_VM));
-        destroy(vm)
+        let detach: unsafe extern "system" fn(*mut *const *const c_void) -> i32 =
+            std::mem::transmute(*(*vm).add(DETACH_CURRENT_THREAD));
+        detach(vm)
     };
-    println!(
-        "Java spike: the virtual machine ended ({code}) in {} ms.",
-        started.elapsed().as_millis()
-    );
-    Ok(())
+    println!("Java: this thread left the virtual machine ({code}).");
+    called
 }
 
 /// Prints the pending Java exception (to `output.txt`, Java's `System.err`) and clears it.
@@ -261,7 +213,7 @@ const GET_STATIC_METHOD_ID: usize = 113;
 const CALL_STATIC_VOID_METHOD_A: usize = 143;
 const NEW_STRING_UTF: usize = 167;
 const EXCEPTION_CHECK: usize = 228;
-const DESTROY_JAVA_VM: usize = 3;
+const DETACH_CURRENT_THREAD: usize = 5;
 
 type FindClass = unsafe extern "system" fn(*mut Env, *const c_char) -> *mut c_void;
 type ExceptionDescribe = unsafe extern "system" fn(*mut Env);
@@ -329,13 +281,13 @@ unsafe extern "system" fn vm_print(
 /// The virtual machine's `exit` hook: it is about to end the process.
 unsafe extern "system" fn vm_exit(code: i32) {
     use std::io::Write;
-    eprintln!("Java spike: the virtual machine is ending the app (exit code {code}).");
+    eprintln!("Java: the virtual machine is ending the app (exit code {code}).");
     let _ = std::io::stderr().flush();
 }
 
 /// The virtual machine's `abort` hook: it is about to abort the process.
 unsafe extern "system" fn vm_abort() {
     use std::io::Write;
-    eprintln!("Java spike: the virtual machine is aborting the app.");
+    eprintln!("Java: the virtual machine is aborting the app.");
     let _ = std::io::stderr().flush();
 }

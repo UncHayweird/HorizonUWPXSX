@@ -12,7 +12,7 @@ Last updated: 2026-12-16 (build 55: Java 25 runs inside Sunset on the console, t
 | 3: Playable on Xbox | **Done.** Build 7 on the Series X: no crash, worlds created and played (an Amplified world too) at a steady 60 fps with VSync, controller play, clean exit (see "Phase 3 console test 3"). Builds 5 and 6 found and fixed the text boxes and the audio-thread crash. |
 | 4: Sound | **Done.** Build 7: the user heard music and sounds (WASAPI through the patched cpal). |
 | 5: Online sign-in (optional) | **Done.** Build 53 on the Series X: sign-in, PLAY signed in, back to the launcher still signed in, sign-out all worked. Approved by Mojang (the user, 2026-12-15); the port's own Azure app's client ID is `0f97f63e-7782-4a3c-9eff-f1faa62803af` (a public client ID, not a secret). Sign-in on the launcher page, the session handed to the game run ([build 53](#build-53-microsoft-sign-in-phase-5-2026-12-16)). |
-| 6: Game files made on the console | **Under way.** Sign-in doesn't make the game files; a quarter of them need horizon-prepare's Java exporters. The Java spike ([JAVA-SPIKE.md](JAVA-SPIKE.md)) passed on the console in build 55: Java 25 runs inside Sunset's process. Next: download the files from Mojang after sign-in, and run the exporters in the packaged runtime. |
+| 6: Game files made on the console | **Under way.** Sign-in doesn't make the game files; a quarter of them need horizon-prepare's Java exporters. The Java spike ([JAVA-SPIKE.md](JAVA-SPIKE.md)) passed on the console in build 55: Java 25 runs inside Sunset's process. Build 56 is the prepare probe ([CONSOLE-PREPARE.md](CONSOLE-PREPARE.md)): PREPARE TEST confirms ownership, downloads the pinned files from Mojang, checks them with horizon-prepare's import, and starts Mojang's bootstrap and data generator in the packaged Java. Waiting for the console test. |
 
 ## Goal (from the user, 2026-12-12)
 
@@ -125,6 +125,15 @@ through Device Portal's REST API instead.
 - **Package identity** `UnofficialHorizonXboxPort.Spike`, display name "Horizon port spike
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
+
+## Build 56: the prepare probe (2026-12-17, waiting for the console test)
+
+What it does is in [CONSOLE-PREPARE.md](CONSOLE-PREPARE.md#build-56-what-prepare-test-does). The
+Java spike's code moved out of the host into `sunset-launcher` (`java_vm`, `mojang`, `probe`)
+and `xbox/prepare-java`; the spike itself is gone. Made with `java=true`. An adversarial review
+before the build found two defects, both fixed: the button showed in builds without Java (and
+would have downloaded everything before failing), and a forgotten sign-in still showed as signed
+in.
 
 ## Build 55: the Java spike (2026-12-16, passed on the console)
 

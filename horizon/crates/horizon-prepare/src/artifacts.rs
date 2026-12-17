@@ -1017,7 +1017,7 @@ fn native_library_matches(library: &Value, names: &[&str]) -> bool {
 
 /// The client libraries the official launcher installs on this OS and architecture: each
 /// library's Maven name and its download.
-fn client_library_artifacts(manifest: &Value) -> Result<Vec<(&str, &Value)>, String> {
+pub fn client_library_artifacts(manifest: &Value) -> Result<Vec<(&str, &Value)>, String> {
     let libraries = manifest
         .get("libraries")
         .and_then(Value::as_array)

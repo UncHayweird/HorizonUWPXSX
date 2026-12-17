@@ -101,6 +101,8 @@ pub(super) enum Hit {
     CancelSignIn,
     /// Forget the account: the first press asks.
     SignOut,
+    /// The prepare probe (build 56): ownership, Mojang's files, Java in the app's process.
+    PrepareTest,
 }
 
 /// The sub-tabs of MODS and BROWSE.
@@ -212,6 +214,14 @@ struct Signing {
     events: Receiver<AccountEvent>,
 }
 
+/// The prepare probe running on a worker (`sunset_launcher::probe::run`).
+struct ProbeRun {
+    /// The step it is on, for the card.
+    step: Arc<std::sync::Mutex<String>>,
+    progress: Arc<::sunset_launcher::mojang::Progress>,
+    done: Receiver<Result<String, String>>,
+}
+
 /// PLAY's session for the game run, prepared on a worker (`account::prepare_play`).
 struct Preparing {
     /// The instance PLAY starts once it is written.
@@ -262,6 +272,12 @@ pub(super) struct Launcher {
     confirm_sign_out: Cell<bool>,
     /// PLAY's session being written, then the restart.
     preparing: RefCell<Option<Preparing>>,
+    /// The prepare probe, while it runs.
+    probe: RefCell<Option<ProbeRun>>,
+    /// How the prepare probe ended.
+    probe_note: RefCell<Option<String>>,
+    /// This build has Java and the probe (never a release).
+    probe_available: bool,
 }
 
 impl Launcher {
@@ -292,6 +308,9 @@ impl Launcher {
             account_note: RefCell::default(),
             confirm_sign_out: Cell::new(false),
             preparing: RefCell::default(),
+            probe: RefCell::default(),
+            probe_note: RefCell::default(),
+            probe_available: ::sunset_launcher::probe::available(),
         };
         let account = account::signed_in(&launcher.state);
         log::info!(
@@ -509,6 +528,7 @@ impl Launcher {
         self.poll_jars();
         self.poll_session();
         self.poll_sign_in();
+        self.poll_probe();
         let dir = self.dir();
         let section = self.section.get();
         let mut browse = self.browse.borrow_mut();
@@ -648,6 +668,10 @@ impl Launcher {
         }
         if self.signing.borrow().is_some() {
             *self.note.borrow_mut() = Some(FINISH_SIGN_IN.into());
+            return;
+        }
+        if self.probe.borrow().is_some() {
+            *self.note.borrow_mut() = Some("Wait for the prepare test to finish.".into());
             return;
         }
         self.refresh();
@@ -838,9 +862,76 @@ impl Launcher {
         }
     }
 
+    /// PREPARE TEST (build 56): confirms ownership, downloads the pinned files from Mojang,
+    /// checks them with horizon-prepare and starts Mojang's code in Java, on a worker. Once per
+    /// app start once Java has started, as Java starts only once in a process.
+    pub(super) fn prepare_test(&self) {
+        if self.probe.borrow().is_some() || self.signing.borrow().is_some() || self.fetching() {
+            return;
+        }
+        if !self.probe_available {
+            return;
+        }
+        if ::sunset_launcher::probe::java_started() {
+            *self.probe_note.borrow_mut() = Some(
+                "The test ran already: close Sunset and open it again to run it again.".into(),
+            );
+            return;
+        }
+        log::info!("Sunset launcher: prepare test");
+        self.confirm_sign_out.set(false);
+        *self.probe_note.borrow_mut() = None;
+        let step = Arc::new(std::sync::Mutex::new("Starting…".to_owned()));
+        let progress = Arc::new(::sunset_launcher::mojang::Progress::default());
+        let (send, done) = channel();
+        let (state, worker_step, worker_progress) =
+            (self.state.clone(), step.clone(), progress.clone());
+        worker("sunset-prepare-test", move || {
+            let said = |line: &str| {
+                *worker_step.lock().unwrap_or_else(|e| e.into_inner()) = line.to_owned();
+            };
+            let _ = send.send(::sunset_launcher::probe::run(
+                &state,
+                &worker_progress,
+                &said,
+            ));
+        });
+        *self.probe.borrow_mut() = Some(ProbeRun {
+            step,
+            progress,
+            done,
+        });
+    }
+
+    /// Takes how the prepare probe ended.
+    fn poll_probe(&self) {
+        let mut probe = self.probe.borrow_mut();
+        let Some(run) = probe.as_ref() else {
+            return;
+        };
+        let done = match run.done.try_recv() {
+            Ok(done) => done,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("The prepare test stopped.".into()),
+        };
+        *probe = None;
+        // A refused sign-in is forgotten: the card shows SIGN IN again.
+        *self.account.borrow_mut() = account::signed_in(&self.state);
+        *self.probe_note.borrow_mut() = Some(match done {
+            Ok(line) => {
+                log::info!("Sunset launcher: {line}");
+                line
+            }
+            Err(why) => {
+                log::warn!("Sunset launcher: prepare test: {why}");
+                format!("Prepare test stopped: {why} Send output.txt.")
+            }
+        });
+    }
+
     /// SIGN OUT: the first press asks, the second forgets the account on this console.
     pub(super) fn sign_out(&self) {
-        if self.fetching() || self.signing.borrow().is_some() {
+        if self.fetching() || self.signing.borrow().is_some() || self.probe.borrow().is_some() {
             return;
         }
         if !self.confirm_sign_out.replace(true) {
@@ -1275,6 +1366,17 @@ impl Launcher {
                 MUTED,
                 2,
             );
+            if let Some(run) = &*self.probe.borrow() {
+                let step = run.step.lock().unwrap_or_else(|e| e.into_inner()).clone();
+                let line = if step.starts_with("Ownership confirmed") {
+                    run.progress.line()
+                } else {
+                    step
+                };
+                text(&mut lines, &line, 13.0, CYAN, 3);
+            } else if let Some(note) = &*self.probe_note.borrow() {
+                text(&mut lines, note, 13.0, SUN, 4);
+            }
             let label = if self.confirm_sign_out.get() {
                 "PRESS AGAIN TO SIGN OUT"
             } else {
@@ -1306,8 +1408,13 @@ impl Launcher {
         if let Some(note) = &*self.account_note.borrow() {
             text(&mut lines, note, 13.0, DUSK, 3);
         }
+        // Signed in and not signing in: PREPARE TEST above SIGN OUT.
+        let test = self.probe_available
+            && self.signing.borrow().is_none()
+            && self.account.borrow().is_some();
+        let extra = if test { 68.0 } else { 0.0 };
         let body: f32 = lines.iter().map(|l| l.3).sum();
-        let card_h = 28.0 + 30.0 + body + 12.0 + 56.0 + 28.0;
+        let card_h = 28.0 + 30.0 + body + 12.0 + 56.0 + 28.0 + extra;
         let card = [792.0, 620.0 - card_h, 440.0, card_h];
         f.fill(atlas, batch, card, SHEET);
         f.outline(atlas, batch, card, 2.0, outline);
@@ -1317,6 +1424,25 @@ impl Launcher {
         for (l, size, color, advance) in &lines {
             f.text(atlas, batch, l, 820.0, y, *size, *color);
             y += advance;
+        }
+        if test {
+            let label = if self.probe.borrow().is_some() {
+                "TESTING…"
+            } else {
+                "PREPARE TEST"
+            };
+            let rect = [820.0, y + 12.0, 384.0, 56.0];
+            self.button(
+                f,
+                atlas,
+                batch,
+                cursor,
+                Hit::PrepareTest,
+                label,
+                rect,
+                ButtonStyle::Outline,
+            );
+            y += 68.0;
         }
         let (hit, label, style) = button;
         let rect = [820.0, y + 12.0, 384.0, 56.0];

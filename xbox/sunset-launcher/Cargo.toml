@@ -16,6 +16,10 @@ ureq = { version = "2", default-features = false, features = ["tls"] }
 # The original jars mods need, found on Modrinth and checked by their SHA-512 (`jars`).
 serde_json = "1.0.151"
 sha2 = "0.10.9"
+# The console prepares its own game files: the pinned files from Mojang checked by SHA-1
+# (`mojang`), and horizon-prepare's own import and checks (`probe`).
+horizon-prepare = { path = "../../horizon/crates/horizon-prepare" }
+sha1 = "0.10"
 
 [target.'cfg(target_vendor = "uwp")'.dependencies.windows]
 version = "0.62"
@@ -26,6 +30,9 @@ features = [
     "Security_Cryptography",
     "Security_Cryptography_DataProtection",
     "Storage_Streams",
+    # The Java runtime loaded into the app's own process (`java_vm`).
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
 ]
 
 [dev-dependencies]

@@ -209,6 +209,41 @@ pub fn prepare_play(ep: &Endpoints, state: &Path) -> Result<Option<Account>, Str
     Ok(Some(account))
 }
 
+/// Proof that Microsoft said, during this run, that the signed-in account owns Minecraft: Java
+/// Edition. Only [`confirm_ownership`] makes one, and none is kept: each app start asks again.
+/// The Mojang downloads (`mojang`) take one, so game files are fetched only for an owner.
+#[derive(Debug)]
+pub struct Owned {
+    _private: (),
+}
+
+/// Asks Microsoft and the Minecraft services, now, whether the signed-in account owns
+/// Minecraft: Java Edition, renewing its tokens on the way (as PLAY does, but always). Blocking.
+pub fn confirm_ownership(ep: &Endpoints, state: &Path) -> Result<Owned, String> {
+    let Some(account) = signed_in(state) else {
+        return Err("Sign in first: the game files come from Mojang only for an owner.".into());
+    };
+    let memory = lock_memory().clone();
+    let (account, mut secrets) = match memory {
+        Some(kept) => kept,
+        None => (account, read_secrets(state).map_err(|e| forget(state, e))?),
+    };
+    let renewed = renew(ep, &account, &mut secrets);
+    let current = renewed.as_ref().map_or(account, Clone::clone);
+    // Microsoft may have rotated the refresh token even if a later step failed.
+    let kept = store(state, &current, &secrets);
+    match renewed {
+        Ok(_) => {
+            if let Err(e) = kept {
+                return Err(format!("The renewed sign-in couldn't be saved: {e}"));
+            }
+            Ok(Owned { _private: () })
+        }
+        Err(e) if is_final(&e) => Err(forget(state, e)),
+        Err(e) => Err(e),
+    }
+}
+
 /// Forgets the sign-in on this console. Microsoft still lists the app under the account's
 /// consents (account.live.com/consent/Manage) until the player removes it there.
 pub fn sign_out(state: &Path) -> Result<(), String> {

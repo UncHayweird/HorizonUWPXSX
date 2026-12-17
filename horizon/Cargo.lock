@@ -6550,8 +6550,10 @@ version = "0.1.0"
 dependencies = [
  "horizon-addresses",
  "horizon-mod-package",
+ "horizon-prepare",
  "horizon-release-sign",
  "serde_json",
+ "sha1 0.10.7",
  "sha2 0.10.9",
  "ureq",
  "windows 0.62.2",

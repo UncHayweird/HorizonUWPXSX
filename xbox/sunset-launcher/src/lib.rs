@@ -15,7 +15,11 @@
 pub mod account;
 pub mod instances;
 pub mod jars;
+#[cfg(target_vendor = "uwp")]
+pub mod java_vm;
+pub mod mojang;
 pub mod packs;
+pub mod probe;
 pub mod registry;
 
 use horizon_mod_package::{

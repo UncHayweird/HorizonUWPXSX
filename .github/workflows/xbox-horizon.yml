@@ -20,7 +20,7 @@ on:
       - 'xbox/native-mods/**'
       - 'xbox/native-gen/**'
       - 'xbox/native-mods.txt'
-      - 'xbox/java-spike/**'
+      - 'xbox/prepare-java/**'
       - 'xbox/uwp-host/**'
       - 'xbox/sunset-launcher/**'
       - 'xbox/AppxManifest.game.xml'
@@ -37,7 +37,7 @@ on:
       - 'xbox/native-mods/**'
       - 'xbox/native-gen/**'
       - 'xbox/native-mods.txt'
-      - 'xbox/java-spike/**'
+      - 'xbox/prepare-java/**'
       - 'xbox/uwp-host/**'
       - 'xbox/sunset-launcher/**'
       - 'xbox/AppxManifest.game.xml'
@@ -63,10 +63,10 @@ on:
         type: boolean
         required: false
         default: false
-      # The Java spike (docs/xbox/JAVA-SPIKE.md): a Java 25 runtime and a test program in the
-      # package, which the console's first launcher run tries once. Not in a release.
-      java_spike:
-        description: 'Package a Java runtime and test it on the console (not with a release)'
+      # Java in the package (docs/xbox/CONSOLE-PREPARE.md): a Java 25 runtime and Sunset's
+      # prepare jar, for the launcher's PREPARE TEST. Not in a release yet.
+      java:
+        description: 'Package the Java runtime and the prepare test (not with a release)'
         type: boolean
         required: false
         default: false
@@ -120,9 +120,9 @@ jobs:
             throw "A release is built without native mods: leave 'Native mods to build in' empty (and xbox/native-mods.txt out)."
           }
 
-      - name: A release has no Java spike
-        if: ${{ inputs.release && inputs.java_spike }}
-        run: throw "A release is built without the Java spike."
+      - name: A release has no Java yet
+        if: ${{ inputs.release && inputs.java }}
+        run: throw "A release is built without Java for now."
 
       - name: Find MSVC and the Windows SDK
         run: |
@@ -216,10 +216,11 @@ jobs:
           path: dxc
 
       # Eclipse Temurin's JDK 25 from Adoptium (checked against its published SHA-256), cut down
-      # with jlink to the modules the exporters use, and the test program compiled with it. The
-      # runtime goes in the package as java\runtime, with its own legal notices.
-      - name: Make the Java spike's runtime
-        if: ${{ inputs.java_spike }}
+      # with jlink to the modules the exporters use, and Sunset's prepare jar (xbox/prepare-java,
+      # which names no Mojang class) compiled with it. The runtime goes in the package as
+      # java\runtime, with its own legal notices.
+      - name: Make the Java runtime
+        if: ${{ inputs.java }}
         run: |
           $api = 'https://api.adoptium.net/v3/assets/latest/25/hotspot?os=windows&architecture=x64&image_type=jdk&vendor=eclipse'
           $asset = @(Invoke-RestMethod $api)[0]
@@ -235,13 +236,13 @@ jobs:
           $java = Join-Path $env:RUNNER_TEMP 'java'
           Remove-Item -Recurse -Force $java -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force $java | Out-Null
-          $modules = 'java.base,java.logging,java.management,java.naming,java.net.http,java.sql,java.xml,jdk.unsupported,jdk.zipfs'
+          $modules = 'java.base,java.logging,java.management,java.naming,java.net.http,java.sql,java.xml,jdk.management,jdk.unsupported,jdk.zipfs'
           & "$jdk/bin/jlink" --add-modules $modules --strip-debug --no-man-pages --no-header-files --compress zip-6 --output "$java/runtime"
           if ($LASTEXITCODE -ne 0) { throw "jlink failed" }
-          $classes = Join-Path $env:RUNNER_TEMP 'java-spike-classes'
-          & "$jdk/bin/javac" --release 25 -d $classes (Get-ChildItem -Recurse -Filter *.java xbox/java-spike/src).FullName
+          $classes = Join-Path $env:RUNNER_TEMP 'prepare-java-classes'
+          & "$jdk/bin/javac" --release 25 -d $classes (Get-ChildItem -Recurse -Filter *.java xbox/prepare-java/src).FullName
           if ($LASTEXITCODE -ne 0) { throw "javac failed" }
-          & "$jdk/bin/jar" --create --file "$java/sunset-spike.jar" -C $classes .
+          & "$jdk/bin/jar" --create --file "$java/sunset-prepare.jar" -C $classes .
           if ($LASTEXITCODE -ne 0) { throw "jar failed" }
           "Eclipse Temurin $($asset.release_name) (source tag $($asset.binary.scm_ref)), $($pkg.name), SHA-256 $($pkg.checksum)" | Set-Content -Encoding utf8 "$java/RUNTIME.txt"
           "JAVA_RELEASE=$($asset.release_name)" >> $env:GITHUB_ENV
@@ -292,8 +293,8 @@ jobs:
             "Its complete source, Horizon's with this project's changes, is at $source/tree/$env:GITHUB_SHA"
           ) | Set-Content -Encoding utf8 "$lic/SOURCE.txt"
           $java = Join-Path $env:RUNNER_TEMP 'java'
-          if ('${{ inputs.java_spike }}' -eq 'true') {
-            if (-not (Test-Path "$java/runtime/bin/server/jvm.dll")) { throw "the Java spike's runtime is missing" }
+          if ('${{ inputs.java }}' -eq 'true') {
+            if (-not (Test-Path "$java/runtime/bin/server/jvm.dll")) { throw "the Java runtime is missing" }
             # OpenJDK is GPL-2.0 with the Classpath Exception: its notices, and where its source is.
             Copy-Item -Recurse "$java/runtime/legal" "$lic/java-runtime-legal"
             @(

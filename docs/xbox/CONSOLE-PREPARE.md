@@ -1,0 +1,76 @@
+# The console prepares its own game files
+
+Signing in doesn't make the game's files. Today they are made on a PC with Horizon's launcher and
+uploaded. This is the plan for Sunset to make them on the console, with no PC.
+
+The rules for Mojang's files don't change:
+- they come only from Mojang's servers;
+- they come only after Microsoft confirms the signed-in account owns Minecraft: Java Edition;
+- they go only into the console's own LocalState;
+- they are never in this repository, a CI artifact or the package.
+
+## What horizon-prepare does
+
+About three quarters of the game files are Mojang's own files, unpacked in Rust: assets, sounds,
+data and the world generation bundles. The rest come from 18 Java exporters and Mojang's data
+generator, which run against Mojang's classes. On a PC these run as five or six separate Java
+processes:
+- the server worker;
+- the client worker;
+- the command registries;
+- the data generator;
+- the creative tabs;
+- with six or more processors, a second server worker for the blocks.
+
+A UWP app can't start processes. Build 55 showed one Java virtual machine runs inside Sunset's own
+process ([JAVA-SPIKE.md](JAVA-SPIKE.md)), but only one per app start.
+
+## The plan, one console test at a time
+
+| Build | Adds | The test answers |
+|---|---|---|
+| 56 | PREPARE TEST on the launcher's account card: ownership confirmed now; the pinned version JSON, client jar, server jar and libraries downloaded from Mojang into `LocalState\minecraft` (each checked by its SHA-1); horizon-prepare's own import and checks; then one Java virtual machine starts Mojang's code in a class loader per side (server, client with vanilla's entity models, the data generator), and compares the data generator's reports with the PC-made ones | Download size and time; whether several bootstraps live in one process; whether the client classes need native libraries; whether the data generator ends the app or leaves threads; memory |
+| 57 | The asset index and the objects horizon-prepare copies, several at once, resuming and retrying; progress on the page | The whole download on the console |
+| 58 | horizon-prepare runs whole on the console: its Java steps go to the in-process Java (exporters compiled on the console with the JDK's compiler), each former process in its own class loader on one large-stack Java thread | Every file the same as the PC's; time and memory |
+| 59 | First start with no game files: sign-in, download, prepare, then the launcher | The whole flow with a controller, no PC |
+| 60 | Retry, start over, re-prepare after a Horizon update, free space | Failures recovered |
+| 61 | A release with it | |
+
+If class loaders can't keep the sides apart (build 56 says), the fallback is one Java start per
+app start: the app restarts between the groups, and horizon-prepare's stamps let each start go on
+where the last stopped.
+
+## Build 56: what PREPARE TEST does
+
+1. **Ownership:** it asks Microsoft and the Minecraft services, now, whether the signed-in account
+   owns Java Edition (`account::confirm_ownership`). The proof is held only in memory and isn't
+   kept, and the downloader needs it.
+2. **Download:** `mojang::download` fetches from Mojang's hosts only, over https:
+   - the version JSON pinned in `horizon/research-lock.json`;
+   - the client jar and the server jar, both pinned;
+   - the client libraries for Windows x64.
+
+   Files go into `LocalState\minecraft` (the official launcher's layout), and the server jar into
+   `LocalState\minecraft\server-jars`. Each is written beside its place, checked by SHA-1 and
+   size, then moved in. A file already there and right is kept.
+3. **Import:** horizon-prepare's own `artifacts::import` and `verify` copy and check the files into
+   `LocalState\prepare\root\.local\minecraft\26.3`, as on a PC. That includes the server bundle's
+   inner jar and libraries, checked against its own lists.
+4. **Java:** the packaged runtime starts once in the app's process (`java_vm`), on a thread with a
+   64 MiB stack, with a 2 GiB heap and 6 processors. `Probe.run` (`xbox/prepare-java`, which names
+   no Mojang class) runs three steps:
+   - **server:** a class loader over the server side, then Mojang's version detection and bootstrap;
+   - **client:** a second class loader over the client side, the same bootstrap, then vanilla's
+     entity model layers (the client exporter's first step);
+   - **data generator:** a third class loader running Mojang's data generator `--reports`. It then
+     compares `registries.json` and `commands.json` with the PC-made ones in LocalState, when they
+     are there.
+
+   After each step it logs the heap, the classes loaded and unloaded, and the threads.
+
+The virtual machine stays in the app until it restarts (it isn't destroyed, because that waits
+for every thread Mojang's code leaves running). Once Java has started, PREPARE TEST needs an app
+restart to run again; a stop before Java (a network error, say) can be retried at once. The
+button shows only in builds made with `java=true` (the runtime and `sunset-prepare.jar` are in
+the package), never in a release, and it checks for Java before downloading anything. If the
+ownership check makes Sunset forget a refused sign-in, the card shows SIGN IN again.

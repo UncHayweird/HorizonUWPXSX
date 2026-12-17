@@ -15,12 +15,9 @@
 //! - sets the variables named in `environment.txt` in LocalState, if the player put one there
 //!   (one `NAME=value` a line), such as `HORIZON_TERRAIN_LATER=0`;
 //! - logs the app's memory use as it changes, and keeps the output of a run that stopped while it
-//!   was running (a crash, or the system ending a game over its memory) as `output-crashed.txt`;
-//! - in a build that packages a Java runtime, tests it once (`java_spike`).
+//!   was running (a crash, or the system ending a game over its memory) as `output-crashed.txt`.
 
 #![cfg(target_vendor = "uwp")]
-
-mod java_spike;
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -256,7 +253,6 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
     report_folder_paths(&folders.local_state);
     // SAFETY: still no other thread.
     unsafe { set_environment_from_file(&folders) };
-    java_spike::start(&folders);
     if !resources.join(MANIFEST).is_file() {
         println!(
             "Game files: none found ({MANIFEST} is not in LocalState\\resources, nor in exactly \
