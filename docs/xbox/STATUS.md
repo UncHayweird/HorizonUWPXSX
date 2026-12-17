@@ -1,6 +1,6 @@
 # Xbox port: status and decisions
 
-Last updated: 2026-12-16 (build 54, the first release, passed on the console; the Java spike started. Build 53 passed on the console: Microsoft sign-in on the launcher page, kept sealed across restarts, the session handed to the game; phase 5 is done. Build 52 passed on the console: Big Nukes' crash was a colour-format mismatch under the "vanilla_horizon" shader pack, not memory. Build 51: mods' config and data files written on the console, Flair with a controller, no mod buttons on the launcher, memory and crash log. Earlier, 2026-12-14: build 24's suspend test: the console ends a suspended Sunset by its own rule, not for memory: 1668 of 5120 MiB used, no limit change, the next start says the last run was terminated by the system; the world is saved on suspend, so coming back starts afresh with nothing lost. Build 25 drops Horizon's boot screen on Xbox for the splash colour. Earlier: build 23 saves inside the suspend event; build 21's first start reaches the world with the six cores at 1.0 to 1.5 s; the Xbox Store looked into).
+Last updated: 2026-12-16 (build 55: Java 25 runs inside Sunset on the console, the Java spike passed. Build 54, the first release, passed on the console. Build 53 passed on the console: Microsoft sign-in on the launcher page, kept sealed across restarts, the session handed to the game; phase 5 is done. Build 52 passed on the console: Big Nukes' crash was a colour-format mismatch under the "vanilla_horizon" shader pack, not memory. Build 51: mods' config and data files written on the console, Flair with a controller, no mod buttons on the launcher, memory and crash log. Earlier, 2026-12-14: build 24's suspend test: the console ends a suspended Sunset by its own rule, not for memory: 1668 of 5120 MiB used, no limit change, the next start says the last run was terminated by the system; the world is saved on suspend, so coming back starts afresh with nothing lost. Build 25 drops Horizon's boot screen on Xbox for the splash colour. Earlier: build 23 saves inside the suspend event; build 21's first start reaches the world with the six cores at 1.0 to 1.5 s; the Xbox Store looked into).
 
 ## Where things stand
 
@@ -12,7 +12,7 @@ Last updated: 2026-12-16 (build 54, the first release, passed on the console; th
 | 3: Playable on Xbox | **Done.** Build 7 on the Series X: no crash, worlds created and played (an Amplified world too) at a steady 60 fps with VSync, controller play, clean exit (see "Phase 3 console test 3"). Builds 5 and 6 found and fixed the text boxes and the audio-thread crash. |
 | 4: Sound | **Done.** Build 7: the user heard music and sounds (WASAPI through the patched cpal). |
 | 5: Online sign-in (optional) | **Done.** Build 53 on the Series X: sign-in, PLAY signed in, back to the launcher still signed in, sign-out all worked. Approved by Mojang (the user, 2026-12-15); the port's own Azure app's client ID is `0f97f63e-7782-4a3c-9eff-f1faa62803af` (a public client ID, not a secret). Sign-in on the launcher page, the session handed to the game run ([build 53](#build-53-microsoft-sign-in-phase-5-2026-12-16)). |
-| 6: Game files made on the console | **Started.** Sign-in doesn't make the game files; a quarter of them need horizon-prepare's Java exporters. The Java spike ([JAVA-SPIKE.md](JAVA-SPIKE.md)) tests a Java 25 runtime inside Sunset's process. If it works, the console downloads from Mojang and runs the exporters itself; if not, a PC companion makes them. |
+| 6: Game files made on the console | **Under way.** Sign-in doesn't make the game files; a quarter of them need horizon-prepare's Java exporters. The Java spike ([JAVA-SPIKE.md](JAVA-SPIKE.md)) passed on the console in build 55: Java 25 runs inside Sunset's process. Next: download the files from Mojang after sign-in, and run the exporters in the packaged runtime. |
 
 ## Goal (from the user, 2026-12-12)
 
@@ -126,7 +126,7 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
-## Build 55: the Java spike (2026-12-16, waiting for the console test)
+## Build 55: the Java spike (2026-12-16, passed on the console)
 
 CI run 55 (commit `cf97b9f`) is a `java_spike` build ([JAVA-SPIKE.md](JAVA-SPIKE.md)) with the same
 52 mods as build 53. The import audit of the runtime's DLLs (a report, not a gate):
@@ -139,6 +139,31 @@ CI run 55 (commit `cf97b9f`) is a `java_spike` build ([JAVA-SPIKE.md](JAVA-SPIKE
 - **Other DLLs:** a few more unlisted functions, in modules the test may not load (`MessageBoxA`
   and `InitCommonControlsEx` in one, `AccessCheck` and stream lookups in nio's). Delay-loaded
   network helpers load only on first call.
+
+Console test (the user, 2026-12-17): **Java runs inside Sunset on the Series X.** The first
+launcher run loaded the runtime's C runtime and `jvm.dll` (32 ms), then `java.dll`, `zip.dll`,
+`net.dll`, `nio.dll` and `jimage.dll` all loaded, so the four unlisted functions are on the
+console. Temurin 25.0.5.1+2 started in 416 ms, with G1, a 1536 MiB heap and the JIT's code heaps
+(the `codeGeneration` capability is enough for HotSpot). Every check passed:
+
+| Check | Result |
+|---|---|
+| JIT | 5 rounds, 46-67 ms each |
+| Threads | 8 threads hashed 2048 MiB in 993 ms |
+| Memory | 819 MiB held, 0 MiB after a collection; the app's peak was 1123 MiB of 5120 MiB, beside the launcher |
+| Files | written and read back in LocalState |
+| Jars | the program's jar read |
+| HTTPS | Mojang's version list, status 200, 282782 bytes, in 1.8 s |
+
+`Spike.run` returned after 3.6 s, and the virtual machine ended cleanly (0) in 300 ms. The launcher
+ran on beside it, and the run ended by itself. Notes for the real exporters:
+
+- **Processors:** Java sees 8, and the app gets 6, so the exporters' VM should get
+  `-XX:ActiveProcessorCount=6`.
+- **`java.io.tmpdir`:** it must exist before the VM starts (a warning here).
+- **Compressed class space:** HotSpot's first tries at placing it near the heap failed (`VirtualAlloc`
+  error 487, address in use), and it placed it elsewhere. This is normal.
+
 
 ## Build 54: the first public release (2026-12-16, passed on the console)
 

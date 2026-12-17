@@ -1,5 +1,9 @@
 # The Java spike
 
+**Result (build 55, 2026-12-17): it works.** Java 25 starts inside Sunset on the Series X in
+0.4 s, and every check passed ([STATUS.md](STATUS.md#build-55-the-java-spike-2026-12-16-passed-on-the-console)).
+The console will prepare its own game files.
+
 Signing in doesn't make the game's files. About three quarters of them are Mojang's own files,
 which a Rust downloader on the console can fetch once sign-in shows the account owns Java
 Edition. The other quarter (`facts.json`, `gameplay-facts.json`, block behaviours, items,
