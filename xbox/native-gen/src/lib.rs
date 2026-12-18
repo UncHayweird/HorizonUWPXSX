@@ -330,5 +330,58 @@ pub fn unpack(hmod: &Path, dest: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// The game items a build made `pub` and the crates it had a game crate use, so mods' code
+/// compiles with this Horizon (each found by a round of `cargo check`), kept for the next build
+/// in its cache (`horizon/target/native-fit.txt`): applied all at once there, they spare it the
+/// rounds that found them. One line each, tab-separated, paths from `root` with `/`.
+pub fn fit_memory(
+    root: &Path,
+    widen: &[(std::path::PathBuf, String)],
+    linked: &[(std::path::PathBuf, String, String)],
+) -> String {
+    let base = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
+    let relative = |path: &Path| -> Option<String> {
+        let path = path.canonicalize().ok()?;
+        let path = path.strip_prefix(&base).ok()?.to_string_lossy().replace('\\', "/");
+        Some(path)
+    };
+    let plain = |text: &str| !text.contains(['\t', '\n', '\r']);
+    let mut out = String::new();
+    for (path, name) in widen {
+        if let Some(path) = relative(path).filter(|_| plain(name)) {
+            out += &format!("pub\t{path}\t{name}\n");
+        }
+    }
+    for (cargo, name, spec) in linked {
+        if let Some(cargo) = relative(cargo).filter(|_| plain(name) && plain(spec)) {
+            out += &format!("use\t{cargo}\t{name}\t{spec}\n");
+        }
+    }
+    out
+}
+
+/// What [`fit_memory`] wrote, for this checkout at `root`: lines naming a file it doesn't have
+/// are dropped.
+#[allow(clippy::type_complexity)]
+pub fn read_fit_memory(
+    root: &Path,
+    text: &str,
+) -> (Vec<(std::path::PathBuf, String)>, Vec<(std::path::PathBuf, String, String)>) {
+    let (mut widen, mut linked) = (Vec::new(), Vec::new());
+    for line in text.lines() {
+        let parts: Vec<&str> = line.split('\t').collect();
+        match parts.as_slice() {
+            ["pub", path, name] if root.join(path).is_file() => {
+                widen.push((root.join(path), name.to_string()));
+            }
+            ["use", cargo, name, spec] if root.join(cargo).is_file() => {
+                linked.push((root.join(cargo), name.to_string(), spec.to_string()));
+            }
+            _ => {}
+        }
+    }
+    (widen, linked)
+}
+
 #[cfg(test)]
 mod tests;

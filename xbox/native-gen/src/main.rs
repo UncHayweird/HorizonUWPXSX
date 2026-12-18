@@ -15,8 +15,8 @@ use std::process::Command;
 use horizon_mod_package::index::{self, Index, Kind};
 use sunset_launcher::registry;
 use sunset_native_gen::{
-    Built, ROOT_FROM_MOD, adapt_crate, copies, crate_toml, fixes, ids, list_rs, missing, mixins,
-    jar_sources, refusal, unpack,
+    Built, ROOT_FROM_MOD, adapt_crate, copies, crate_toml, fit_memory, fixes, ids, jar_sources,
+    list_rs, missing, mixins, read_fit_memory, refusal, unpack,
 };
 
 const GAME: &str = "26.3";
@@ -97,10 +97,21 @@ fn main() {
     let mut edited: Vec<PathBuf> = Vec::new();
     // Game items a mod's code calls that this build's Horizon keeps private (a newer Horizon
     // than the mod's): made `pub` after each round's edits.
-    let mut widen: Vec<(PathBuf, String)> = Vec::new();
     // Crates a mod's code names in a game crate that this build's Horizon doesn't have it use
     // (Horizon moved it to another crate since): added after each round's edits.
-    let mut linked: Vec<(PathBuf, String, String)> = Vec::new();
+    // Both start with what the last build found (its cache keeps them), which spares the rounds
+    // that found them; if the game then fails in a way they don't explain, they are dropped
+    // once and found again.
+    let memory = root.join("horizon/target/native-fit.txt");
+    let (mut widen, mut linked) =
+        read_fit_memory(&root, &fs::read_to_string(&memory).unwrap_or_default());
+    let mut remembered = (widen.len(), linked.len());
+    if remembered != (0, 0) {
+        println!(
+            "check: from the last build: {} game items made pub, {} crates added",
+            remembered.0, remembered.1
+        );
+    }
     // Game items a mod's code calls that this build's Horizon builds only for its tests: built
     // in before each round's edits (and the tool's copy of Horizon made again when they change),
     // with the mods that called them.
@@ -244,6 +255,18 @@ fn main() {
                 continue;
             }
         }
+        // Before any mod is blamed: the remembered edits may be what fails now.
+        if remembered != (0, 0) {
+            println!(
+                "check: the game didn't compile with the edits remembered from the last build: \
+                 trying again without them"
+            );
+            widen.drain(..remembered.0);
+            linked.drain(..remembered.1);
+            remembered = (0, 0);
+            restore(originals);
+            continue;
+        }
         // Blame first: it reads the edited files at the lines the errors name.
         let blamed = match &errors {
             Ok(places) if round < 16 => culprits(&root, &mut stage, &ready, places),
@@ -344,6 +367,10 @@ fn main() {
     let marker = root.join("horizon/target/native-edited.txt");
     if fs::create_dir_all(root.join("horizon/target")).is_ok() {
         let _ = fs::write(marker, list);
+        // Kept only from a build that checked them; a build without mods leaves the last one's.
+        if !built.is_empty() && !skip {
+            let _ = fs::write(&memory, fit_memory(&root, &widen, &linked));
+        }
     }
 
     // Horizon has one mod image slot for all mods together; a second mod's picture replaces

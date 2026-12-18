@@ -160,6 +160,18 @@ jobs:
           key: horizon-target-${{ github.event.repository.name }}-${{ env.TARGET }}-${{ env.RUST_VERSION }}-${{ github.sha }}
           restore-keys: horizon-target-${{ github.event.repository.name }}-${{ env.TARGET }}-${{ env.RUST_VERSION }}-
 
+      # The native-mod tools, in a cache of their own (a new path in the one above would start
+      # it again from nothing): native-gen took 10 minutes to build each time, horizon-mixins 4.
+      # horizon-mixins is built again only when its pin or patches change (`.made`).
+      - name: Restore the native-mod tools
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            xbox/native-gen/target
+            xbox/native-mods/mixins-tool
+          key: native-tools-${{ github.event.repository.name }}-${{ github.sha }}
+          restore-keys: native-tools-${{ github.event.repository.name }}-
+
       - name: Rebuild only what changed
         run: python xbox/tools/ci_mtimes.py horizon/target/built-from.txt "$(rustc --print sysroot)/lib/rustlib/src"
 
@@ -346,6 +358,15 @@ jobs:
           name: horizon-port-${{ github.run_number }}
           path: dist/
           if-no-files-found: warn
+
+      - name: Save the native-mod tools
+        if: ${{ !cancelled() && github.event_name != 'pull_request' && hashFiles('xbox/native-gen/target/**/sunset-native-gen*') != '' }}
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            xbox/native-gen/target
+            xbox/native-mods/mixins-tool
+          key: native-tools-${{ github.event.repository.name }}-${{ github.sha }}
 
       # Also after a failed build: cargo can resume from what it compiled.
       - name: Save compiled crates

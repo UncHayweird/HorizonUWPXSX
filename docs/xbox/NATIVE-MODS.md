@@ -152,4 +152,11 @@ Controls settings where a mod registers it there, or leave out the mods you don'
 - With mods named, the build drops `--locked`: their crates aren't in Horizon's lock file.
 - `horizon/target/native-edited.txt` lists the files the run changed, so the next run's cache
   rebuilds them even when it doesn't change them (`xbox/tools/ci_mtimes.py`).
+- `horizon/target/native-fit.txt` keeps the game items the run made `pub` and the crates it
+  added, so the next run applies them all before its first check instead of finding them again
+  one round at a time (six rounds, about 30 minutes, in build 57). If the game then fails in a
+  way they don't explain, they are dropped once and found again, before any mod is blamed.
+- native-gen's own build and horizon-mixins' are kept in a cache of their own (about 14
+  minutes a build). A build for a test that needs no native mods can leave "Native mods to
+  build in" empty: it skips this whole step.
 - Each package carries the mod's licence file; the app ships it unchanged.

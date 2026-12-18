@@ -821,3 +821,30 @@ fn a_mod_needing_an_original_jar_is_built_in_only_when_the_console_can_get_it() 
     let why = jar_sources(&manifest(&other), |_| false).unwrap_err();
     assert!(why.contains("`teacher_de` 0.6.2 jar"), "{why}");
 }
+
+#[test]
+fn the_fit_memory_comes_back_as_it_was_kept_and_drops_what_the_checkout_lacks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let file = root.join("horizon/crates/a/src/lib.rs");
+    let cargo = root.join("horizon/crates/a/Cargo.toml");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "fn f() {}").unwrap();
+    std::fs::write(&cargo, "[package]").unwrap();
+    let widen = vec![
+        (file.clone(), "Parked.tridents".to_owned()),
+        (root.join("horizon/crates/gone.rs"), "x".to_owned()),
+        (file.clone(), "bad\tname".to_owned()),
+    ];
+    let linked = vec![(cargo.clone(), "cpal".to_owned(), "{ version = \"0.15\" }".to_owned())];
+    let text = crate::fit_memory(root, &widen, &linked);
+    assert_eq!(
+        text,
+        "pub\thorizon/crates/a/src/lib.rs\tParked.tridents\n\
+         use\thorizon/crates/a/Cargo.toml\tcpal\t{ version = \"0.15\" }\n"
+    );
+    std::fs::remove_file(&cargo).unwrap();
+    let (widen, linked) = crate::read_fit_memory(root, &text);
+    assert_eq!(widen, vec![(root.join("horizon/crates/a/src/lib.rs"), "Parked.tridents".to_owned())]);
+    assert!(linked.is_empty());
+}
