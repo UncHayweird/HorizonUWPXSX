@@ -190,26 +190,76 @@ public final class Host {
         return "heap " + mib(rt.totalMemory() - rt.freeMemory()) + " used of " + mib(rt.totalMemory());
     }
 
-    /** The Java compiler in this process (the runtime has jdk.compiler). */
+    /** Options of javac's that take a value: the word after one is never a source file. */
+    private static final Set<String> VALUED = Set.of(
+            "-encoding", "-cp", "-classpath", "--class-path", "-sourcepath", "--source-path",
+            "-d", "-source", "--source", "-target", "--target", "--release");
+
+    /**
+     * The Java compiler in this process (the runtime has jdk.compiler), through its API rather
+     * than its command line, for two things the command line can't do on the console:
+     * <ul>
+     * <li>{@code --release N} becomes {@code -source N -target N}. Both compile for this
+     * runtime's own version, but --release reads lib/ct.sym as a zip file system, and closing a
+     * zip file system looks up the zip's real path, walking up from the drive's root. The
+     * console refuses that for the package folder, and javac fails at the end with "Cannot
+     * close compiler resources" (exit 3) after compiling everything.</li>
+     * <li>The file manager is closed here, and a failure to close it (the class path jars are
+     * zip file systems too) is reported, not fatal: by then the result is known.</li>
+     * </ul>
+     */
     private static String javac(String log, List<String> args) throws Exception {
         long started = System.nanoTime();
         var compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
         if (compiler == null) throw new IllegalStateException("this Java has no compiler (jdk.compiler)");
-        int code;
+        List<String> options = new ArrayList<>();
+        List<String> files = new ArrayList<>();
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
+            if (arg.equals("--release") && i + 1 < args.size()) {
+                String release = args.get(++i);
+                options.addAll(List.of("-source", release, "-target", release));
+            } else if (VALUED.contains(arg) && i + 1 < args.size()) {
+                options.add(arg);
+                options.add(args.get(++i));
+            } else if (!arg.startsWith("-") && arg.endsWith(".java")) {
+                files.add(arg);
+            } else {
+                options.add(arg);
+            }
+        }
+        boolean ok;
+        String closing = null;
         var seen = new java.io.ByteArrayOutputStream();
         try (PrintStream file = open(log);
-             PrintStream out = new PrintStream(new Tee(file, seen), true, StandardCharsets.UTF_8)) {
-            code = compiler.run(null, out, out, args.toArray(new String[0]));
+             PrintStream out = new PrintStream(new Tee(file, seen), true, StandardCharsets.UTF_8);
+             var writer = new java.io.PrintWriter(out, true)) {
+            var manager = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8);
+            try {
+                var units = manager.getJavaFileObjectsFromStrings(files);
+                ok = compiler.getTask(writer, manager, null, options, null, units).call();
+            } catch (RuntimeException e) {
+                // The API wraps javac's own failures (a fatal error, running out of memory).
+                e.printStackTrace(out);
+                ok = false;
+            } finally {
+                try {
+                    manager.close();
+                } catch (IOException e) {
+                    closing = e.toString();
+                    out.println("Sunset: closing javac's files failed (not fatal): " + e);
+                }
+            }
         }
-        say("javac: exit " + code + " in " + ms(started) + " ms (" + memory() + ")");
-        if (code != 0) {
-            // The log stays on the console; its end goes into output.txt with the failure.
-            // A stack trace's head says the most, so the head is kept.
+        say("javac: " + (ok ? "ok" : "failed") + " in " + ms(started) + " ms (" + memory() + ")"
+                + (closing == null ? "" : "; closing its files failed: " + closing));
+        if (!ok) {
+            // The log stays on the console; its head goes into output.txt with the failure.
             String text = seen.toString(StandardCharsets.UTF_8).strip();
             if (text.length() > 4000) text = text.substring(0, 4000) + "\n...";
             say("javac said:\n" + text);
             say("file checks after javac's failure:\n" + fileChecks(args));
-            throw new IllegalStateException("javac failed (exit " + code + "): " + firstLine(text));
+            throw new IllegalStateException("javac failed: " + firstLine(text));
         }
         return "";
     }
