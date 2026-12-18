@@ -255,7 +255,12 @@ jobs:
           # code): the console compiles them against the jars it downloads from Mojang.
           $parity = 'mods/horizon/src/test/java/dev/horizonlab/parity'
           New-Item -ItemType Directory -Force "$java/horizon/$parity" | Out-Null
-          Copy-Item "horizon/$parity/*.java" "$java/horizon/$parity/"
+          # With LF line endings, as git holds them (the runner's checkout makes CRLF):
+          # horizon-prepare hashes them into the manifest.
+          foreach ($f in Get-ChildItem "horizon/$parity/*.java") {
+            $text = [IO.File]::ReadAllText($f.FullName).Replace("`r`n", "`n")
+            [IO.File]::WriteAllText((Join-Path "$java/horizon/$parity" $f.Name), $text)
+          }
           "Exporter sources: $((Get-ChildItem "$java/horizon/$parity").Count) files" | Write-Host
           "Eclipse Temurin $($asset.release_name) (source tag $($asset.binary.scm_ref)), $($pkg.name), SHA-256 $($pkg.checksum)" | Set-Content -Encoding utf8 "$java/RUNTIME.txt"
           "JAVA_RELEASE=$($asset.release_name)" >> $env:GITHUB_ENV

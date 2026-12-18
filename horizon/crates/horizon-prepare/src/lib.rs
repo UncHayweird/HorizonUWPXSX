@@ -1315,7 +1315,19 @@ fn steps(
         ])
     });
 
-    let mut lanes = vec![server, client, reports, files];
+    let mut lanes = if java::host().is_some() {
+        // In-process Java runs one task at a time anyway; one after another, only one side's
+        // Mojang state is in its heap at once. The copying still runs beside them.
+        let java: pool::Lane<Entries> = Box::new(move || {
+            let mut entries = server()?;
+            entries.extend(client()?);
+            entries.extend(reports()?);
+            Ok(entries)
+        });
+        vec![java, files]
+    } else {
+        vec![server, client, reports, files]
+    };
     if split_blocks {
         // With cores to spare, the generator's block behaviour (a quarter of the server lane's
         // time) runs on a second server JVM beside the first; it pays its own Bootstrap.

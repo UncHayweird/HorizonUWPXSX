@@ -10,9 +10,10 @@
 
 use std::ffi::{CString, c_char, c_void};
 use std::path::{Path, PathBuf};
-use std::sync::mpsc::{Sender, channel};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
 use std::sync::{Mutex, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::System::LibraryLoader::{
@@ -34,6 +35,13 @@ struct Job {
     argument: String,
     answer: Sender<Result<String, String>>,
 }
+
+/// How long a call may take, as horizon-prepare gives a Java process on a PC.
+const TIMEOUT: Duration = Duration::from_secs(3600);
+
+/// A call outlived [`TIMEOUT`]: Java's thread is still in it, and can't be stopped, so later
+/// calls fail at once instead of queueing behind it.
+static STUCK: AtomicBool = AtomicBool::new(false);
 
 /// Java's thread, once [`start`] ran: where calls go, or why it couldn't start.
 static VM: OnceLock<Result<Mutex<Sender<Job>>, String>> = OnceLock::new();
@@ -109,6 +117,12 @@ pub fn request(class: &str, method: &str, argument: &str) -> Result<String, Stri
         Some(Err(why)) => return Err(why.clone()),
         None => return Err("Java hasn't started".to_owned()),
     };
+    if STUCK.load(Ordering::SeqCst) {
+        return Err(
+            "Java is still in a call that took over an hour: close Sunset and open it again"
+                .to_owned(),
+        );
+    }
     let (answer, answered) = channel();
     let job = Job {
         class: class.to_owned(),
@@ -120,7 +134,16 @@ pub fn request(class: &str, method: &str, argument: &str) -> Result<String, Stri
         .unwrap_or_else(|e| e.into_inner())
         .send(job)
         .map_err(|_| "Java's thread has stopped".to_owned())?;
-    answered.recv().map_err(|_| "Java's thread stopped during a call".to_owned())?
+    match answered.recv_timeout(TIMEOUT) {
+        Ok(answer) => answer,
+        Err(RecvTimeoutError::Timeout) => {
+            STUCK.store(true, Ordering::SeqCst);
+            Err(format!("{class}.{method} took over an hour and was given up"))
+        }
+        Err(RecvTimeoutError::Disconnected) => {
+            Err("Java's thread stopped during a call".to_owned())
+        }
+    }
 }
 
 /// Loads the runtime and creates the virtual machine on this thread: its JNIEnv.

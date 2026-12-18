@@ -66,8 +66,11 @@ PREPARE TEST now runs horizon-prepare itself, as a PC's launcher does, after the
    - **each one-off Java run** (the command parse and creative tab exporters, the validate run and
      Mojang's data generator) in a class loader of its own, dropped when it returns.
 
-   One Java thread runs them one at a time; horizon-prepare's copying lanes run beside it. The
-   card shows the percent and the step.
+   One Java thread runs them one at a time, and horizon-prepare runs its Java lanes (server,
+   client, reports) one after another, so only one side's Mojang state is in the 2 GiB heap at
+   once; its copying lane runs beside them. A call over an hour is given up, as on a PC. The
+   exporter sources are packed with LF line endings, as git holds them. The card shows the
+   percent and the step.
 5. **The sounds**, as the PC's launcher copies them after a preparation.
 6. **The comparison:** every file made is compared byte for byte with the PC-made folder in
    LocalState (logs aside). `output.txt` gets the counts, each different file with where it

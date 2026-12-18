@@ -36,8 +36,11 @@ public final class Host {
 
     private static final String WORKER = "dev.horizonlab.parity.PrepareWorker";
 
-    /** A bootstrapped exporter worker: its loader and what puts its registries' tags back. */
-    private record Worker(URLClassLoader loader, Object reset) {}
+    /**
+     * A bootstrapped exporter worker: its loader, what puts its registries' tags back, and its
+     * log, open until the worker closes (Mojang's log4j keeps the System.out it started with).
+     */
+    private record Worker(URLClassLoader loader, Object reset, PrintStream log) {}
 
     private static final Map<String, Worker> WORKERS = new HashMap<>();
     private static int next;
@@ -193,13 +196,14 @@ public final class Host {
         String id = "w" + (++next);
         URLClassLoader loader = loader("sunset-worker-" + id, classpath);
         boolean kept = false;
-        try (PrintStream out = open(log)) {
+        PrintStream out = open(log);
+        try {
             System.setOut(out);
             System.setErr(out);
             thread.setContextClassLoader(loader);
             try {
                 Object reset = Class.forName(WORKER, true, loader).getMethod("start").invoke(null);
-                WORKERS.put(id, new Worker(loader, reset));
+                WORKERS.put(id, new Worker(loader, reset, out));
                 kept = true;
             } catch (Throwable t) {
                 unwrap(t).printStackTrace(out);
@@ -209,7 +213,10 @@ public final class Host {
             thread.setContextClassLoader(previous);
             System.setOut(OUT);
             System.setErr(ERR);
-            if (!kept) drop("worker " + id, loader);
+            if (!kept) {
+                out.close();
+                drop("worker " + id, loader);
+            }
         }
         say("worker " + id + ": bootstrapped in " + ms(started) + " ms (" + memory() + ")");
         return id;
@@ -245,6 +252,7 @@ public final class Host {
     private static String close(String id) {
         Worker worker = WORKERS.remove(id);
         if (worker != null) {
+            worker.log().close();
             drop("worker " + id, worker.loader());
             say("worker " + id + ": closed (" + memory() + ")");
         }
