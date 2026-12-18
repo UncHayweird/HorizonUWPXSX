@@ -45,6 +45,12 @@ Build 58 adds `jdk.jfr` to the runtime.
 
 Build 57 passed: 5119 asset files (474 MB) downloaded in 24 s and imported in 11 s.
 
+## Build 60: javac's own words
+
+Build 59 passed the folder lookup: horizon-prepare imported the game, copied the assets and wrote the world generator's bundle. Then javac stopped with exit 3, which means an I/O error, a fatal error or running out of memory, not a compile error. Its message went only to the javac logs on the console. The Java host now:
+- puts the head of javac's output in output.txt, and names its exception line in the failure;
+- after a failure, tries the file operations javac's file manager makes (`jrt:/`, the real path of `lib/modules`, the first class-path jar's real path and its zip file system, the real path of the output folder) and reports which ones the console refuses.
+
 ## Build 59: build 58 again, with two console fixes
 
 Build 58 stopped as soon as horizon-prepare started: `prepare\root: Access is denied`.

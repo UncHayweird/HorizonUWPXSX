@@ -101,11 +101,60 @@ public final class Host {
         return t;
     }
 
+    /** The line that names the failure: an exception's if there is one, else the first. */
     private static String firstLine(String text) {
+        String first = null;
         for (String line : text.split("\\R")) {
-            if (!line.isBlank()) return line.strip();
+            if (line.isBlank()) continue;
+            if (first == null) first = line.strip();
+            if (line.matches("^\\S*(Exception|Error)\\b.*")) return line.strip();
         }
-        return "(no output)";
+        return first == null ? "(no output)" : first;
+    }
+
+    /**
+     * What the console allows of the file operations javac's file manager makes: the run-time
+     * image (jrt:/), and the first class path jar as a zip file system and by real path.
+     */
+    private static String fileChecks(List<String> args) {
+        var out = new StringBuilder();
+        Path modules = Path.of(System.getProperty("java.home"), "lib", "modules");
+        check(out, "java.home " + System.getProperty("java.home") + ", user.dir " + System.getProperty("user.dir"), () -> "");
+        check(out, "real path of lib/modules", () -> modules.toRealPath().toString());
+        check(out, "jrt:/ file system", () -> {
+            var fs = java.nio.file.FileSystems.getFileSystem(java.net.URI.create("jrt:/"));
+            return "java.base present: " + Files.exists(fs.getPath("/modules/java.base/java/lang/Object.class"));
+        });
+        int cp = args.indexOf("-cp");
+        if (cp >= 0 && cp + 1 < args.size()) {
+            Path jar = Path.of(args.get(cp + 1).split(java.io.File.pathSeparator)[0]);
+            check(out, "real path of " + jar.getFileName(), () -> jar.toRealPath().toString());
+            check(out, "zip file system of " + jar.getFileName(), () -> {
+                try (var fs = java.nio.file.FileSystems.newFileSystem(jar)) {
+                    return "opened, " + fs.getRootDirectories().iterator().next();
+                }
+            });
+        }
+        int d = args.indexOf("-d");
+        if (d >= 0 && d + 1 < args.size()) {
+            Path dir = Path.of(args.get(d + 1));
+            check(out, "real path of the output folder", () -> dir.toRealPath().toString());
+        }
+        return out.toString().strip();
+    }
+
+    private interface Check {
+        String run() throws Exception;
+    }
+
+    private static void check(StringBuilder out, String what, Check check) {
+        String result;
+        try {
+            result = "ok " + check.run();
+        } catch (Throwable t) {
+            result = "FAILED " + t;
+        }
+        out.append("  ").append(what).append(": ").append(result).append('\n');
     }
 
     /** Writes to both streams: javac's output goes to its log and is kept for the failure. */
@@ -155,9 +204,11 @@ public final class Host {
         say("javac: exit " + code + " in " + ms(started) + " ms (" + memory() + ")");
         if (code != 0) {
             // The log stays on the console; its end goes into output.txt with the failure.
+            // A stack trace's head says the most, so the head is kept.
             String text = seen.toString(StandardCharsets.UTF_8).strip();
-            if (text.length() > 2000) text = "..." + text.substring(text.length() - 2000);
+            if (text.length() > 4000) text = text.substring(0, 4000) + "\n...";
             say("javac said:\n" + text);
+            say("file checks after javac's failure:\n" + fileChecks(args));
             throw new IllegalStateException("javac failed (exit " + code + "): " + firstLine(text));
         }
         return "";
