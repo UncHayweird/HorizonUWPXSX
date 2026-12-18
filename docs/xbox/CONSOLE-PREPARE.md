@@ -42,6 +42,25 @@ So the fallback (one Java start per app start, restarting between groups) isn't 
 question is open: the console's `commands.json` differs from the PC's, though `registries.json` is
 the same. Build 57 logs where they first differ.
 
+## Build 57: the asset download
+
+PREPARE TEST now goes on after the jars:
+1. **The asset index** the pinned version JSON names (from `piston-meta.mojang.com`, checked by
+   the SHA-1 the version JSON gives), into `LocalState\minecraft\assets\indexes`.
+2. **The objects horizon-prepare copies** from it (`horizon_prepare::indexed_asset_wanted`): the
+   sounds, the title panorama, the fonts, the built-in packs (Programmer Art, High Contrast) and
+   the languages. Each comes from `resources.download.minecraft.net` into `assets\objects`, the
+   official launcher's layout, checked by size and SHA-1. Eight download at once; each is tried
+   three times; after 16 failed files it stops. A file already there and right is kept, so
+   pressing it again goes on where it stopped. The card shows the percent, the MB and the files.
+3. **horizon-prepare's own import** of each kind (`add_assets`: sounds, panorama, fonts, packs,
+   languages) into the test's resources folder (`LocalState\prepare\root\.local\horizon-client`),
+   never the one the game plays from.
+
+Then Java runs as in build 56, even when an asset step stopped (the test then ends with that
+reason). Where `commands.json` differs from the PC's, the log gives both
+sizes, their line endings, the first differing byte and a little text around it.
+
 ## Build 56: what PREPARE TEST does
 
 1. **Ownership:** it asks Microsoft and the Minecraft services, now, whether the signed-in account

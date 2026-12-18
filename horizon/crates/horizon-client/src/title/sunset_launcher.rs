@@ -1368,7 +1368,11 @@ impl Launcher {
             );
             if let Some(run) = &*self.probe.borrow() {
                 let step = run.step.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                let line = if step.starts_with("Ownership confirmed") {
+                let line = if run
+                    .progress
+                    .active
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                {
                     run.progress.line()
                 } else {
                     step

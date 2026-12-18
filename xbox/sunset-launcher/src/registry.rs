@@ -89,12 +89,21 @@ pub fn sync_with(dist_dir: &Path, game_dir: &Path, get: Get) -> Result<u64, Stri
 
 /// The https client: redirects stay on https, and a stalled host gives up.
 fn agent() -> ureq::Agent {
-    ureq::AgentBuilder::new()
-        .user_agent(AGENT)
-        .https_only(true)
-        .timeout_connect(std::time::Duration::from_secs(15))
-        .timeout_read(std::time::Duration::from_secs(30))
-        .build()
+    // One agent for the app: its connections are kept and reused (the asset download makes
+    // thousands of requests to one host).
+    static AGENT_POOL: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
+    AGENT_POOL
+        .get_or_init(|| {
+            ureq::AgentBuilder::new()
+                .user_agent(AGENT)
+                .https_only(true)
+                // Kept for each of the asset download's workers (`mojang`'s AT_ONCE).
+                .max_idle_connections_per_host(8)
+                .timeout_connect(std::time::Duration::from_secs(15))
+                .timeout_read(std::time::Duration::from_secs(30))
+                .build()
+        })
+        .clone()
 }
 
 /// The answer to a request, or why there is none.

@@ -93,6 +93,25 @@ pub fn run(
     let layout = Layout { minecraft: state.join("minecraft") };
     mojang::download(&owner, &layout, progress)?;
     say(&format!("Downloaded ({}).", progress.line()));
+    // The assets don't stop the Java step: a failure is said, Java still runs, and the test
+    // ends with it.
+    say("Downloading the sounds, fonts, languages, title panorama and built-in packs from Mojang…");
+    let mut asset_error = match mojang::download_assets(&owner, &layout, progress) {
+        Ok(assets) => {
+            say(&format!(
+                "Assets downloaded: {} files ({} already here), {} MB fetched in {} s.",
+                assets.files,
+                assets.kept,
+                assets.bytes / 1_000_000,
+                assets.seconds
+            ));
+            None
+        }
+        Err(why) => {
+            say(&format!("The asset download stopped: {why}"));
+            Some(why)
+        }
+    };
 
     let pins = Pins::read()?;
     let root = state.join("prepare").join("root");
@@ -111,6 +130,32 @@ pub fn run(
         &log,
     )?;
     let checked = horizon_prepare::artifacts::verify(&lock)?;
+    // The assets as a full preparation copies them, into the test's own resources folder
+    // (`root`'s `.local/horizon-client/<version>`), never the one the game plays from.
+    let copying = std::time::Instant::now();
+    for kind in horizon_prepare::ASSET_KINDS {
+        if asset_error.is_some() {
+            break;
+        }
+        match horizon_prepare::add_assets(
+            kind,
+            &root,
+            None,
+            Some(&layout.minecraft),
+            &horizon_prepare::artifacts::Inputs::default(),
+            &log,
+        ) {
+            Ok(to) => say(&format!("horizon-prepare {kind}: copied into {}.", to.display())),
+            Err(e) => {
+                let why = format!("horizon-prepare {kind}: {e}");
+                say(&format!("The asset import stopped: {why}"));
+                asset_error = Some(why);
+            }
+        }
+    }
+    if asset_error.is_none() {
+        say(&format!("Assets imported in {} s.", copying.elapsed().as_secs()));
+    }
     let client_libraries = horizon_prepare::artifacts::client_libraries(&lock, &checked.manifest)?;
     let jar = |side: &str| checked.jars.get(side).cloned().ok_or(format!("no {side} jar"));
     let joined = |first: PathBuf, rest: &[PathBuf]| {
@@ -129,6 +174,9 @@ pub fn run(
     ));
 
     run_java(&java, state, &root, &server, &client)?;
+    if let Some(why) = asset_error {
+        return Err(format!("Java ran, but the assets didn't: {why}"));
+    }
     Ok(format!("Prepare test finished in {} s: send output.txt.", started.elapsed().as_secs()))
 }
 

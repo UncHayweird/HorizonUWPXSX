@@ -123,6 +123,32 @@ public final class Probe {
         return hex.toString();
     }
 
+    /** Where two report files first differ: sizes, line endings, the line and a little of each. */
+    private static String difference(Path ours, Path theirs) throws Exception {
+        byte[] a = Files.readAllBytes(ours);
+        byte[] b = Files.readAllBytes(theirs);
+        int at = 0;
+        while (at < a.length && at < b.length && a[at] == b[at]) at++;
+        int line = 1;
+        for (int i = 0; i < at; i++) if (a[i] == '\n') line++;
+        return "console " + a.length + " bytes (" + crlf(a) + " CRLF), PC " + b.length + " bytes ("
+                + crlf(b) + " CRLF); first difference at byte " + at + ", line " + line
+                + ": console \"" + excerpt(a, at) + "\", PC \"" + excerpt(b, at) + "\"";
+    }
+
+    private static int crlf(byte[] text) {
+        int n = 0;
+        for (int i = 1; i < text.length; i++) if (text[i] == '\n' && text[i - 1] == '\r') n++;
+        return n;
+    }
+
+    /** About 100 bytes of `text` from a little before `at`, with line breaks shown. */
+    private static String excerpt(byte[] text, int at) {
+        int from = Math.max(0, at - 40), to = Math.min(text.length, at + 60);
+        return new String(text, from, to - from, java.nio.charset.StandardCharsets.UTF_8)
+                .replace("\r", "\\r").replace("\n", "\\n");
+    }
+
     /** Called by the host: `key=value` lines (server, client, out, pc). */
     public static void run(String argument) {
         Map<String, String> args = new HashMap<>();
@@ -166,7 +192,12 @@ public final class Probe {
                 result.append(name).append(" ").append(Files.size(made)).append(" bytes");
                 Path theirs = pc.isEmpty() ? null : Path.of(pc, name);
                 if (theirs != null && Files.isRegularFile(theirs)) {
-                    result.append(hash.equals(sha256(theirs)) ? ", the same as the PC's" : ", DIFFERENT from the PC's");
+                    if (hash.equals(sha256(theirs))) {
+                        result.append(", the same as the PC's");
+                    } else {
+                        result.append(", DIFFERENT from the PC's");
+                        say(name + ": " + difference(made, theirs));
+                    }
                 } else {
                     result.append(", no PC copy to compare");
                 }

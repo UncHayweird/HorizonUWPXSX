@@ -219,6 +219,15 @@ const KINDS: [Kind; 5] = [
     ("languages", is_language, "Language", &LANGUAGES),
 ];
 
+/// Whether `horizon-prepare <kind>` copies this asset-index object, for any kind: what a launcher
+/// must have in its asset store for every kind to be prepared.
+pub fn indexed_asset_wanted(name: &str) -> bool {
+    KINDS.iter().any(|(_, wanted, ..)| wanted(name))
+}
+
+/// The kinds `add_assets` takes, in the order a full preparation copies them.
+pub const ASSET_KINDS: [&str; 5] = ["sounds", "panorama", "fonts", "packs", "languages"];
+
 /// `horizon-prepare <kind>`: copies what `kind` names (`sounds`, `panorama`, `fonts`, `packs` or
 /// `languages`) into the resources at `output` (default: `root`'s `.local/horizon-client/<version>`),
 /// from the asset store of `minecraft` or the one `inputs` names.
