@@ -12,7 +12,7 @@ Last updated: 2026-12-16 (build 55: Java 25 runs inside Sunset on the console, t
 | 3: Playable on Xbox | **Done.** Build 7 on the Series X: no crash, worlds created and played (an Amplified world too) at a steady 60 fps with VSync, controller play, clean exit (see "Phase 3 console test 3"). Builds 5 and 6 found and fixed the text boxes and the audio-thread crash. |
 | 4: Sound | **Done.** Build 7: the user heard music and sounds (WASAPI through the patched cpal). |
 | 5: Online sign-in (optional) | **Done.** Build 53 on the Series X: sign-in, PLAY signed in, back to the launcher still signed in, sign-out all worked. Approved by Mojang (the user, 2026-12-15); the port's own Azure app's client ID is `0f97f63e-7782-4a3c-9eff-f1faa62803af` (a public client ID, not a secret). Sign-in on the launcher page, the session handed to the game run ([build 53](#build-53-microsoft-sign-in-phase-5-2026-12-16)). |
-| 6: Game files made on the console | **Under way.** Sign-in doesn't make the game files; a quarter of them need horizon-prepare's Java exporters. The Java spike ([JAVA-SPIKE.md](JAVA-SPIKE.md)) passed on the console in build 55: Java 25 runs inside Sunset's process. Build 56, the prepare probe ([CONSOLE-PREPARE.md](CONSOLE-PREPARE.md)), passed on the console: ownership, the download from Mojang, horizon-prepare's import, and Mojang's bootstraps and data generator in one Java, in 40 s. Build 57 adds the asset download (sounds, fonts, languages, panorama, built-in packs) and horizon-prepare's import of it; CI run 57 passed. Waiting for the console test. |
+| 6: Game files made on the console | **Under way.** Sign-in doesn't make the game files; a quarter of them need horizon-prepare's Java exporters. The Java spike ([JAVA-SPIKE.md](JAVA-SPIKE.md)) passed on the console in build 55: Java 25 runs inside Sunset's process. Build 56, the prepare probe ([CONSOLE-PREPARE.md](CONSOLE-PREPARE.md)), passed on the console: ownership, the download from Mojang, horizon-prepare's import, and Mojang's bootstraps and data generator in one Java, in 40 s. Build 57 adds the asset download (sounds, fonts, languages, panorama, built-in packs) and horizon-prepare's import of it: passed on the console (5119 files, 474 MB in 24 s). The `commands.json` difference is the `/jfr` command, missing because the runtime has no `jdk.jfr`; build 58 adds it. |
 
 ## Goal (from the user, 2026-12-12)
 
@@ -126,6 +126,25 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
+## Build 57: the asset download (2026-12-18, passed on the console)
+
+CI run 57 (commit `6267804`) passed. On the console, PREPARE TEST finished in 67 s:
+
+| Step | Result |
+|---|---|
+| Jars and libraries | 67 files, 184 MB (already checked in build 56) |
+| Asset download | 5119 files, 474 MB, in 24 s, each checked by size and SHA-1 |
+| horizon-prepare import of the assets | 11 s: sounds 4962 files (377.3 MB), panorama 7, fonts 5, built-in packs 2, languages 143 |
+| Java | Started in 215 ms; server bootstrap 9.8 s, client 6.8 s, data generator 9.0 s |
+| `registries.json` | The same as the PC's |
+| `commands.json` | 423 bytes shorter: the PC's has the `/jfr` command, the console's doesn't |
+| Memory | App peak 1751 MiB of 5120 |
+
+**Why `commands.json` differs:** vanilla registers `/jfr` only when the Java it runs on has the
+`jdk.jfr` module (Java Flight Recorder). The console's runtime is cut down with jlink and left
+`jdk.jfr` out. Build 58 adds `jdk.jfr` to the runtime, so the console makes the same
+`commands.json` as the PC. Nothing else differs before that point.
+
 ## Build 56: the prepare probe (2026-12-17, passed on the console)
 
 What it does is in [CONSOLE-PREPARE.md](CONSOLE-PREPARE.md#build-56-what-prepare-test-does). The
@@ -151,7 +170,7 @@ On the console (2026-12-18), PREPARE TEST finished in 40 s:
 | Client bootstrap | 6.3 s, 95 registries, 361 entity model layers; no native libraries needed |
 | Data generator `--reports` | 9.7 s, 1666 files; it didn't end the app and left no threads |
 | `registries.json` | The same as the PC's |
-| `commands.json` | Different from the PC's (583169 bytes); why is not known yet |
+| `commands.json` | Different from the PC's (583169 bytes); build 57 found why (no `jdk.jfr`) |
 | Class loaders | 27781 classes unloaded after the three steps: each side's loader is freed |
 | Memory | App peak 1572 MiB of 5120; the Java heap's peak about 410 MiB |
 

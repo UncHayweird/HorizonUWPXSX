@@ -216,7 +216,8 @@ jobs:
           path: dxc
 
       # Eclipse Temurin's JDK 25 from Adoptium (checked against its published SHA-256), cut down
-      # with jlink to the modules the exporters use, and Sunset's prepare jar (xbox/prepare-java,
+      # with jlink to the modules the exporters use (and jdk.jfr, without which vanilla leaves
+      # /jfr out of commands.json), and Sunset's prepare jar (xbox/prepare-java,
       # which names no Mojang class) compiled with it. The runtime goes in the package as
       # java\runtime, with its own legal notices.
       - name: Make the Java runtime
@@ -236,7 +237,7 @@ jobs:
           $java = Join-Path $env:RUNNER_TEMP 'java'
           Remove-Item -Recurse -Force $java -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force $java | Out-Null
-          $modules = 'java.base,java.logging,java.management,java.naming,java.net.http,java.sql,java.xml,jdk.management,jdk.unsupported,jdk.zipfs'
+          $modules = 'java.base,java.logging,java.management,java.naming,java.net.http,java.sql,java.xml,jdk.jfr,jdk.management,jdk.unsupported,jdk.zipfs'
           & "$jdk/bin/jlink" --add-modules $modules --strip-debug --no-man-pages --no-header-files --compress zip-6 --output "$java/runtime"
           if ($LASTEXITCODE -ne 0) { throw "jlink failed" }
           $classes = Join-Path $env:RUNNER_TEMP 'prepare-java-classes'

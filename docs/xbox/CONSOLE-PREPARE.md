@@ -38,9 +38,12 @@ process ([JAVA-SPIKE.md](JAVA-SPIKE.md)), but only one per app start.
 
 Build 56 passed (results in [STATUS.md](STATUS.md#build-56-the-prepare-probe-2026-12-17-passed-on-the-console)):
 the three sides ran one after another in one virtual machine, and each class loader was freed.
-So the fallback (one Java start per app start, restarting between groups) isn't needed. One
-question is open: the console's `commands.json` differs from the PC's, though `registries.json` is
-the same. Build 57 logs where they first differ.
+So the fallback (one Java start per app start, restarting between groups) isn't needed. The
+console's `commands.json` differed from the PC's; build 57 found why: the PC's has `/jfr`, which
+vanilla registers only when Java has the `jdk.jfr` module, and the console's runtime left it out.
+Build 58 adds `jdk.jfr` to the runtime.
+
+Build 57 passed: 5119 asset files (474 MB) downloaded in 24 s and imported in 11 s.
 
 ## Build 57: the asset download
 
