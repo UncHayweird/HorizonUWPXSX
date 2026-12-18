@@ -13,6 +13,50 @@ pub struct Jdk {
     pub java: PathBuf,
 }
 
+/// Runs horizon-prepare's Java inside the caller's own process instead of starting Java
+/// processes, for a host that can't start processes (Sunset, the unofficial Xbox port). Every
+/// call blocks until Java is done with it. Set once with [`set_host`].
+pub trait JavaHost: Send + Sync {
+    /// The Java compiler with `args` as `javac` takes them, its messages appended to `log`.
+    fn javac(&self, args: &[String], log: &Path) -> Result<(), String>;
+    /// `main(args)` of class `main`, in a class loader of its own over `classpath` (entries
+    /// separated by `;` or `:` as [`classpath`] joins them), its output appended to `log`.
+    fn main(&self, classpath: &str, main: &str, args: &[String], log: &Path) -> Result<(), String>;
+    /// An exporter worker (`dev.horizonlab.parity.PrepareWorker`) in a class loader of its own
+    /// over `classpath`, bootstrapped, its output while it starts appended to `log`.
+    fn worker(&self, classpath: &str, log: &Path) -> Result<Box<dyn HostedWorker>, String>;
+}
+
+/// An exporter worker a [`JavaHost`] keeps: dropping it lets its class loader go.
+pub trait HostedWorker: Send {
+    /// Runs exporter `main` (a class in `dev.horizonlab.parity`) with `args`, its output appended
+    /// to `log`: Ok, or what it threw.
+    fn run(&mut self, main: &str, args: &[String], log: &Path) -> Result<(), String>;
+}
+
+static HOST: std::sync::OnceLock<Box<dyn JavaHost>> = std::sync::OnceLock::new();
+
+/// Makes every later preparation in this process run its Java through `host`. Once per process:
+/// false if a host was set already.
+pub fn set_host(host: Box<dyn JavaHost>) -> bool {
+    HOST.set(host).is_ok()
+}
+
+/// The in-process Java, when the process set one.
+pub(crate) fn host() -> Option<&'static dyn JavaHost> {
+    HOST.get().map(|host| &**host)
+}
+
+impl Jdk {
+    /// What stands for the Java runtime when a [`JavaHost`] runs it: its paths name no file.
+    pub(crate) fn hosted() -> Self {
+        Self {
+            javac: PathBuf::from("javac (in-process)"),
+            java: PathBuf::from("java (in-process)"),
+        }
+    }
+}
+
 const TIMEOUT: Duration = Duration::from_secs(3600);
 
 /// Options for every JVM preparing starts (the exporters, the data generator, javac with `-J`).

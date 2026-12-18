@@ -862,20 +862,14 @@ impl Launcher {
         }
     }
 
-    /// PREPARE TEST (build 56): confirms ownership, downloads the pinned files from Mojang,
-    /// checks them with horizon-prepare and starts Mojang's code in Java, on a worker. Once per
-    /// app start once Java has started, as Java starts only once in a process.
+    /// PREPARE TEST (build 58): confirms ownership, downloads the pinned files from Mojang and
+    /// runs horizon-prepare whole, its Java in the app's own process, on a worker. Java starts
+    /// once per app start; a second test uses the one running.
     pub(super) fn prepare_test(&self) {
         if self.probe.borrow().is_some() || self.signing.borrow().is_some() || self.fetching() {
             return;
         }
         if !self.probe_available {
-            return;
-        }
-        if ::sunset_launcher::probe::java_started() {
-            *self.probe_note.borrow_mut() = Some(
-                "The test ran already: close Sunset and open it again to run it again.".into(),
-            );
             return;
         }
         log::info!("Sunset launcher: prepare test");

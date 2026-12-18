@@ -45,6 +45,34 @@ Build 58 adds `jdk.jfr` to the runtime.
 
 Build 57 passed: 5119 asset files (474 MB) downloaded in 24 s and imported in 11 s.
 
+## Build 58: horizon-prepare whole on the console
+
+PREPARE TEST now runs horizon-prepare itself, as a PC's launcher does, after the downloads:
+1. **Ownership, jars, libraries and assets** from Mojang, as in builds 56 and 57. An asset failure
+   now stops the test (the preparation needs them).
+2. **The version folder** (`LocalState\prepare\root`): the pins (`research-lock.json`) and
+   horizon-prepare's exporter sources (Horizon's own Java, LGPL; no Mojang code), copied from the
+   package's `java\horizon`.
+3. **Java starts** in Sunset's process and stays, on its own thread with a 64 MiB stack, until the
+   app ends; a second test in the same app start uses it.
+4. **horizon-prepare** (`prepare_with_progress`, with its import), into
+   `LocalState\prepare\root\.local\horizon-client\26.3`, never the folder the game plays from.
+   Its Java steps go to `sunset.prepare.Host` instead of Java processes (horizon-prepare's
+   `JavaHost`):
+   - **javac** in the same Java (the runtime now has `jdk.compiler`), compiling the exporters
+     against the console's own jars;
+   - **each exporter worker** in a class loader of its own, bootstrapped once and closed when its
+     lane is done (`PrepareWorker.start` and `task`);
+   - **each one-off Java run** (the command parse and creative tab exporters, the validate run and
+     Mojang's data generator) in a class loader of its own, dropped when it returns.
+
+   One Java thread runs them one at a time; horizon-prepare's copying lanes run beside it. The
+   card shows the percent and the step.
+5. **The sounds**, as the PC's launcher copies them after a preparation.
+6. **The comparison:** every file made is compared byte for byte with the PC-made folder in
+   LocalState (logs aside). `output.txt` gets the counts, each different file with where it
+   first differs, and the files only one side has.
+
 ## Build 57: the asset download
 
 PREPARE TEST now goes on after the jars:

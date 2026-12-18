@@ -449,6 +449,8 @@ struct Run<'a> {
     /// The exporter JVMs, which run at the same time: the server's, the client's, and on a
     /// machine with cores to spare a second server one for the generator's block behaviour.
     workers: [Mutex<Option<worker::Worker>>; 3],
+    /// The same workers, when a [`java::JavaHost`] runs Java in this process.
+    hosted: [Mutex<Option<Box<dyn java::HostedWorker>>>; 3],
     previous: Value,
     origin: Value,
     /// Progress lines from every lane; the caller's thread prints them.
@@ -479,6 +481,7 @@ impl Run<'_> {
     /// Stops an exporter JVM once its lane needs it no more, to free its memory.
     fn close_worker(&self, worker: usize) {
         drop(self.workers[worker].lock().unwrap().take());
+        drop(self.hosted[worker].lock().unwrap().take());
     }
 
     fn oracle(&self, name: &str) -> PathBuf {
@@ -532,11 +535,38 @@ impl Run<'_> {
         } else {
             "server"
         });
-        if !matches!(
+        let separator = if cfg!(windows) { ";" } else { ":" };
+        let isolated = matches!(
             main,
             "VanillaCommandParseOracle" | "VanillaCreativeTabsExporter"
-        ) && std::env::var_os("HORIZON_PREPARE_ISOLATED").is_none()
-        {
+        ) || std::env::var_os("HORIZON_PREPARE_ISOLATED").is_some();
+        if let Some(host) = java::host() {
+            let name = ["server", "client", "server-blocks"][worker];
+            let cp = format!("{}{separator}{classpath}", classes.display());
+            if isolated {
+                // A class loader of its own stands for a JVM of its own.
+                return host.main(
+                    &cp,
+                    &format!("dev.horizonlab.parity.{main}"),
+                    args,
+                    log_path,
+                );
+            }
+            let mut hosted = self.hosted[worker].lock().unwrap();
+            if hosted.is_none() {
+                let log = self.local.join(format!("{name}-worker.log"));
+                // A new log each start, as the worker process's stderr is.
+                fs::File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;
+                *hosted = Some(host.worker(&cp, &log)?);
+            }
+            let result = hosted.as_mut().unwrap().run(main, args, log_path);
+            // A worker process stops at its first failure; so does this one.
+            if result.is_err() {
+                *hosted = None;
+            }
+            return result.map_err(|e| format!("Exporter {main} failed: {e}"));
+        }
+        if !isolated {
             let name = ["server", "client", "server-blocks"][worker];
             let mut worker = self.workers[worker].lock().unwrap();
             if worker.is_none() {
@@ -544,7 +574,6 @@ impl Run<'_> {
             }
             return worker.as_mut().unwrap().run(main, args, log_path);
         }
-        let separator = if cfg!(windows) { ";" } else { ":" };
         let mut all = vec![
             format!("-Xmx{heap}"),
             "-cp".into(),
@@ -638,7 +667,11 @@ fn prepare_impl(
     homes.extend(java::minecraft_runtimes(
         &artifacts::game_files(options.minecraft_dir.as_deref(), &lock.version).runtimes,
     ));
-    let jdk = java::find_runtime(lock.java_major, &homes)?;
+    // A host that runs Java in its own process needs no Java installation.
+    let jdk = match java::host() {
+        Some(_) => java::Jdk::hosted(),
+        None => java::find_runtime(lock.java_major, &homes)?,
+    };
     // The import and the exporters' scratch files.
     let _local_lock = hold_lock(&root.join(".local"), log)?;
     let reused = if options.import {
@@ -724,6 +757,7 @@ fn prepare_impl(
                 server_from_client: found.server_from_client,
                 bundles: Mutex::new(None),
                 workers: [Mutex::new(None), Mutex::new(None), Mutex::new(None)],
+                hosted: [Mutex::new(None), Mutex::new(None), Mutex::new(None)],
                 previous,
                 origin,
                 log: &say,
@@ -841,7 +875,8 @@ fn steps(
     let command_oracle = run.oracle("VanillaCommandParseOracle.java");
     let command_sources = source_hashes(repo, &[&command_oracle])?;
 
-    let split_blocks = pool::jobs() >= SPLIT_BLOCKS_JOBS;
+    // In-process Java runs one task at a time: a second server worker would only cost memory.
+    let split_blocks = pool::jobs() >= SPLIT_BLOCKS_JOBS && java::host().is_none();
 
     // One file each, exported again when the exporter or the jar it reads changed.
     let single = |what: &str,
@@ -1203,9 +1238,22 @@ fn steps(
                     "out".into(),
                 ]
             };
-            run.jdk
-                .java(&args, Some(&datagen), &log)
-                .map_err(|e| format!("{e} in the data generator; see {}", log_path.display()))?;
+            let ran = match java::host() {
+                // In this process the working directory is the host's: the output is named
+                // whole, and the server side's class path stands for the bundle.
+                Some(host) => host.main(
+                    &run.server_classpath,
+                    "net.minecraft.data.Main",
+                    &[
+                        "--reports".into(),
+                        "--output".into(),
+                        arg(&datagen.join("out")),
+                    ],
+                    &log_path,
+                ),
+                None => run.jdk.java(&args, Some(&datagen), &log),
+            };
+            ran.map_err(|e| format!("{e} in the data generator; see {}", log_path.display()))?;
             let reports = datagen.join("out").join("reports");
             install_datagen_reports(root, &reports)?;
             (run.log)(&format!("Ran the data generator{}", took(started)));

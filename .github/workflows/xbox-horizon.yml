@@ -216,8 +216,9 @@ jobs:
           path: dxc
 
       # Eclipse Temurin's JDK 25 from Adoptium (checked against its published SHA-256), cut down
-      # with jlink to the modules the exporters use (and jdk.jfr, without which vanilla leaves
-      # /jfr out of commands.json), and Sunset's prepare jar (xbox/prepare-java,
+      # with jlink to the modules the exporters use (jdk.jfr, without which vanilla leaves /jfr
+      # out of commands.json, and jdk.compiler, which compiles horizon-prepare's exporters on the
+      # console against the console's own jars), and Sunset's prepare jar (xbox/prepare-java,
       # which names no Mojang class) compiled with it. The runtime goes in the package as
       # java\runtime, with its own legal notices.
       - name: Make the Java runtime
@@ -237,7 +238,7 @@ jobs:
           $java = Join-Path $env:RUNNER_TEMP 'java'
           Remove-Item -Recurse -Force $java -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force $java | Out-Null
-          $modules = 'java.base,java.logging,java.management,java.naming,java.net.http,java.sql,java.xml,jdk.jfr,jdk.management,jdk.unsupported,jdk.zipfs'
+          $modules = 'java.base,java.logging,java.management,java.naming,java.net.http,java.sql,java.xml,jdk.compiler,jdk.jfr,jdk.management,jdk.unsupported,jdk.zipfs'
           & "$jdk/bin/jlink" --add-modules $modules --strip-debug --no-man-pages --no-header-files --compress zip-6 --output "$java/runtime"
           if ($LASTEXITCODE -ne 0) { throw "jlink failed" }
           $classes = Join-Path $env:RUNNER_TEMP 'prepare-java-classes'
@@ -245,6 +246,17 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "javac failed" }
           & "$jdk/bin/jar" --create --file "$java/sunset-prepare.jar" -C $classes .
           if ($LASTEXITCODE -ne 0) { throw "jar failed" }
+          # The cut-down runtime's own compiler, as the console uses it (--release reads lib/ct.sym).
+          if (-not (Test-Path "$java/runtime/lib/ct.sym")) { throw "the runtime has no lib/ct.sym for javac --release" }
+          $smoke = Join-Path $env:RUNNER_TEMP 'javac-smoke'
+          & "$java/runtime/bin/java" -m jdk.compiler/com.sun.tools.javac.Main --release 25 -proc:none -encoding UTF-8 -d $smoke (Get-ChildItem -Recurse -Filter *.java xbox/prepare-java/src).FullName
+          if ($LASTEXITCODE -ne 0) { throw "the runtime's own javac failed" }
+          # horizon-prepare's exporter sources (Horizon's own code, LGPL-3.0-or-later; no Mojang
+          # code): the console compiles them against the jars it downloads from Mojang.
+          $parity = 'mods/horizon/src/test/java/dev/horizonlab/parity'
+          New-Item -ItemType Directory -Force "$java/horizon/$parity" | Out-Null
+          Copy-Item "horizon/$parity/*.java" "$java/horizon/$parity/"
+          "Exporter sources: $((Get-ChildItem "$java/horizon/$parity").Count) files" | Write-Host
           "Eclipse Temurin $($asset.release_name) (source tag $($asset.binary.scm_ref)), $($pkg.name), SHA-256 $($pkg.checksum)" | Set-Content -Encoding utf8 "$java/RUNTIME.txt"
           "JAVA_RELEASE=$($asset.release_name)" >> $env:GITHUB_ENV
           "JAVA_SOURCE_TAG=$($asset.binary.scm_ref)" >> $env:GITHUB_ENV

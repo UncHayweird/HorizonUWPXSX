@@ -17,6 +17,41 @@ public final class PrepareWorker {
         return () -> registry.prepareTagReload(new TagLoader.LoadResult<>(registry.key(), tags)).apply();
     }
 
+    /**
+     * Mojang's version and bootstrap, once per class loader. Returns what puts every registry's
+     * tags back after a task. A host that runs Java in its own process (Sunset on Xbox) calls
+     * this and {@link #task} instead of {@link #main}, which reads tasks from stdin and exits.
+     */
+    public static Runnable start() {
+        net.minecraft.SharedConstants.tryDetectVersion();
+        net.minecraft.server.Bootstrap.bootStrap();
+        var resets = new ArrayList<Runnable>();
+        for (var registry : BuiltInRegistries.REGISTRY) resets.add(restoreTags(registry));
+        System.setProperty("horizon.prepare.reuse", "true");
+        return () -> { for (var r : resets) r.run(); };
+    }
+
+    /** Runs exporter {@code main} with its output appended to {@code log}: "" or what it threw. */
+    public static String task(String log, String main, String[] argv, Runnable reset) throws IOException {
+        var previousOut = System.out; var previousErr = System.err;
+        String error = "";
+        try (var out = new PrintStream(Files.newOutputStream(Path.of(log),
+                StandardOpenOption.CREATE, StandardOpenOption.APPEND), true, StandardCharsets.UTF_8)) {
+            System.setOut(out); System.setErr(out);
+            try {
+                Class.forName("dev.horizonlab.parity." + main)
+                    .getMethod("main", String[].class).invoke(null, (Object) argv);
+            } catch (Throwable failure) {
+                failure.printStackTrace(out); error = failure.toString();
+            } finally {
+                reset.run();
+            }
+        } finally {
+            System.setOut(previousOut); System.setErr(previousErr);
+        }
+        return error;
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length > 0 && args[0].equals("validate")) {
             try (var paths = Files.walk(Path.of(args[1]))) {
@@ -32,33 +67,14 @@ public final class PrepareWorker {
         // Bootstrap replaces System.out. Keep the protocol on the original descriptor.
         var replies = new PrintWriter(new OutputStreamWriter(new FileOutputStream(FileDescriptor.out), StandardCharsets.UTF_8), true);
         System.setOut(System.err);
-        net.minecraft.SharedConstants.tryDetectVersion();
-        net.minecraft.server.Bootstrap.bootStrap();
-        var resets = new ArrayList<Runnable>();
-        for (var registry : BuiltInRegistries.REGISTRY) resets.add(restoreTags(registry));
-        System.setProperty("horizon.prepare.reuse", "true");
+        var reset = start();
         try (var input = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8))) {
             for (String line; (line = input.readLine()) != null;) {
                 var task = JsonParser.parseString(line).getAsJsonArray();
-                var previousOut = System.out; var previousErr = System.err;
-                String error = "";
-                try (var log = new PrintStream(Files.newOutputStream(Path.of(task.get(0).getAsString()),
-                        StandardOpenOption.CREATE, StandardOpenOption.APPEND), true, StandardCharsets.UTF_8)) {
-                    System.setOut(log); System.setErr(log);
-                    try {
-                        var values = task.get(2).getAsJsonArray();
-                        var argv = new String[values.size()];
-                        for (int i = 0; i < argv.length; i++) argv[i] = values.get(i).getAsString();
-                        Class.forName("dev.horizonlab.parity." + task.get(1).getAsString())
-                            .getMethod("main", String[].class).invoke(null, (Object) argv);
-                    } catch (Throwable failure) {
-                        failure.printStackTrace(log); error = failure.toString();
-                    } finally {
-                        for (var reset : resets) reset.run();
-                    }
-                } finally {
-                    System.setOut(previousOut); System.setErr(previousErr);
-                }
+                var values = task.get(2).getAsJsonArray();
+                var argv = new String[values.size()];
+                for (int i = 0; i < argv.length; i++) argv[i] = values.get(i).getAsString();
+                String error = task(task.get(0).getAsString(), task.get(1).getAsString(), argv, reset);
                 replies.println(new Gson().toJson(error));
                 if (!error.isEmpty()) System.exit(1);
             }
