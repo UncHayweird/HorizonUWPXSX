@@ -101,6 +101,32 @@ public final class Host {
         return t;
     }
 
+    private static String firstLine(String text) {
+        for (String line : text.split("\\R")) {
+            if (!line.isBlank()) return line.strip();
+        }
+        return "(no output)";
+    }
+
+    /** Writes to both streams: javac's output goes to its log and is kept for the failure. */
+    private static final class Tee extends OutputStream {
+        private final OutputStream a, b;
+
+        Tee(OutputStream a, OutputStream b) {
+            this.a = a;
+            this.b = b;
+        }
+
+        @Override public void write(int c) throws IOException { a.write(c); b.write(c); }
+
+        @Override public void write(byte[] data, int off, int len) throws IOException {
+            a.write(data, off, len);
+            b.write(data, off, len);
+        }
+
+        @Override public void flush() throws IOException { a.flush(); b.flush(); }
+    }
+
     private static PrintStream open(String log) throws IOException {
         OutputStream out = Files.newOutputStream(Path.of(log), StandardOpenOption.CREATE, StandardOpenOption.APPEND);
         return new PrintStream(out, true, StandardCharsets.UTF_8);
@@ -121,11 +147,19 @@ public final class Host {
         var compiler = javax.tools.ToolProvider.getSystemJavaCompiler();
         if (compiler == null) throw new IllegalStateException("this Java has no compiler (jdk.compiler)");
         int code;
-        try (PrintStream out = open(log)) {
+        var seen = new java.io.ByteArrayOutputStream();
+        try (PrintStream file = open(log);
+             PrintStream out = new PrintStream(new Tee(file, seen), true, StandardCharsets.UTF_8)) {
             code = compiler.run(null, out, out, args.toArray(new String[0]));
         }
         say("javac: exit " + code + " in " + ms(started) + " ms (" + memory() + ")");
-        if (code != 0) throw new IllegalStateException("javac failed (exit " + code + ")");
+        if (code != 0) {
+            // The log stays on the console; its end goes into output.txt with the failure.
+            String text = seen.toString(StandardCharsets.UTF_8).strip();
+            if (text.length() > 2000) text = "..." + text.substring(text.length() - 2000);
+            say("javac said:\n" + text);
+            throw new IllegalStateException("javac failed (exit " + code + "): " + firstLine(text));
+        }
         return "";
     }
 
