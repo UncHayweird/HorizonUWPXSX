@@ -45,7 +45,7 @@ Build 58 adds `jdk.jfr` to the runtime.
 
 Build 57 passed: 5119 asset files (474 MB) downloaded in 24 s and imported in 11 s.
 
-## Build 61 (ready, waiting on build 60's report): javac without --release
+## Build 61: javac without --release (build 60 cancelled; 61 has its checks too)
 
 Reading JDK 25's source points to one cause of exit 3. `--release 25` makes javac open `lib/ct.sym` as a zip file system. When javac closes it, `ZipFileSystemProvider.removeFileSystem` calls `toRealPath()` with nothing to catch a failure. On Windows that call looks up each folder from the drive's root down (`FindFirstFile` on each one, and `GetFinalPathNameByHandle` where a folder is a link), and the console refuses that above the package folder. javac then reports `Fatal Error: Cannot close compiler resources` and returns exit 3, after it has already compiled everything. The Java host now:
 - turns `--release N` into `-source N -target N`. That still compiles for this runtime's own version, but against `jrt:/` instead of `ct.sym`.
