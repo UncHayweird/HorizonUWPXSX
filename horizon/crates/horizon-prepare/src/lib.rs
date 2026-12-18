@@ -206,11 +206,23 @@ pub(crate) fn hold_lock(dir: &Path, log: Log) -> Result<PreparationLock, String>
     Ok(PreparationLock(file))
 }
 
+/// `fs::canonicalize`. The Xbox refuses it ("Access is denied") for app folders it lets the
+/// app read and write, so on UWP any failure but a missing path falls back to the absolute
+/// path: `..` is resolved by name and no link is followed, which is enough there, as an app
+/// folder holds no links.
+pub(crate) fn real_path(path: &Path) -> std::io::Result<PathBuf> {
+    match fs::canonicalize(path) {
+        #[cfg(target_vendor = "uwp")]
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => std::path::absolute(path),
+        result => result,
+    }
+}
+
 /// Whether two folders are one, through `..`, links and case; a missing folder is created first.
 fn same_dir(a: &Path, b: &Path) -> Result<bool, String> {
     let real = |dir: &Path| {
         mkdir(dir)?;
-        fs::canonicalize(dir).map_err(|e| format!("{}: {e}", dir.display()))
+        real_path(dir).map_err(|e| format!("{}: {e}", dir.display()))
     };
     Ok(real(a)? == real(b)?)
 }
@@ -430,6 +442,34 @@ fn classpath_join(head: &Path, rest: &[PathBuf]) -> String {
     java::classpath(std::iter::once(head).chain(rest.iter().map(PathBuf::as_path)))
 }
 
+/// Writes `jar`'s `data/` members as files in `target`, keeping files that already match
+/// (size and CRC) and starting afresh when `target` was made from another jar.
+fn extract_data_tree(jar: &Path, target: &Path) -> Result<(), String> {
+    let stamp = target.join(".source");
+    let len = fs::metadata(jar)
+        .map_err(|e| format!("{}: {e}", jar.display()))?
+        .len();
+    let source = format!("{}\n{len}\n", jar.display());
+    if fs::read_to_string(&stamp).ok().as_deref() != Some(source.as_str()) && target.exists() {
+        fs::remove_dir_all(target).map_err(|e| format!("{}: {e}", target.display()))?;
+    }
+    mkdir(target)?;
+    let mut archive = open_zip(jar)?;
+    let mut count = 0;
+    for name in zip_names(&archive)? {
+        if !name.starts_with("data/") || name.ends_with('/') {
+            continue;
+        }
+        let relative = member_path(&name, "Invalid data path")?;
+        extract_member(&mut archive, &name, &target.join(relative))?;
+        count += 1;
+    }
+    if count == 0 {
+        return Err(format!("{}: no data/ members", jar.display()));
+    }
+    write(&stamp, source.as_bytes())
+}
+
 struct Run<'a> {
     root: PathBuf,
     local: PathBuf,
@@ -458,11 +498,25 @@ struct Run<'a> {
     /// Tells the caller's thread that a lane opened a stage of `steps`: it counts them.
     stage: &'a (dyn Fn() + Sync),
     inputs: artifacts::Inputs,
+    /// The server jar's `data/` tree as files, for exporters run by a [`java::JavaHost`]:
+    /// made once per preparation, when the first one needs it.
+    server_data: Mutex<Option<PathBuf>>,
 }
 
 const PARITY: &str = "mods/horizon/src/test/java/dev/horizonlab/parity";
 
 impl Run<'_> {
+    /// The server jar's `data/` tree as files (see `server_data`).
+    fn server_data(&self) -> Result<PathBuf, String> {
+        let mut made = self.server_data.lock().unwrap();
+        if made.is_none() {
+            let target = self.local.join("server-data");
+            extract_data_tree(&self.server, &target)?;
+            *made = Some(target);
+        }
+        Ok(made.clone().unwrap())
+    }
+
     /// Opens the next stage of `steps`.
     fn stage(&self) {
         (self.stage)();
@@ -542,7 +596,19 @@ impl Run<'_> {
         ) || std::env::var_os("HORIZON_PREPARE_ISOLATED").is_some();
         if let Some(host) = java::host() {
             let name = ["server", "client", "server-blocks"][worker];
-            let cp = format!("{}{separator}{classpath}", classes.display());
+            let mut cp = format!("{}{separator}{classpath}", classes.display());
+            if isolated && classpath == self.server_classpath && !self.server_from_client {
+                // Vanilla finds its data pack from `data/.mcassetsroot`. Out of a jar, Java
+                // opens the jar as a file system, which first resolves the jar's real path:
+                // the Xbox refuses that for app folders, as it refuses `fs::canonicalize`.
+                // The same tree as files ahead of the jar is found first and needs neither.
+                let data = self.server_data()?;
+                cp = format!(
+                    "{}{separator}{}{separator}{classpath}",
+                    classes.display(),
+                    data.display()
+                );
+            }
             if isolated {
                 // A class loader of its own stands for a JVM of its own.
                 return host.main(
@@ -763,6 +829,7 @@ fn prepare_impl(
                 log: &say,
                 stage: &stage,
                 inputs: options.inputs.clone(),
+                server_data: Mutex::new(None),
             };
             if compile_only {
                 return run.bundle();
@@ -2021,6 +2088,52 @@ mod tests {
         );
         check();
         assert_eq!(fs::metadata(&kept).unwrap().modified().unwrap(), before);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_server_data_tree_is_extracted_and_made_afresh_for_another_jar() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("horizon-prepare-data-{}", std::process::id()));
+        mkdir(&dir).unwrap();
+        let jar = |name: &str, members: &[(&str, &[u8])]| {
+            let path = dir.join(name);
+            let mut archive = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+            for (member, data) in members {
+                archive
+                    .start_file(*member, zip::write::SimpleFileOptions::default())
+                    .unwrap();
+                archive.write_all(data).unwrap();
+            }
+            archive.finish().unwrap();
+            path
+        };
+        let first = jar(
+            "a.jar",
+            &[
+                ("data/.mcassetsroot", b""),
+                ("data/minecraft/tags/x.json", b"{}"),
+                ("net/Main.class", b"c"),
+            ],
+        );
+        let target = dir.join("server-data");
+        extract_data_tree(&first, &target).unwrap();
+        assert!(target.join("data/.mcassetsroot").is_file());
+        assert_eq!(
+            fs::read(target.join("data/minecraft/tags/x.json")).unwrap(),
+            b"{}"
+        );
+        assert!(!target.join("net").exists());
+        extract_data_tree(&first, &target).unwrap();
+        let second = jar(
+            "b.jar",
+            &[("data/.mcassetsroot", b""), ("data/y.json", b"1")],
+        );
+        extract_data_tree(&second, &target).unwrap();
+        assert!(!target.join("data/minecraft").exists());
+        assert_eq!(fs::read(target.join("data/y.json")).unwrap(), b"1");
+        let empty = jar("c.jar", &[("net/Main.class", b"c")]);
+        assert!(extract_data_tree(&empty, &target).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 

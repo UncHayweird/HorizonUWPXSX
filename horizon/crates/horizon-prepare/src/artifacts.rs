@@ -1419,7 +1419,7 @@ pub(crate) fn reuse_verified(
     root: &Path,
     log: Log,
 ) -> Result<Option<(Artifacts, Vec<PathBuf>)>, String> {
-    let root = fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let root = crate::real_path(root).map_err(|e| format!("{}: {e}", root.display()))?;
     let lock = Lock::read(&root)?;
     let checked = |directory: PathBuf| -> Result<(Artifacts, Vec<PathBuf>), String> {
         let candidate = Lock {

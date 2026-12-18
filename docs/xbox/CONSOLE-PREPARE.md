@@ -45,6 +45,13 @@ Build 58 adds `jdk.jfr` to the runtime.
 
 Build 57 passed: 5119 asset files (474 MB) downloaded in 24 s and imported in 11 s.
 
+## Build 59: build 58 again, with two console fixes
+
+Build 58 stopped as soon as horizon-prepare started: `prepare\root: Access is denied`.
+- **The refusal.** horizon-prepare calls `fs::canonicalize` on the root (`reuse_verified`, `same_dir`). The Xbox refuses that for app folders, as it does for the game's own folders (`prepared_files::canonicalize`). horizon-prepare now has `real_path`: on UWP, any failure except a missing path falls back to `std::path::absolute`.
+- **The next one, found by review.** `VanillaCommandParseOracle` and `VanillaCreativeTabsExporter` load vanilla's data pack. Vanilla finds it from `data/.mcassetsroot`, and inside a jar Java opens the jar as a file system. Its zip provider first calls `toRealPath()`, which walks the folders from the drive root, and the Xbox is expected to refuse that the same way. Under a Java host, these two now get the server jar's `data/` tree as files (`.local/server-data`, extracted once per jar), placed ahead of the jar on their class path. Vanilla then finds a `file:` root and opens no zip file system. The PC path is unchanged.
+- **Known and harmless.** Mojang's log4j config writes `logs/latest.log` relative to the process's folder, which is the read-only package folder. log4j reports an error for each class loader and keeps logging to the console.
+
 ## Build 58: horizon-prepare whole on the console
 
 PREPARE TEST now runs horizon-prepare itself, as a PC's launcher does, after the downloads:
