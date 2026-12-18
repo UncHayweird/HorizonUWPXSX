@@ -36,9 +36,11 @@ process ([JAVA-SPIKE.md](JAVA-SPIKE.md)), but only one per app start.
 | 60 | Retry, start over, re-prepare after a Horizon update, free space | Failures recovered |
 | 61 | A release with it | |
 
-If class loaders can't keep the sides apart (build 56 says), the fallback is one Java start per
-app start: the app restarts between the groups, and horizon-prepare's stamps let each start go on
-where the last stopped.
+Build 56 passed (results in [STATUS.md](STATUS.md#build-56-the-prepare-probe-2026-12-17-passed-on-the-console)):
+the three sides ran one after another in one virtual machine, and each class loader was freed.
+So the fallback (one Java start per app start, restarting between groups) isn't needed. One
+question is open: the console's `commands.json` differs from the PC's, though `registries.json` is
+the same. Build 57 logs where they first differ.
 
 ## Build 56: what PREPARE TEST does
 

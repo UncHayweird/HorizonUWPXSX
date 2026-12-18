@@ -12,7 +12,7 @@ Last updated: 2026-12-16 (build 55: Java 25 runs inside Sunset on the console, t
 | 3: Playable on Xbox | **Done.** Build 7 on the Series X: no crash, worlds created and played (an Amplified world too) at a steady 60 fps with VSync, controller play, clean exit (see "Phase 3 console test 3"). Builds 5 and 6 found and fixed the text boxes and the audio-thread crash. |
 | 4: Sound | **Done.** Build 7: the user heard music and sounds (WASAPI through the patched cpal). |
 | 5: Online sign-in (optional) | **Done.** Build 53 on the Series X: sign-in, PLAY signed in, back to the launcher still signed in, sign-out all worked. Approved by Mojang (the user, 2026-12-15); the port's own Azure app's client ID is `0f97f63e-7782-4a3c-9eff-f1faa62803af` (a public client ID, not a secret). Sign-in on the launcher page, the session handed to the game run ([build 53](#build-53-microsoft-sign-in-phase-5-2026-12-16)). |
-| 6: Game files made on the console | **Under way.** Sign-in doesn't make the game files; a quarter of them need horizon-prepare's Java exporters. The Java spike ([JAVA-SPIKE.md](JAVA-SPIKE.md)) passed on the console in build 55: Java 25 runs inside Sunset's process. Build 56 is the prepare probe ([CONSOLE-PREPARE.md](CONSOLE-PREPARE.md)): PREPARE TEST confirms ownership, downloads the pinned files from Mojang, checks them with horizon-prepare's import, and starts Mojang's bootstrap and data generator in the packaged Java. Waiting for the console test. |
+| 6: Game files made on the console | **Under way.** Sign-in doesn't make the game files; a quarter of them need horizon-prepare's Java exporters. The Java spike ([JAVA-SPIKE.md](JAVA-SPIKE.md)) passed on the console in build 55: Java 25 runs inside Sunset's process. Build 56, the prepare probe ([CONSOLE-PREPARE.md](CONSOLE-PREPARE.md)), passed on the console: ownership, the download from Mojang, horizon-prepare's import, and Mojang's bootstraps and data generator in one Java, in 40 s. Next: build 57, the asset download. |
 
 ## Goal (from the user, 2026-12-12)
 
@@ -126,7 +126,7 @@ through Device Portal's REST API instead.
   (unofficial)", publisher `CN=UnofficialHorizonXboxPort`, and plain generated images (rule 5).
   The game's package is `UnofficialHorizonXboxPort.Game` (see the phase 2 design below).
 
-## Build 56: the prepare probe (2026-12-17, waiting for the console test)
+## Build 56: the prepare probe (2026-12-17, passed on the console)
 
 What it does is in [CONSOLE-PREPARE.md](CONSOLE-PREPARE.md#build-56-what-prepare-test-does). The
 Java spike's code moved out of the host into `sunset-launcher` (`java_vm`, `mojang`, `probe`)
@@ -138,6 +138,25 @@ in.
 CI run 56 (`517631b`, `java=true`, the usual native mods) passed: the package holds the jlinked
 Temurin 25 runtime and `sunset-prepare.jar`, and the Java import audit flags the same calls as
 build 55, which ran on the console.
+
+On the console (2026-12-18), PREPARE TEST finished in 40 s:
+
+| Step | Result |
+|---|---|
+| Ownership | Confirmed with Microsoft and the Minecraft services |
+| Download | 67 files, 184 MB, from Mojang, each checked by SHA-1 |
+| horizon-prepare import | Passed: client 11383 classes, server 7762; 39 server and 64 client libraries |
+| Java start | 215 ms; 6 processors; 2048 MiB heap limit |
+| Server bootstrap | 8.5 s, 95 registries |
+| Client bootstrap | 6.3 s, 95 registries, 361 entity model layers; no native libraries needed |
+| Data generator `--reports` | 9.7 s, 1666 files; it didn't end the app and left no threads |
+| `registries.json` | The same as the PC's |
+| `commands.json` | Different from the PC's (583169 bytes); why is not known yet |
+| Class loaders | 27781 classes unloaded after the three steps: each side's loader is freed |
+| Memory | App peak 1572 MiB of 5120; the Java heap's peak about 410 MiB |
+
+So the fallback (one Java start per app start) isn't needed: one virtual machine runs every side
+in its own class loader, one after another.
 
 ## Build 55: the Java spike (2026-12-16, passed on the console)
 
