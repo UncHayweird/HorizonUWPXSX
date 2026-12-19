@@ -78,9 +78,13 @@ The controller uses A and B, the keyboard Enter and Esc, and the mouse can click
    step 2 with the reason.
 
 **Testing it on a console that has game files.** Java test builds add START FRESH TEST under
-PREPARE TEST on the account card. The first press asks; the second moves the game files the host
-uses to `LocalState\set-aside\resources-<n>` (two levels down, where the host doesn't look;
-nothing is deleted) and restarts, so the app starts as on a console with no game files. To go
+PREPARE TEST on the account card. The first press asks; the second writes `LocalState\fresh-start.txt` and
+restarts. As it starts, before anything opens them, the host moves the game files to
+`LocalState\set-aside\resources-<n>` (two levels down, where the host doesn't look; nothing is
+deleted), so the app starts as on a console with no game files. The running app can't move them
+itself: Windows refuses to rename a folder holding open files (build 64 tried, and got "Access is
+denied (os error 5)"). The request is removed first, so a failed move is tried once; the reason
+shows on the account card and in a `Start fresh:` line of output.txt. To go
 back to them, move that folder back to `LocalState\resources`.
 
 **Folders** (all in LocalState):

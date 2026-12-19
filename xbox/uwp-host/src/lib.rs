@@ -83,6 +83,11 @@ const CRASHED_OUTPUT: &str = "output-crashed.txt";
 /// PLAY (`sunset_launcher::account::SESSION_FILE`, the same name) just before the restart.
 const SESSION_FILE: &str = "session.json";
 
+/// Left in LocalState by the launcher's START FRESH TEST: the next start moves the game files to
+/// `LocalState\set-aside\resources-<n>` before anything opens them. The running app can't move
+/// them itself, as Windows refuses to rename a folder holding open files.
+const FRESH_START: &str = "fresh-start.txt";
+
 /// The logical processors an Xbox gives a Game: six CPU sets in the phase 0 test, of the eight
 /// it shows; the other two are the system's.
 const XBOX_GAME_PROCESSORS: usize = 6;
@@ -222,6 +227,7 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
         // Without LocalState there is nowhere to write even the reason.
         Err(_) => std::process::exit(CANNOT_START),
     };
+    let fresh_start = set_aside_for_fresh_start(&folders);
     for folder in [folders.game(), folders.home(), folders.resources()] {
         let _ = std::fs::create_dir_all(folder);
     }
@@ -251,6 +257,15 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
         println!("{last_run}");
     }
     report_folder_paths(&folders.local_state);
+    match &fresh_start {
+        Some(Ok(kept)) => println!("Start fresh: moved the game files to {kept}."),
+        Some(Err(why)) => {
+            println!("Start fresh: {why}");
+            // SAFETY: still no other thread. For the launcher, which shows it.
+            unsafe { std::env::set_var("SUNSET_FRESH_START_FAILED", why) };
+        }
+        None => {}
+    }
     // SAFETY: still no other thread.
     unsafe { set_environment_from_file(&folders) };
     if !resources.join(MANIFEST).is_file() {
@@ -270,6 +285,39 @@ pub fn run(game: impl FnOnce(&Folders) + Send + 'static) -> ! {
     }
     let _ = std::io::stdout().flush();
     std::process::exit(0)
+}
+
+/// Does what START FRESH TEST asked for at the last run (see [`FRESH_START`]), once: the request
+/// is removed first, so a move that fails isn't tried at every start. Gives where the files went,
+/// or why they weren't moved; `None` when nothing was asked.
+fn set_aside_for_fresh_start(folders: &Folders) -> Option<std::result::Result<String, String>> {
+    let request = folders.local_state.join(FRESH_START);
+    if !request.is_file() {
+        return None;
+    }
+    if let Err(error) = std::fs::remove_file(&request) {
+        return Some(Err(format!("couldn't remove {FRESH_START}: {error}")));
+    }
+    let files = folders.resources();
+    if !files.join(MANIFEST).is_file() {
+        return Some(Err("there were no game files to move.".into()));
+    }
+    let kept = folders.local_state.join("set-aside");
+    if let Err(error) = std::fs::create_dir_all(&kept) {
+        return Some(Err(format!("couldn't make LocalState\\set-aside: {error}")));
+    }
+    let Some(target) =
+        (1..10_000).map(|n| kept.join(format!("resources-{n}"))).find(|path| !path.exists())
+    else {
+        return Some(Err("LocalState\\set-aside is full.".into()));
+    };
+    Some(match std::fs::rename(&files, &target) {
+        Ok(()) => Ok(format!(
+            "LocalState\\set-aside\\{}",
+            target.file_name().unwrap_or_default().to_string_lossy()
+        )),
+        Err(error) => Err(format!("couldn't move the game files: {error}")),
+    })
 }
 
 /// When the host started, for the memory lines' clock.

@@ -107,23 +107,17 @@ pub(crate) fn put_in_place(
         .map_err(|e| format!("Couldn't move the game files into LocalState\\resources: {e}"))
 }
 
-/// START FRESH TEST (Java test builds): moves the game files the host uses to
-/// `LocalState\set-aside\resources-<n>`, two levels down where the host doesn't look, so the next
-/// start is a first start. Nothing is deleted. Where they went, or why not, for the player.
-pub fn set_aside(state: &Path) -> Result<PathBuf, String> {
-    let Some(files) = probe::prepared_resources(state) else {
+/// The file the Xbox host looks for at its start (its `FRESH_START`): asks it to move the game
+/// files to `LocalState\set-aside\resources-<n>` before anything opens them, for testing the
+/// first start on a console that has them. The running app can't move them itself: Windows
+/// refuses to rename a folder holding open files.
+pub const FRESH_START_FILE: &str = "fresh-start.txt";
+
+/// Asks the next start to set the game files aside (see [`FRESH_START_FILE`]). Restart after.
+pub fn request_fresh_start(state: &Path) -> Result<(), String> {
+    if probe::prepared_resources(state).is_none() {
         return Err("There are no game files to move.".into());
-    };
-    let kept = state.join("set-aside");
-    fs::create_dir_all(&kept).map_err(|e| format!("LocalState\\set-aside: {e}"))?;
-    let target = (1..)
-        .map(|n| kept.join(format!("resources-{n}")))
-        .find(|p| !p.exists())
-        .expect("a free name");
-    fs::rename(&files, &target).map_err(|e| format!("Couldn't move the game files: {e}"))?;
-    println!(
-        "{PREFIX}: moved the game files to LocalState\\set-aside\\{}",
-        target.file_name().unwrap_or_default().to_string_lossy()
-    );
-    Ok(target)
+    }
+    fs::write(state.join(FRESH_START_FILE), "Move the game files aside at the next start.\n")
+        .map_err(|e| format!("Couldn't ask for a fresh start: {e}"))
 }

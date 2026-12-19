@@ -315,7 +315,12 @@ impl Launcher {
             confirm_fresh: Cell::new(false),
             preparing: RefCell::default(),
             probe: RefCell::default(),
-            probe_note: RefCell::default(),
+            // The host's move of the game files, if START FRESH TEST's failed.
+            probe_note: RefCell::new(
+                std::env::var("SUNSET_FRESH_START_FAILED")
+                    .ok()
+                    .map(|why| format!("Start fresh: {why}")),
+            ),
             probe_available: ::sunset_launcher::probe::available(),
         };
         let account = account::signed_in(&launcher.state);
@@ -904,9 +909,9 @@ impl Launcher {
         });
     }
 
-    /// START FRESH TEST (build 64, Java test builds): the first press asks; the second moves the
-    /// game files aside (`sunset_launcher::first_start::set_aside`, nothing is deleted) and
-    /// restarts, so the app starts as on a console with no game files.
+    /// START FRESH TEST (build 64, Java test builds): the first press asks; the second asks the host
+    /// to move the game files aside at the next start (`first_start::request_fresh_start`,
+    /// nothing is deleted) and restarts, so the app starts as on a console with no game files.
     pub(super) fn fresh_start(&self) {
         if self.probe.borrow().is_some() || self.signing.borrow().is_some() || self.fetching() {
             return;
@@ -919,10 +924,10 @@ impl Launcher {
             return;
         }
         self.confirm_fresh.set(false);
-        match ::sunset_launcher::first_start::set_aside(&self.state) {
-            Ok(_) => {
+        match ::sunset_launcher::first_start::request_fresh_start(&self.state) {
+            Ok(()) => {
                 log::info!(
-                    "Sunset launcher: game files set aside; restarting into the first start"
+                    "Sunset launcher: restarting into the first start; the game files are set aside as it starts"
                 );
                 crate::logging::flush();
                 *self.probe_note.borrow_mut() = Some("Restarting with no game files…".into());
