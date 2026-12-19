@@ -6,7 +6,8 @@
 //! the ones the PC made, when LocalState has those.
 //!
 //! Everything stays in `LocalState\minecraft` and `LocalState\prepare`: never in the package,
-//! never sent anywhere, and never the folder the game plays from.
+//! never sent anywhere, and never the folder the game plays from. First start (`first_start`)
+//! makes its files with the same steps ([`make_files`]), into a folder of its own.
 
 use std::fs;
 use std::io::Read;
@@ -17,7 +18,7 @@ use crate::account::{self, Endpoints};
 use crate::mojang::{self, Layout, Pins, RESEARCH_LOCK};
 
 /// The file at the top of a prepared game data folder.
-const MANIFEST: &str = "horizon-resources.json";
+pub(crate) const MANIFEST: &str = "horizon-resources.json";
 
 /// Where horizon-prepare's exporter sources are, under its version folder and the package's
 /// `java\horizon`.
@@ -69,13 +70,48 @@ pub fn run(
     progress: &mojang::Progress,
     step: &dyn Fn(&str),
 ) -> Result<String, String> {
+    let started = std::time::Instant::now();
+    let made = make_files(state, None, progress, step, TEST)?;
+    let compared = match prepared_resources(state) {
+        Some(pc) => {
+            println!("{TEST}: Comparing every file with the PC's…");
+            step("Comparing every file with the PC's…");
+            let report = compare(&made, &pc)?;
+            for line in report.lines() {
+                println!("{TEST}: {line}");
+            }
+            report.summary()
+        }
+        None => "no PC-made files in LocalState to compare with".to_owned(),
+    };
+    Ok(format!(
+        "Prepare test finished in {} s; {compared}. Send output.txt.",
+        started.elapsed().as_secs()
+    ))
+}
+
+/// PREPARE TEST's prefix for `output.txt`'s lines.
+pub const TEST: &str = "Prepare test";
+
+/// Makes the game files for LocalState `state`: confirms ownership, downloads the pinned files
+/// and assets from Mojang, copies the exporter sources, starts Java and runs horizon-prepare
+/// whole, then copies the sounds. The files go to `output`, or with None to horizon-prepare's own
+/// `prepare\root\.local\horizon-client\<version>`; their folder is returned. Each step is said in
+/// `step` and in `output.txt` after `prefix`, the download's progress in `progress`. Blocking: run
+/// it on a worker.
+pub fn make_files(
+    state: &Path,
+    output: Option<&Path>,
+    progress: &mojang::Progress,
+    step: &dyn Fn(&str),
+    prefix: &str,
+) -> Result<PathBuf, String> {
     let say = |line: &str| {
-        println!("Prepare test: {line}");
+        println!("{prefix}: {line}");
         step(line);
     };
-    // Before anything is downloaded: without Java the test can't finish.
+    // Before anything is downloaded: without Java the files can't be made.
     let java = java().ok_or("This build has no Java runtime.")?;
-    let started = std::time::Instant::now();
     say("Checking with Microsoft that this account owns Java Edition…");
     let owner = account::confirm_ownership(&Endpoints::live(), state)?;
     say("Ownership confirmed. Downloading the game's jars and libraries from Mojang…");
@@ -121,7 +157,7 @@ pub fn run(
         step(&format!("Preparing the game files: {pct}% ({last})"));
     };
     let log = |line: &str| {
-        println!("Prepare test: horizon-prepare: {line}");
+        println!("{prefix}: horizon-prepare: {line}");
         show(Some(line));
     };
     let fraction = |f: f32| {
@@ -135,35 +171,20 @@ pub fn run(
         server_jar: Some(layout.server_jar(&pins.version)),
         java_home: None,
         inputs: horizon_prepare::artifacts::Inputs::default(),
-        output: None,
+        output: output.map(Path::to_path_buf),
     };
     let made = horizon_prepare::prepare_with_progress(&options, &log, &fraction)?;
     // The PC's launcher copies the sounds after a preparation (`horizon-prepare sounds`).
     horizon_prepare::add_assets(
         "sounds",
         &root,
-        None,
+        output,
         Some(&layout.minecraft),
         &horizon_prepare::artifacts::Inputs::default(),
         &log,
     )?;
     say(&format!("Prepared in {} s: {}", preparing.elapsed().as_secs(), made.display()));
-
-    let compared = match prepared_resources(state) {
-        Some(pc) => {
-            say("Comparing every file with the PC's…");
-            let report = compare(&made, &pc)?;
-            for line in report.lines() {
-                println!("Prepare test: {line}");
-            }
-            report.summary()
-        }
-        None => "no PC-made files in LocalState to compare with".to_owned(),
-    };
-    Ok(format!(
-        "Prepare test finished in {} s; {compared}. Send output.txt.",
-        started.elapsed().as_secs()
-    ))
+    Ok(made)
 }
 
 /// Copies every file under `from` into `to`; how many.

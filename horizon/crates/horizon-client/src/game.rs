@@ -12283,6 +12283,12 @@ pub(crate) fn run_with(
         if !options.offscreen && !synchronous_startup(&options) {
             log::error!("Horizon: {error}");
             let settings = Settings::load(&Game::options_path());
+            // Unofficial Xbox port: the console's launcher run with no game files makes them.
+            if horizon_client::title::sunset_launcher_run()
+                && !vanilla_root.join("horizon-resources.json").is_file()
+            {
+                return sunset_first_start::show(&vanilla_root, &settings);
+            }
             return no_resources::show(&vanilla_root, &settings);
         }
         return Err(error.into());

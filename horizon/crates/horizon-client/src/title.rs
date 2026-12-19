@@ -1977,6 +1977,7 @@ impl Title {
             Hit::CancelSignIn => launcher.cancel_sign_in(),
             Hit::SignOut => launcher.sign_out(),
             Hit::PrepareTest => launcher.prepare_test(),
+            Hit::FreshStart => launcher.fresh_start(),
         }
         Action::None
     }

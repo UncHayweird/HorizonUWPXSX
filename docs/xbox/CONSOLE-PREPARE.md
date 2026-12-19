@@ -32,9 +32,9 @@ process ([JAVA-SPIKE.md](JAVA-SPIKE.md)), but only one per app start.
 | 56 | PREPARE TEST on the launcher's account card: ownership confirmed now; the pinned version JSON, client jar, server jar and libraries downloaded from Mojang into `LocalState\minecraft` (each checked by its SHA-1); horizon-prepare's own import and checks; then one Java virtual machine starts Mojang's code in a class loader per side (server, client with vanilla's entity models, the data generator), and compares the data generator's reports with the PC-made ones | Download size and time; whether several bootstraps live in one process; whether the client classes need native libraries; whether the data generator ends the app or leaves threads; memory |
 | 57 | The asset index and the objects horizon-prepare copies, several at once, resuming and retrying; progress on the page | The whole download on the console |
 | 58 | horizon-prepare runs whole on the console: its Java steps go to the in-process Java (exporters compiled on the console with the JDK's compiler), each former process in its own class loader on one large-stack Java thread | Every file the same as the PC's; time and memory |
-| 59 | First start with no game files: sign-in, download, prepare, then the launcher | The whole flow with a controller, no PC |
-| 60 | Retry, start over, re-prepare after a Horizon update, free space | Failures recovered |
-| 61 | A release with it | |
+| 64 | First start with no game files: sign-in, download, prepare, then the launcher | The whole flow with a controller, no PC |
+| 65 | A cancel button while the files are made, start over, re-prepare after a Horizon update, free space | Failures recovered |
+| Later | A release with it | |
 
 Build 56 passed (results in [STATUS.md](STATUS.md#build-56-the-prepare-probe-2026-12-17-passed-on-the-console)):
 the three sides ran one after another in one virtual machine, and each class loader was freed.
@@ -44,6 +44,65 @@ vanilla registers only when Java has the `jdk.jfr` module, and the console's run
 Build 58 adds `jdk.jfr` to the runtime.
 
 Build 57 passed: 5119 asset files (474 MB) downloaded in 24 s and imported in 11 s.
+
+## Build 64: first start with no game files
+
+A console with no game files used to show only Horizon's "files missing" screen, with QUIT.
+Sign-in and PREPARE TEST are on the launcher page, which that console never reached. Build 64
+puts a setup screen in its place. It shows on the launcher run only, when the folder the host
+chose has no `horizon-resources.json`. A folder that has the manifest but is damaged still gets
+the old screen. When the files are there, nothing changes.
+
+**What the player sees.** The screen uses the bundled fonts, since none of Minecraft's are there.
+The controller uses A and B, the keyboard Enter and Esc, and the mouse can click the buttons.
+1. **No Java in this build:** "This build can't make the game files (it has no Java)." The only
+   button is (B) QUIT.
+2. **Signed out:** the game files come from the player's own Minecraft: Java Edition. Sunset asks
+   them to sign in with the Microsoft account that owns it. It then downloads about 0.5 GB from
+   Mojang and prepares the files, which takes a few minutes, and the player keeps Sunset open.
+   The buttons are (A) SIGN IN and (B) QUIT. An earlier error shows here too.
+3. **Signing in:** the microsoft.com/link address, the code and how long it works. The button is
+   (B) CANCEL.
+4. **Making the files:** this starts right after the sign-in, or at once when the player is
+   already signed in, so it carries on after the console ended Sunset partway. The screen shows
+   the step and the download's progress. It has no buttons, and B and Esc do nothing.
+5. **Done:** "Game files ready. Restarting Sunset…", and the app restarts. The new start finds
+   `LocalState\resources` and opens the launcher page, still signed in. If the console couldn't
+   keep the sign-in, this screen says so, and the player signs in again after the restart. If the
+   system refuses the restart, the screen says to close Sunset and open it again.
+6. **Failed:** the reason, with (A) TRY AGAIN and (B) QUIT. TRY AGAIN tries again in place, and
+   reuses Java if it already started. Java can start only once per app start, so if it failed to
+   start or got stuck, TRY AGAIN restarts the app instead. When horizon-prepare's check finds
+   files missing, the screen says so in short, and `output.txt` has the details. When
+   Microsoft refuses the account for good, the player is signed out and the screen goes back to
+   step 2 with the reason.
+
+**Testing it on a console that has game files.** Java test builds add START FRESH TEST under
+PREPARE TEST on the account card. The first press asks; the second moves the game files the host
+uses to `LocalState\set-aside\resources-<n>` (two levels down, where the host doesn't look;
+nothing is deleted) and restarts, so the app starts as on a console with no game files. To go
+back to them, move that folder back to `LocalState\resources`.
+
+**Folders** (all in LocalState):
+- `minecraft`: Mojang's files, as for PREPARE TEST. They are checked by SHA-1 and kept, so a
+  second run downloads only what is missing.
+- `prepare\root`: horizon-prepare's version folder and its scratch files (`.local`), as for
+  PREPARE TEST.
+- `prepare\resources`: the game files while they are made. It isn't directly in LocalState, so the
+  host never takes a half-made folder for the game's. A run that stops keeps it, and the next run
+  reuses what it can.
+- `resources`: when horizon-prepare's own check finds nothing missing, the empty `resources`
+  folder the host made is removed and `prepare\resources` is renamed to it. The game then finds
+  it at the next start. If `resources` holds files but no manifest, Sunset leaves it alone and
+  says so at once, before the sign-in or any download.
+
+PREPARE TEST is unchanged. Once first start has made `LocalState\resources`, PREPARE TEST compares a
+fresh run with those files.
+
+This needs a `java=true` CI build: a release can't include Java yet.
+
+**Left for build 65:** a cancel button while the files are made, start over, preparing again after a Horizon update, a free-space
+check, and deleting the scratch files (`prepare\root\.local\minecraft`) afterwards.
 
 ## Build 63: horizon-prepare passed on the console; the differences by folder
 

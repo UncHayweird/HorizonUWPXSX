@@ -12,7 +12,9 @@
 //! - [`set_on`]: switch a mod on or off in `horizon-mods.txt`.
 //! - [`restart`]: start the game again, as mods are read only at start-up.
 //! - [`account`]: Microsoft sign-in, kept sealed, and the session PLAY hands the game.
+//! - [`first_start`]: on a console with no game files, make them (Java builds only).
 pub mod account;
+pub mod first_start;
 pub mod instances;
 pub mod jars;
 #[cfg(target_vendor = "uwp")]

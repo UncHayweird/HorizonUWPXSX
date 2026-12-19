@@ -338,3 +338,77 @@ fn only_a_built_in_mods_jar_must_be_had() {
     let failed = jars::fetch(&required, store.path(), &progress, open).unwrap_err();
     assert_eq!(failed.needed.owners, ["Teacher"]);
 }
+
+/// A staging folder that looks prepared, in LocalState `state`.
+fn staged(state: &Path) -> PathBuf {
+    let staging = first_start::staging(state);
+    fs::create_dir_all(staging.join("assets")).unwrap();
+    fs::write(staging.join("horizon-resources.json"), "{}").unwrap();
+    fs::write(staging.join("assets").join("a.json"), "{}").unwrap();
+    staging
+}
+
+#[test]
+fn first_start_is_needed_without_the_manifest_only() {
+    let state = tempfile::tempdir().unwrap();
+    let resources = state.path().join("resources");
+    fs::create_dir_all(&resources).unwrap();
+    assert!(first_start::needed(&resources));
+    assert!(first_start::needed(&state.path().join("missing")));
+    fs::write(resources.join("horizon-resources.json"), "{}").unwrap();
+    assert!(!first_start::needed(&resources));
+}
+
+#[test]
+fn checked_files_replace_the_empty_resources_folder() {
+    let state = tempfile::tempdir().unwrap();
+    let staging = staged(state.path());
+    let target = state.path().join("resources");
+    fs::create_dir_all(&target).unwrap();
+    first_start::put_in_place(&staging, &target, &|| Ok(Vec::new())).unwrap();
+    assert!(!staging.exists());
+    assert!(!first_start::needed(&target));
+    assert!(target.join("assets").join("a.json").is_file());
+
+    // No resources folder at all: the files are simply moved there.
+    let state = tempfile::tempdir().unwrap();
+    let staging = staged(state.path());
+    let target = state.path().join("resources");
+    first_start::put_in_place(&staging, &target, &|| Ok(Vec::new())).unwrap();
+    assert!(!first_start::needed(&target));
+}
+
+#[test]
+fn a_resources_folder_with_files_is_left_alone() {
+    let state = tempfile::tempdir().unwrap();
+    let staging = staged(state.path());
+    let target = state.path().join("resources");
+    fs::create_dir_all(&target).unwrap();
+    fs::write(target.join("mine.txt"), "keep").unwrap();
+    let why = first_start::put_in_place(&staging, &target, &|| Ok(Vec::new())).unwrap_err();
+    assert!(why.contains("holds files"), "{why}");
+    assert_eq!(fs::read_to_string(target.join("mine.txt")).unwrap(), "keep");
+    assert!(staging.join("horizon-resources.json").is_file());
+    // Found before anything is made, too.
+    assert!(first_start::free(&target).unwrap_err().contains("holds files"));
+    assert!(first_start::free(&state.path().join("missing")).is_ok());
+    fs::remove_file(target.join("mine.txt")).unwrap();
+    assert!(first_start::free(&target).is_ok());
+}
+
+#[test]
+fn files_that_fail_the_check_are_not_put_in_place() {
+    let state = tempfile::tempdir().unwrap();
+    let staging = staged(state.path());
+    let target = state.path().join("resources");
+    fs::create_dir_all(&target).unwrap();
+    let lacking = || Ok(vec!["sounds missing: horizon-prepare sounds".to_owned()]);
+    let why = first_start::put_in_place(&staging, &target, &lacking).unwrap_err();
+    assert!(why.contains("Some game files are missing"), "{why}");
+    assert!(!why.contains("horizon-prepare"), "{why}");
+    assert!(target.is_dir() && first_start::needed(&target));
+    assert!(staging.join("horizon-resources.json").is_file());
+    let unreadable = || Err("no research-lock.json".to_owned());
+    assert!(first_start::put_in_place(&staging, &target, &unreadable).is_err());
+    assert!(first_start::needed(&target));
+}

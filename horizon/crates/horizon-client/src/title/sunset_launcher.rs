@@ -103,6 +103,9 @@ pub(super) enum Hit {
     SignOut,
     /// The prepare probe (build 56): ownership, Mojang's files, Java in the app's process.
     PrepareTest,
+    /// START FRESH TEST (build 64): the first press asks, the second moves the game files aside
+    /// and restarts into the first start.
+    FreshStart,
 }
 
 /// The sub-tabs of MODS and BROWSE.
@@ -270,6 +273,8 @@ pub(super) struct Launcher {
     account_note: RefCell<Option<String>>,
     /// SIGN OUT was pressed once.
     confirm_sign_out: Cell<bool>,
+    /// START FRESH TEST was pressed once.
+    confirm_fresh: Cell<bool>,
     /// PLAY's session being written, then the restart.
     preparing: RefCell<Option<Preparing>>,
     /// The prepare probe, while it runs.
@@ -307,6 +312,7 @@ impl Launcher {
             signing: RefCell::default(),
             account_note: RefCell::default(),
             confirm_sign_out: Cell::new(false),
+            confirm_fresh: Cell::new(false),
             preparing: RefCell::default(),
             probe: RefCell::default(),
             probe_note: RefCell::default(),
@@ -384,7 +390,7 @@ impl Launcher {
         {
             return true;
         }
-        if self.confirm_sign_out.take() {
+        if self.confirm_sign_out.take() || self.confirm_fresh.take() {
             return true;
         }
         // B cancels a sign-in only where its card shows; elsewhere it goes back to that card.
@@ -407,6 +413,7 @@ impl Launcher {
         *self.note.borrow_mut() = None;
         self.confirm_delete.set(None);
         self.confirm_sign_out.set(false);
+        self.confirm_fresh.set(false);
         self.page.set(0);
         self.refresh();
         if tab == Tab::Browse {
@@ -895,6 +902,37 @@ impl Launcher {
             progress,
             done,
         });
+    }
+
+    /// START FRESH TEST (build 64, Java test builds): the first press asks; the second moves the
+    /// game files aside (`sunset_launcher::first_start::set_aside`, nothing is deleted) and
+    /// restarts, so the app starts as on a console with no game files.
+    pub(super) fn fresh_start(&self) {
+        if self.probe.borrow().is_some() || self.signing.borrow().is_some() || self.fetching() {
+            return;
+        }
+        if !self.probe_available {
+            return;
+        }
+        self.confirm_sign_out.set(false);
+        if !self.confirm_fresh.replace(true) {
+            return;
+        }
+        self.confirm_fresh.set(false);
+        match ::sunset_launcher::first_start::set_aside(&self.state) {
+            Ok(_) => {
+                log::info!(
+                    "Sunset launcher: game files set aside; restarting into the first start"
+                );
+                crate::logging::flush();
+                *self.probe_note.borrow_mut() = Some("Restarting with no game files…".into());
+                ::sunset_launcher::restart();
+            }
+            Err(why) => {
+                log::warn!("Sunset launcher: start fresh: {why}");
+                *self.probe_note.borrow_mut() = Some(why);
+            }
+        }
     }
 
     /// Takes how the prepare probe ended.
@@ -1410,7 +1448,7 @@ impl Launcher {
         let test = self.probe_available
             && self.signing.borrow().is_none()
             && self.account.borrow().is_some();
-        let extra = if test { 68.0 } else { 0.0 };
+        let extra = if test { 136.0 } else { 0.0 };
         let body: f32 = lines.iter().map(|l| l.3).sum();
         let card_h = 28.0 + 30.0 + body + 12.0 + 56.0 + 28.0 + extra;
         let card = [792.0, 620.0 - card_h, 440.0, card_h];
@@ -1439,6 +1477,23 @@ impl Launcher {
                 label,
                 rect,
                 ButtonStyle::Outline,
+            );
+            y += 68.0;
+            let label = if self.confirm_fresh.get() {
+                "PRESS AGAIN: NO GAME FILES"
+            } else {
+                "START FRESH TEST"
+            };
+            let rect = [820.0, y + 12.0, 384.0, 56.0];
+            self.button(
+                f,
+                atlas,
+                batch,
+                cursor,
+                Hit::FreshStart,
+                label,
+                rect,
+                ButtonStyle::Danger,
             );
             y += 68.0;
         }

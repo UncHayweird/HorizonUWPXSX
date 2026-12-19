@@ -51,6 +51,12 @@ pub fn started() -> bool {
     VM.get().is_some()
 }
 
+/// Java can't be used again in this app start: it failed to start, or a call is [`STUCK`] in it.
+/// One that started fine is reused by [`start`].
+pub fn unusable() -> bool {
+    matches!(VM.get(), Some(Err(_))) || STUCK.load(Ordering::SeqCst)
+}
+
 /// The package's `java` folder (the runtime and Sunset's jars), when this build has one.
 pub fn java_folder() -> Option<PathBuf> {
     let mut name = [0u16; 1024];
