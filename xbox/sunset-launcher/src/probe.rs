@@ -238,7 +238,22 @@ impl Comparison {
             self.same_bytes / 1_000_000,
             self.skipped
         )];
-        for (name, how) in self.different.iter().take(NAMED) {
+        // Every difference counted by folder, and the named ones taken from the smallest
+        // folders first, so a few odd files aren't hidden behind a folder that all changed.
+        let folder = |name: &str| name.rsplit_once('/').map_or("(top)", |(dir, _)| dir).to_owned();
+        let mut folders = std::collections::BTreeMap::<String, usize>::new();
+        for (name, _) in &self.different {
+            *folders.entry(folder(name)).or_default() += 1;
+        }
+        if !folders.is_empty() {
+            let mut counts: Vec<(&String, &usize)> = folders.iter().collect();
+            counts.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
+            let counts: Vec<String> = counts.iter().map(|(dir, n)| format!("{dir} {n}")).collect();
+            lines.push(format!("different, by folder: {}", counts.join(", ")));
+        }
+        let mut named: Vec<&(String, String)> = self.different.iter().collect();
+        named.sort_by_key(|(name, _)| (folders[&folder(name)], name.clone()));
+        for (name, how) in named.into_iter().take(NAMED) {
             lines.push(format!("DIFFERENT {name}: {how}"));
         }
         for (what, list) in
@@ -538,6 +553,9 @@ mod tests {
         assert_eq!(result.only_pc, vec!["d.nbt".to_owned()]);
         let different: Vec<&str> = result.different.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(different, vec!["long.json", "sub/b.json"]);
+        let lines = result.lines();
+        assert_eq!(lines[1], "different, by folder: (top) 1, sub 1");
+        assert!(lines[2].starts_with("DIFFERENT long.json: "));
         assert_eq!(result.different[0].1, "console 6 bytes, PC 3; the same up to byte 3");
         assert!(
             result.different[1].1.contains("first difference at byte 6"),

@@ -45,6 +45,12 @@ Build 58 adds `jdk.jfr` to the runtime.
 
 Build 57 passed: 5119 asset files (474 MB) downloaded in 24 s and imported in 11 s.
 
+## Build 63: horizon-prepare passed on the console; the differences by folder
+
+Build 62 ran horizon-prepare whole on the console in 67 s, with no PC: both exporter compiles, the 17 exporters on two workers, the two isolated exporters, and vanilla's data generator. The whole test took 145 s; Java's heap peaked near 540 MiB and the app near 1.9 GiB. Compared with the PC's files: 28021 the same (530 MB), 148 different, none only on the console, and 2 only on the PC (`.last-used` and `horizon-data.bin`, which the game writes when it starts, not horizon-prepare).
+
+Of the 41 differences named, 40 are language files and their entry in `asset-index.json`. Both copies of the index are the same size, but their hashes for the languages differ, and the text shows newer translations on the console. Mojang updated the translations after the PC's copy was made, so these differences come from Mojang, not the console. The other 108 weren't named. The report now counts every difference by folder and names the files in the smallest folders first, so a few odd files can't hide behind a folder that changed throughout.
+
 ## Build 62: javac lists the source folders itself
 
 Build 61 passed exit 3: javac ran on the console and compiled the exporters' named files against Mojang's jars. It then stopped on `cannot find symbol` for sibling classes on the source path (`ParityData`, `VanillaMovementRegistryOracle`, `VanillaCuboidModelOracle`). Its file checks show the console refuses every real-path lookup the test tried: under LocalState (jars, output folder) as well as the package folder. On Windows, javac lists a package folder only after it compares the folder's name with its real path (`caseMapCheck` in `JavacFileManager`). If that lookup fails, javac treats the folder as empty, so no folder on the source or class path showed any file.
