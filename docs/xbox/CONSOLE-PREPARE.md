@@ -51,6 +51,16 @@ Build 62 ran horizon-prepare whole on the console in 67 s, with no PC: both expo
 
 Of the 41 differences named, 40 are language files and their entry in `asset-index.json`. Both copies of the index are the same size, but their hashes for the languages differ, and the text shows newer translations on the console. Mojang updated the translations after the PC's copy was made, so these differences come from Mojang, not the console. The other 108 weren't named. The report now counts every difference by folder and names the files in the smallest folders first, so a few odd files can't hide behind a folder that changed throughout.
 
+**Build 63 passed on the console.** horizon-prepare ran again in 13 s, on top of build 62's files. The 148 differences by folder: `assets/minecraft/lang` 142, the top folder 5, `assets` 1. The 142 language files and `asset-index.json` carry Mojang's newer translations. The other five are the same size on both sides and differ only in ways that change from run to run or from checkout to checkout:
+
+- `assets/pack.mcmeta`: the same languages listed in another order.
+- `block-behaviours.json`: the name of a Java lambda class, which holds a memory address (`$$Lambda/0x…`).
+- `creative-inventory.json`: the same tags listed in another order.
+- `render-definitions.json`: each block's keys in another order; the exporter fills them with `Map.of`, whose order Java picks at random in each run.
+- `horizon-resources.json`: `exporter_sha256`, the hash of `VanillaHeightmapOracle.java`. The PC's copy of that file comes from a Windows checkout (its line endings can differ), the console's from the package CI builds. horizon-prepare only compares it with the console's own earlier value, to know when to export again.
+
+So the console makes the same game files as the PC. This phase passed.
+
 ## Build 62: javac lists the source folders itself
 
 Build 61 passed exit 3: javac ran on the console and compiled the exporters' named files against Mojang's jars. It then stopped on `cannot find symbol` for sibling classes on the source path (`ParityData`, `VanillaMovementRegistryOracle`, `VanillaCuboidModelOracle`). Its file checks show the console refuses every real-path lookup the test tried: under LocalState (jars, output folder) as well as the package folder. On Windows, javac lists a package folder only after it compares the folder's name with its real path (`caseMapCheck` in `JavacFileManager`). If that lookup fails, javac treats the folder as empty, so no folder on the source or class path showed any file.
