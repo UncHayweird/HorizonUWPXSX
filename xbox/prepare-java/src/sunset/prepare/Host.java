@@ -101,13 +101,13 @@ public final class Host {
         return t;
     }
 
-    /** The line that names the failure: an exception's if there is one, else the first. */
+    /** The line that names the failure: an exception's or javac's first error, else the first. */
     private static String firstLine(String text) {
         String first = null;
         for (String line : text.split("\\R")) {
             if (line.isBlank()) continue;
             if (first == null) first = line.strip();
-            if (line.matches("^\\S*(Exception|Error)\\b.*")) return line.strip();
+            if (line.matches("^\\S*(Exception|Error)\\b.*") || line.startsWith("error: ") || line.contains(": error: ")) return line.strip();
         }
         return first == null ? "(no output)" : first;
     }
@@ -206,6 +206,8 @@ public final class Host {
      * close compiler resources" (exit 3) after compiling everything.</li>
      * <li>The file manager is closed here, and a failure to close it (the class path jars are
      * zip file systems too) is reported, not fatal: by then the result is known.</li>
+     * <li>Folders on the source and class paths are listed here ({@link Listing}) as well as by
+     * javac, which drops a folder whose real path it can't look up.</li>
      * </ul>
      */
     private static String javac(String log, List<String> args) throws Exception {
@@ -234,20 +236,28 @@ public final class Host {
         try (PrintStream file = open(log);
              PrintStream out = new PrintStream(new Tee(file, seen), true, StandardCharsets.UTF_8);
              var writer = new java.io.PrintWriter(out, true)) {
-            var manager = compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8);
+            var manager = new Listing(compiler.getStandardFileManager(null, null, StandardCharsets.UTF_8),
+                    Boolean.getBoolean("sunset.javac.ownListingOnly"));
             try {
-                var units = manager.getJavaFileObjectsFromStrings(files);
+                var units = manager.standard().getJavaFileObjectsFromStrings(files);
                 ok = compiler.getTask(writer, manager, null, options, null, units).call();
             } catch (RuntimeException e) {
                 // The API wraps javac's own failures (a fatal error, running out of memory).
                 e.printStackTrace(out);
                 ok = false;
             } finally {
-                try {
-                    manager.close();
-                } catch (IOException e) {
-                    closing = e.toString();
-                    out.println("Sunset: closing javac's files failed (not fatal): " + e);
+                // Each failed close stops at one jar, already shut; closing again goes on to the
+                // next, so every jar's file and index are let go now rather than at a collection.
+                for (int attempt = 0; attempt < 512; attempt++) {
+                    try {
+                        manager.close();
+                        break;
+                    } catch (IOException e) {
+                        if (closing == null) {
+                            closing = e.toString();
+                            out.println("Sunset: closing javac's files failed (not fatal): " + e);
+                        }
+                    }
                 }
             }
         }
@@ -262,6 +272,95 @@ public final class Host {
             throw new IllegalStateException("javac failed: " + firstLine(text));
         }
         return "";
+    }
+
+    /**
+     * javac's file manager, with the folders on its search paths also listed here. On Windows,
+     * javac lists a package's folder only after checking the case of its name against the
+     * folder's real path ({@code caseMapCheck} in JavacFileManager), and it drops the folder if
+     * the real path can't be had. The console refuses real paths under the app's own folders,
+     * so javac saw no file in any folder: each exporter's sibling classes on the source path
+     * came up as "cannot find symbol" (build 61). The files found here are added to javac's own
+     * list, each once; jars and the runtime's modules stay javac's.
+     */
+    static final class Listing extends javax.tools.ForwardingJavaFileManager<javax.tools.StandardJavaFileManager> {
+        private final boolean ownOnly;
+
+        /** ownOnly: ignore javac's own folder listing, as on the console (for tests on a PC). */
+        Listing(javax.tools.StandardJavaFileManager standard, boolean ownOnly) {
+            super(standard);
+            this.ownOnly = ownOnly;
+        }
+
+        javax.tools.StandardJavaFileManager standard() {
+            return fileManager;
+        }
+
+        @Override
+        public Iterable<javax.tools.JavaFileObject> list(Location location, String packageName,
+                Set<javax.tools.JavaFileObject.Kind> kinds, boolean recurse) throws IOException {
+            List<javax.tools.JavaFileObject> all = new ArrayList<>();
+            Set<Path> seen = new java.util.HashSet<>();
+            for (var file : super.list(location, packageName, kinds, recurse)) {
+                Path path = pathOf(file);
+                if (ownOnly && path != null) continue;
+                if (path == null || seen.add(path)) all.add(file);
+            }
+            if (location.isModuleOrientedLocation() || !fileManager.hasLocation(location)) return all;
+            Iterable<? extends Path> roots;
+            try {
+                roots = fileManager.getLocationAsPaths(location);
+            } catch (IllegalArgumentException | IllegalStateException e) {
+                return all;
+            }
+            if (roots == null) return all;
+            for (Path root : roots) {
+                // Folders only: the runtime's modules (jrt:/) are listed by javac without a real path.
+                if (root.getFileSystem() != java.nio.file.FileSystems.getDefault() || !Files.isDirectory(root)) continue;
+                Path folder = packageName.isEmpty() ? root : root.resolve(packageName.replace('.', '/'));
+                collect(folder, kinds, recurse, seen, all);
+            }
+            return all;
+        }
+
+        private void collect(Path folder, Set<javax.tools.JavaFileObject.Kind> kinds, boolean recurse,
+                Set<Path> seen, List<javax.tools.JavaFileObject> all) throws IOException {
+            if (!Files.isDirectory(folder)) return;
+            List<Path> entries;
+            try (var stream = Files.list(folder)) {
+                entries = stream.sorted().toList();
+            } catch (IOException e) {
+                return;
+            }
+            for (Path entry : entries) {
+                String name = entry.getFileName().toString();
+                if (Files.isDirectory(entry)) {
+                    if (recurse && javax.lang.model.SourceVersion.isIdentifier(name)) {
+                        collect(entry, kinds, true, seen, all);
+                    }
+                } else if (kinds.contains(kindOf(name)) && seen.add(entry.toAbsolutePath().normalize())) {
+                    for (var file : fileManager.getJavaFileObjects(entry)) all.add(file);
+                }
+            }
+        }
+
+        private static javax.tools.JavaFileObject.Kind kindOf(String name) {
+            for (var kind : javax.tools.JavaFileObject.Kind.values()) {
+                if (!kind.extension.isEmpty() && name.endsWith(kind.extension)) return kind;
+            }
+            return javax.tools.JavaFileObject.Kind.OTHER;
+        }
+
+        /** A plain file's path, or null for one in a jar or the runtime's modules. */
+        private static Path pathOf(javax.tools.JavaFileObject file) {
+            var uri = file.toUri();
+            if (!"file".equals(uri.getScheme())) return null;
+            try {
+                return Path.of(uri).toAbsolutePath().normalize();
+            } catch (RuntimeException e) {
+                return null;
+            }
+        }
     }
 
     private static URLClassLoader loader(String name, String classpath) throws Exception {

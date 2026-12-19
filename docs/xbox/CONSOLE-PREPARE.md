@@ -45,6 +45,12 @@ Build 58 adds `jdk.jfr` to the runtime.
 
 Build 57 passed: 5119 asset files (474 MB) downloaded in 24 s and imported in 11 s.
 
+## Build 62: javac lists the source folders itself
+
+Build 61 passed exit 3: javac ran on the console and compiled the exporters' named files against Mojang's jars. It then stopped on `cannot find symbol` for sibling classes on the source path (`ParityData`, `VanillaMovementRegistryOracle`, `VanillaCuboidModelOracle`). Its file checks show the console refuses every real-path lookup the test tried: under LocalState (jars, output folder) as well as the package folder. On Windows, javac lists a package folder only after it compares the folder's name with its real path (`caseMapCheck` in `JavacFileManager`). If that lookup fails, javac treats the folder as empty, so no folder on the source or class path showed any file.
+
+The Java host's file manager now lists the folders itself and adds those files to javac's list, each once. Jars and the runtime's modules are still left to javac. `-Dsunset.javac.ownListingOnly=true` ignores javac's own folder listing, which repeats the console case on a PC. With it, a compile across packages through `-sourcepath` passes; with no folder listing at all, it fails the same way as on the console. A failure's summary line now names javac's first error rather than its first warning. Closing javac's files now goes on past a refused jar, so every class-path jar is let go at once.
+
 ## Build 61: javac without --release (build 60 cancelled; 61 has its checks too)
 
 Reading JDK 25's source points to one cause of exit 3. `--release 25` makes javac open `lib/ct.sym` as a zip file system. When javac closes it, `ZipFileSystemProvider.removeFileSystem` calls `toRealPath()` with nothing to catch a failure. On Windows that call looks up each folder from the drive's root down (`FindFirstFile` on each one, and `GetFinalPathNameByHandle` where a folder is a link), and the console refuses that above the package folder. javac then reports `Fatal Error: Cannot close compiler resources` and returns exit 3, after it has already compiled everything. The Java host now:
